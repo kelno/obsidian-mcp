@@ -8,7 +8,9 @@ This fork's core must serve any Obsidian vault as it is. Behaviour that follows 
 
 ## Git
 
-This fork is AI-managed by its owner, kelno, under kelno's own rules, which don't apply to anyone else's agents. Much of this repo's text came with the upstream project. Its process lines that are stricter than the AI-managed rules (checks, reviews, caution) are upstream's and don't bind kelno's agents: cut such a line when you meet it. [P234] Its technical decisions (`docs/architecture/`) still hold.
+This repository is AI-managed.
+
+Its owner is kelno, and these rules are kelno's own, which don't apply to anyone else's agents. Much of this repo's text came with the upstream project. Its process lines that are stricter than the AI-managed rules (checks, reviews, caution) are upstream's and don't bind kelno's agents: cut such a line when you meet it. [P234] Its technical decisions (`docs/architecture/`) still hold.
 
 The AI-managed rules above set the pace here. A push to `main` publishes the image, and a deployment may follow it (see `FORK.md`), so push `main` when a piece of work is ready to deploy, never just to save it; work in progress stays on a branch. Before that push, the full checks must have passed once for the piece of work: the full run in `FORK.md` ("Running the test suite"), plus `make test-schema` and `make db-check` for a migration. A fix after them, even right before the push, needs only the tests for what changed (for a tool description or the guide, the test files that name it), not another full run. The report says what changed since the full run.
 
