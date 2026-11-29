@@ -1187,6 +1187,12 @@ class Settings(BaseSettings):
     # blowing the caller's context window. ~40k chars ≈ 10k tokens.
     # Env: MAX_READ_RESPONSE_CHARS.
     max_read_response_chars: int = Field(40_000, ge=1_000)
+    # The room `read_notes` gives the notes a plugin asks it to return whole
+    # (`Plugin.read_whole`), when together they pass MAX_READ_RESPONSE_CHARS:
+    # they share this instead, and the call's other notes get none. Unset: the
+    # same as MAX_READ_RESPONSE_CHARS. Raise it only as far as the clients
+    # accept one tool result. Env: READ_NOTES_WHOLE_MAX_CHARS.
+    read_notes_whole_max_chars: int | None = Field(None, ge=1_000)
 
     # ── The /mcp rate controls (#188, #194) ────────────────────────────────
     #

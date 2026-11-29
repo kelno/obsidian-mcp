@@ -2796,8 +2796,35 @@ def share_budget(lengths: list[int], budget: int) -> list[int]:
     return shares
 
 
-def _read_notes_files(paths: list[str], uid: int | None, metadata_budget: int) -> list[dict | ReadNoteResult]:
-    return [_read_note_file(path, uid, metadata_budget) for path in paths]
+def share_budget_keeping_whole(lengths: list[int], whole: list[bool], budget: int, whole_budget: int) -> list[int]:
+    """`share_budget`, but the notes marked `whole` first get all they need.
+
+    When they fit in `budget` together, the other notes share what is left.
+    When they don't, they share `whole_budget` among themselves (`share_budget`)
+    and the others get nothing: a plugin marks a note whole because a part of
+    it misleads (a rule note read in part is followed in part, ledger F261).
+    """
+    kept = [i for i, w in enumerate(whole) if w]
+    others = [i for i, w in enumerate(whole) if not w]
+    shares = [0] * len(lengths)
+    need = sum(lengths[i] for i in kept)
+    if need <= budget:
+        room = budget - need
+        for i in kept:
+            shares[i] = lengths[i]
+    else:
+        room = 0
+        for i, share in zip(kept, share_budget([lengths[i] for i in kept], whole_budget)):
+            shares[i] = share
+    for i, share in zip(others, share_budget([lengths[i] for i in others], room)):
+        shares[i] = share
+    return shares
+
+
+def _read_notes_files(paths: list[str], uid: int | None,
+                      metadata_budget: int) -> tuple[list[dict | ReadNoteResult], dict[str, str]]:
+    """The notes' reads, and the paths the plugins want whole with their notice lines (`plugins.read_whole`)."""
+    return [_read_note_file(path, uid, metadata_budget) for path in paths], _plugins.read_whole(tuple(paths), uid)
 
 
 @_tracked(
@@ -2833,15 +2860,21 @@ async def read_notes_impl(paths: list[str]) -> ReadNotesResult:
 
     metadata_budget = cap // len(paths)
     # Up to twenty file reads: off the event loop, in one hop.
-    reads = await asyncio.to_thread(_read_notes_files, paths, uid, metadata_budget)
+    reads, whole = await asyncio.to_thread(_read_notes_files, paths, uid, metadata_budget)
     lengths = [0 if isinstance(r, ReadNoteResult) else len(r["content"]) for r in reads]
-    shares = share_budget(lengths, cap)
+    keep = [path in whole and not isinstance(r, ReadNoteResult) for path, r in zip(paths, reads)]
+    shares = share_budget_keeping_whole(lengths, keep, cap, settings.read_notes_whole_max_chars or cap)
     notes = [
         r if isinstance(r, ReadNoteResult)
-        # An empty note's share is 0; `_window` needs a positive one.
+        # An empty note's share is 0, and so is a note's that the whole notes left no room for;
+        # `_window` needs a positive one, and the note's notice says it was cut.
         else _note_result(r, path, None, 0, max(shares[i], 1), metadata_budget, with_outline=False)
         for i, (path, r) in enumerate(zip(paths, reads))
     ]
+    for path, note, kept in zip(paths, notes, keep):
+        if kept and note.truncated:
+            # Still cut: the plugin's line says what reading part of this note costs, ahead of how to go on.
+            note.notice = _scalar_safe(f"{whole[path]}\n\n{note.notice}")
     result = ReadNotesResult(notes=notes)
     if all(note.error is not None for note in notes):
         # Nothing was read: the call's outcome is the first note's refusal, so

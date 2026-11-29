@@ -116,3 +116,69 @@ def test_share_budget_gives_equal_shares_and_passes_on_what_is_unused():
     assert tools.share_budget([0, 0], 1_000) == [0, 0]
     assert tools.share_budget([300, 300, 300], 1_000) == [300, 300, 300]
     assert sum(tools.share_budget([7, 999, 50, 4_000, 3], 1_000)) <= 1_000
+
+
+# ── Notes a plugin wants whole (`Plugin.read_whole`, ledger P465) ─────
+
+from src import plugins  # noqa: E402
+
+
+def test_whole_notes_get_all_they_need_and_the_others_share_what_is_left():
+    keep = tools.share_budget_keeping_whole
+    assert keep([600, 1_000, 1_000], [True, False, False], 1_000, 1_000) == [600, 200, 200]
+    # The whole notes alone pass the budget: they share the whole room, the others get none.
+    assert keep([800, 800, 50], [True, True, False], 1_000, 1_000) == [500, 500, 0]
+    assert keep([800, 800, 50], [True, True, False], 1_000, 2_000) == [800, 800, 0]
+    assert keep([10, 20], [False, False], 1_000, 1_000) == tools.share_budget([10, 20], 1_000)
+
+
+def _marking(monkeypatch, mark):
+    plugin = plugins.Plugin(name="marker", read_whole=mark)
+    monkeypatch.setattr(plugins, "active", lambda: (plugin,))
+
+
+@pytest.mark.asyncio
+async def test_a_note_a_plugin_marks_comes_whole_and_the_others_give_up_their_share(vault, monkeypatch):
+    monkeypatch.setattr(tools.settings, "max_read_response_chars", 1_000)
+    _marking(monkeypatch, lambda paths, uid: {"rules.md": "A rule note, cut.", "elsewhere.md": "ignored"})
+    _write(vault, "rules.md", "r" * 700)
+    _write(vault, "other.md", "o" * 5_000)
+    rules, other = (await tools.read_notes_impl(["rules.md", "other.md"])).notes
+    assert rules.content == "r" * 700 and rules.truncated is False and rules.notice is None
+    assert len(other.content) == 300 and other.truncated is True
+    assert "A rule note" not in other.notice      # an unmarked note's notice is the core's own
+
+
+@pytest.mark.asyncio
+async def test_marked_notes_past_the_room_are_cut_and_say_so_first(vault, monkeypatch):
+    monkeypatch.setattr(tools.settings, "max_read_response_chars", 1_000)
+    _marking(monkeypatch, lambda paths, uid: {p: "A rule note, cut: read the rest." for p in paths if p != "n.md"})
+    _write(vault, "r1.md", "a" * 800)
+    _write(vault, "r2.md", "b" * 800)
+    _write(vault, "n.md", "c" * 100)
+    r1, r2, n = (await tools.read_notes_impl(["r1.md", "r2.md", "n.md"])).notes
+    assert len(r1.content) == len(r2.content) == 500
+    assert r1.notice.startswith("A rule note, cut: read the rest.\n\n")
+    assert 'Continue with `read_note(path="r1.md", offset=500)`.' in r1.notice
+    assert n.truncated is True and not n.notice.startswith("A rule note")   # no room left for it
+    monkeypatch.setattr(tools.settings, "read_notes_whole_max_chars", 2_000)
+    r1, r2, n = (await tools.read_notes_impl(["r1.md", "r2.md", "n.md"])).notes
+    assert r1.truncated is False and r2.truncated is False
+
+
+@pytest.mark.asyncio
+async def test_a_failing_hook_leaves_the_read_as_it_was_and_is_logged(vault, monkeypatch, caplog):
+    monkeypatch.setattr(tools.settings, "max_read_response_chars", 1_000)
+
+    def broken(paths, uid):
+        raise RuntimeError("no list")
+
+    _marking(monkeypatch, broken)
+    _write(vault, "a.md", "a" * 800)
+    _write(vault, "b.md", "b" * 800)
+    a, b = (await tools.read_notes_impl(["a.md", "b.md"])).notes
+    assert len(a.content) == len(b.content) == 500 and a.truncated is True
+    assert "plugin marker: read_whole failed" in caplog.text
+    _marking(monkeypatch, lambda paths, uid: ["a.md"])            # not a mapping: set aside too
+    a, b = (await tools.read_notes_impl(["a.md", "b.md"])).notes
+    assert len(a.content) == 500

@@ -224,6 +224,11 @@ class Plugin:
             mode); returns None, or a coroutine that runs as a background
             task until it ends or the server shuts down (`start_background`).
             It must return at once: its work goes in the coroutine.
+        read_whole: given the paths a `read_notes` call names and the user
+            id, the paths it must return whole rather than cut to a share of
+            the response cap, each with the line its notice opens with when
+            the room for them still runs out (`read_whole` below). Called off
+            the event loop, so it may read the vault.
     """
 
     name: str
@@ -235,6 +240,7 @@ class Plugin:
     tool_text: Mapping[str, str] = field(default_factory=dict)
     guide_text: str = ""
     startup: Callable[[], Coroutine[object, object, object] | None] | None = None
+    read_whole: Callable[[tuple[str, ...], int | None], Mapping[str, str]] | None = None
 
 
 class PluginLoadError(RuntimeError):
@@ -398,6 +404,33 @@ async def stop_background(tasks: list[asyncio.Task], timeout: float = 5.0) -> No
         task.cancel()
     if tasks:
         await asyncio.wait(tasks, timeout=timeout)
+
+
+def read_whole(paths: tuple[str, ...], user_id: int | None) -> dict[str, str]:
+    """The paths of a `read_notes` call that the loaded plugins want whole, each with its notice line.
+
+    The first plugin to name a path gives its line; a path the call didn't name is ignored. A
+    hook that raises or returns something other than a mapping of strings is logged at ERROR and
+    set aside: the read then shares its room as it would without plugins, and a note it cuts
+    still says so in its own notice, so nothing is cut silently.
+    """
+    out: dict[str, str] = {}
+    asked = set(paths)
+    for plugin in active():
+        if plugin.read_whole is None:
+            continue
+        try:
+            got = plugin.read_whole(paths, user_id)
+            if not isinstance(got, Mapping) or not all(isinstance(k, str) and isinstance(v, str)
+                                                       for k, v in got.items()):
+                raise TypeError(f"returned {type(got).__name__}, not a mapping of path to notice line")
+        except Exception:  # noqa: BLE001 - a plugin bug must not fail a read; logged
+            logger.exception("plugin %s: read_whole failed; read_notes shares its room without it", plugin.name)
+            continue
+        for path, line in got.items():
+            if path in asked:
+                out.setdefault(path, line)
+    return out
 
 
 def _error_line(plugin: Plugin, step: str, why: str, what: str = "write") -> str:

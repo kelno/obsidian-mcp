@@ -22,7 +22,9 @@ rule note in none of the pointer shapes and a rule no agent path then reaches
 `## For agents` sections, comes from a note in the vault, `rule_files`). A
 note write, or a move's destination, inside an area's folder when the caller hasn't called
 `open_area` for that area in the last hour is pointed out too
-(`area_opened`, `area_not_opened:`, ledger F89). The vault-specific behaviours
+(`area_opened`, `area_not_opened:`, ledger F89). `read_notes` returns the rule
+notes it is asked for whole, the call's other notes giving up their share
+(`read_whole`, ledger P465). The vault-specific behaviours
 still in the core, and the order they move here in, are in
 docs/architecture/plugins.md.
 """
@@ -42,6 +44,7 @@ from src.plugins.kelno_vault import (
     link_paths,
     note_names,
     open_area,
+    read_whole,
     rule_notes,
     task_lines,
     task_place,
@@ -219,4 +222,5 @@ plugin = plugins.Plugin(
                            _TITLE_HEADING_GUIDE, angle_brackets.GUIDE, _OPEN_AREA_GUIDE)),
     # Ends the path tools' helper process with the server (`agent_path_tools.helper_lifespan`).
     startup=agent_path_tools.helper_lifespan,
+    read_whole=read_whole.read_whole,
 )
