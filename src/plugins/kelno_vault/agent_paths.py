@@ -62,6 +62,11 @@ CONVENTIONS_NOTE = "_/agent/Vault conventions.md"
 AREA_CONVENTIONS_NOTE = "_/agent/Working on an area.md"
 WHERE_NOTE = "_/agent/Where agent instructions go.md"
 CODING_GUIDE = "_/agent/guides/coding-practices.md"
+#: The section of `CODING_GUIDE` that `open_area` serves for an AI-managed repo (ledger P464); an outside
+#: dependency in the vault (`_/Outside dependencies.md`), like `AREA_CONVENTIONS_NOTE`'s path.
+AI_MANAGED_HEADING = "AI-managed repos"
+#: The line a repo's own agent rules carry when the owner made it AI-managed (that section says so).
+AI_MANAGED_LINE = "This repository is AI-managed."
 ROLES_DIR = "_/agent/roles/"
 #: A main note as `open_area` serves it, without its For agents and Tasks sections: not the note's whole text, so not
 #: its id (a caller holding the whole note's hash would take one for the other). This, `note:` and `section:` name a
@@ -264,6 +269,53 @@ class Snapshot:
 
     def holds(self, folder: str) -> bool:
         return pc_norm(folder).lower() in self.folders
+
+    def repo(self, folder: str) -> Repo | None:
+        """The git repo `folder` is in, as the PC saw it, or None when it is in none.
+
+        Raises `RepoUnknown` when this snapshot can't tell: it holds neither the folder nor one above it, or the
+        folder's entry predates the `repo` key. The repo's own agent rules are the files of the entry's `loads`
+        inside the repo (its `CLAUDE.md` files and what they import from it) and its `AGENTS.md` files, which
+        Claude Code doesn't load but the owner's rules count (coding-practices, "AI-managed repos")."""
+        found = self.folder(folder)
+        if found is None:
+            raise RepoUnknown(f"{self.machine}'s snapshot holds neither {pc_norm(folder)} nor a folder above it")
+        held, entry = found
+        if "repo" not in entry:
+            raise RepoUnknown(f"{self.machine}'s snapshot predates the record of git repos")
+        facts = entry["repo"]
+        if not isinstance(facts, dict) or not facts.get("root"):
+            return None
+        root = pc_norm(facts["root"])
+        own = [e["id"] for e in entry.get("loads", []) if str(e.get("id", "")).startswith("file:")
+               and pc_inside(e["id"][len("file:"):], root)]
+        own += [pid for pid in facts.get("agents_md") or [] if isinstance(pid, str)]
+        declared = next((pid for pid in own if AI_MANAGED_LINE in ((self.files.get(pid.lower()) or {}).get("text")
+                                                                  or "")), None)
+        return Repo(self.folder_names.get(held.lower(), held), root,
+                    declared[len("file:"):] if declared else None)
+
+
+class RepoUnknown(Exception):
+    """A snapshot can't tell whether a folder is in a git repo; the message says why."""
+
+
+@dataclass(frozen=True)
+class Repo:
+    """A git repo on the PC, from its snapshot (`Snapshot.repo`)."""
+
+    #: The snapshot's folder whose entry answered: the folder asked about, or the deepest one above it.
+    held: str
+    #: The repo's top folder (the one holding `.git`).
+    root: str
+    #: The repo's own agent-rules file carrying `AI_MANAGED_LINE`, or None when none does.
+    ai_managed_in: str | None
+
+
+def pc_inside(path: str, folder: str) -> bool:
+    """Whether a PC path is `folder` or below it, compared as Windows does (case and `\\` against `/`)."""
+    p, f = pc_norm(path).lower(), pc_norm(folder).lower()
+    return p == f or p.startswith(f.rstrip("/") + "/")
 
 
 #: How a CLAUDE.md file below the start folder arrives (`load_folder_claude_md`), followed by its folder.
@@ -1291,10 +1343,35 @@ class PathBuilder:
         if frontmatter_flag(text, "code_project"):
             self.push(self.note_piece(CODING_GUIDE, WORK, how + " (code_project: true)", None,
                                       "code_project: true in the main note's frontmatter", "when met", True))
+        if asked == "start.folder":
+            self.load_work_repo(how)
         self.push(Piece(f"tool:{SERVER}:open_area/instructions", WORK, how + " (instructions)",
                         f"{SERVER}: open_area's result", self.setup.served.open_area_instructions, rule=False))
         self.not_followed.append("open_area's data lines: the area map, ledger entries and open tasks (built from "
                                  "the vault and the ledger at each call, not rules)")
+
+    def load_work_repo(self, how: str) -> None:
+        """What `open_area(folder=…)` adds when the folder is in a git repo: `repo_guide` points to coding-practices,
+        and an AI-managed repo gets that guide's `AI_MANAGED_HEADING` section as `ai_managed_repos`."""
+        if self.snap is None:
+            return  # said once already: no PC has written a snapshot
+        try:
+            repo = self.snap.repo(self.start.folder)
+        except RepoUnknown as exc:
+            self.not_followed.append(f"whether open_area finds a git repo in {self.start.folder}: {exc}")
+            return
+        if repo is None:
+            return
+        self.push(self.note_piece(CODING_GUIDE, WORK, how + " (repo_guide)", None,
+                                  f"repo_guide: {repo.root} is a git repo", "when met", True))
+        if repo.ai_managed_in:
+            body = section(self.v.text(CODING_GUIDE) or "", AI_MANAGED_HEADING)
+            if body:
+                self.push(Piece(f"section:{CODING_GUIDE}#{AI_MANAGED_HEADING}", WORK, how + " (ai_managed_repos)",
+                                self.v.where(CODING_GUIDE), body))
+            else:
+                self.broken.append({"from": f"tool:{SERVER}:open_area", "target": f"{CODING_GUIDE}#{AI_MANAGED_HEADING}",
+                                    "via": f"ai_managed_repos: {repo.ai_managed_in} says {AI_MANAGED_LINE!r}"})
 
     def load_tools(self, server: str) -> None:
         if server != SERVER:

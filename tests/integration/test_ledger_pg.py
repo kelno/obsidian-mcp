@@ -1383,6 +1383,41 @@ async def test_open_area_carries_the_working_on_an_area_note(sessionmaker, ctx, 
                for n in cut.notes)
 
 
+async def test_open_area_on_a_git_repo_names_coding_practices_and_on_an_ai_managed_one_carries_its_section(
+        sessionmaker, ctx):
+    """P464: whether the folder is a repo, and AI-managed, comes from the PC's snapshot; the section is read now."""
+    await _open_area_vault(sessionmaker, ctx)
+    guide = ctx / "_" / "agent" / "guides" / "coding-practices.md"
+    guide.parent.mkdir(parents=True)
+    guide.write_text("Code.\n\n## AI-managed repos\n\n- Commit without asking.\n", encoding="utf-8")
+    snap = ctx / "_" / "agent-paths" / "PC.json"
+    snap.parent.mkdir(parents=True)
+
+    def write(claude_md):
+        snap.write_text(json.dumps({
+            "format": 2, "machine": "PC", "made": "2026-11-29T10:00:00+01:00", "vault": "D:/vault",
+            "home": "C:/Users/me", "hooks": [],
+            "folders": {"D:/work/home-repo": {"loads": [{"id": "file:D:/work/home-repo/CLAUDE.md", "exists": True,
+                                                         "arrives": "loaded at the start by Claude Code (x)"}],
+                                              "repo": {"root": "D:/work/home-repo", "agents_md": []}}},
+            "files": {"file:D:/work/home-repo/CLAUDE.md": {"text": claude_md}}}), encoding="utf-8")
+
+    write("This repository is AI-managed.\n")
+    managed = await open_area_impl(folder="D:\\work\\home-repo")
+    assert managed.area == "area/home" and "_/agent/guides/coding-practices.md" in managed.repo_guide
+    assert "in ai_managed_repos" in managed.repo_guide
+    assert managed.ai_managed_repos == "- Commit without asking.\n"
+    fields = list(type(managed).model_fields)
+    assert fields.index("area_conventions") < fields.index("repo_guide") < fields.index("ai_managed_repos") \
+        < fields.index("main_note_text")
+
+    write("Repo rules.\n")
+    plain = await open_area_impl(folder="D:\\work\\home-repo")
+    assert "coding-practices.md" in plain.repo_guide and plain.ai_managed_repos is None
+    by_name = await open_area_impl(area="home")   # opened by name: no folder, so nothing about a repo
+    assert by_name.repo_guide is None and by_name.ai_managed_repos is None
+
+
 async def _indexed(sessionmaker, path, frontmatter):
     async with sessionmaker() as session:
         await session.execute(text(

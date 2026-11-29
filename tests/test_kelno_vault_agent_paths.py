@@ -784,6 +784,35 @@ def test_in_a_repo_the_tools_stop_at_what_claude_code_loads(vault):
     assert "file:D:/work/repo/CLAUDE.md" in [x.piece for x in coding.lines]
 
 
+def test_open_area_in_a_git_repo_puts_coding_practices_and_for_an_ai_managed_one_its_section_on_the_path(vault):
+    """P464: a session starting in a repo opens its area by folder, and open_area's `repo_guide` names
+    coding-practices; an AI-managed repo also gets the guide's "AI-managed repos" section."""
+    (vault / "_/agent/guides/coding-practices.md").write_text(
+        "Code rules.\n\n## AI-managed repos\n\n- Commit without asking.\n\n## Later\n\nx\n", encoding="utf-8")
+    old = path(PathStart(typical=2))   # the snapshot predates the `repo` key: said, not guessed
+    assert any("whether open_area finds a git repo in D:/work/repo" in x and "predates" in x
+               for x in old.structure.not_followed)
+    assert "section:_/agent/guides/coding-practices.md#AI-managed repos" not in ids(old)
+
+    folders = {**SNAPSHOT["folders"]}
+    folders["D:/work/repo"] = {**folders["D:/work/repo"], "repo": {"root": "D:/work/repo", "agents_md": []}}
+    snap = {**SNAPSHOT, "folders": folders, "files": {**SNAPSHOT["files"], "file:D:/work/repo/CLAUDE.md": {
+        "text": "Repo rules.\n\nThis repository is AI-managed.\n"}}}
+    (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps(snap), encoding="utf-8")
+    pieces = drawn(PathStart(typical=2))
+    section = pieces["section:_/agent/guides/coding-practices.md#AI-managed repos"]
+    assert section.arrives.startswith("served by open_area on Repo (ai_managed_repos)") and section.stage == ap.WORK
+    assert section.text.startswith("## AI-managed repos\n") and "## Later" not in section.text
+    guide = pieces["note:_/agent/guides/coding-practices.md"]
+    assert ("when met", None, "repo_guide: D:/work/repo is a git repo") in guide.arrivals
+
+    folders["D:/work/repo"] = {**folders["D:/work/repo"], "repo": None}   # in no git repo: nothing added
+    (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps({**snap, "folders": folders}), encoding="utf-8")
+    plain = path(PathStart(typical=2))
+    assert "section:_/agent/guides/coding-practices.md#AI-managed repos" not in ids(plain)
+    assert not any("git repo" in x for x in plain.structure.not_followed or [])
+
+
 def test_what_is_left_out_by_design_is_said_once_in_both_descriptions(vault):
     # Round 5: it was a line of every path's not_followed, read from the vault's Where agent instructions go.
     assert apt.BY_DESIGN.startswith("What the path tools don't follow, by design:")

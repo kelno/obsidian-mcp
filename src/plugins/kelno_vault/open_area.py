@@ -9,6 +9,7 @@ through the core's own helpers. See docs/architecture/open-area.md.
 """
 
 import asyncio
+import os
 from typing import Annotated
 
 from mcp.types import ToolAnnotations
@@ -32,6 +33,7 @@ from src.mcp_server.tools import (
     _tf,
     _tq,
 )
+from src.plugins.kelno_vault import agent_paths as _agent_paths
 from src.plugins.kelno_vault import area_map as _area_map
 from src.plugins.kelno_vault import area_opened as _area_opened
 from src.plugins.kelno_vault import areas_index as _areas_index
@@ -40,7 +42,7 @@ from src.plugins.kelno_vault.area_result import AreaTask, OpenAreaResult
 from src.services import open_note_url as _open_note_url, private_folders
 from src.services.fork_tasks import area_lookup as _area_lookup
 from src.services.tool_outcomes import body_refusal as _body_refusal
-from src.services.vault import parse_frontmatter, read_bytes
+from src.services.vault import _vault_root, parse_frontmatter, read_bytes
 
 #: The note listing every area in one table (columns "Related folders" and "Vault folder").
 AREAS_INDEX_PATH = "Areas/Areas.md"
@@ -79,6 +81,8 @@ OPEN_AREA_CONVENTIONS_NOTE = "_/agent/Working on an area.md"
 OPEN_AREA_CONVENTIONS_MAX_CHARS = 8000
 #: The area's rules for agents (its main note's `## For agents` section) are cut past this many characters.
 OPEN_AREA_FOR_AGENTS_MAX_CHARS = 8000
+#: coding-practices' "AI-managed repos" section, served as `ai_managed_repos`, is cut past this many characters.
+OPEN_AREA_AI_MANAGED_MAX_CHARS = 8000
 
 OPEN_AREA_INSTRUCTIONS = (
     "Starting work: check each task and entry against the work you're starting (read an entry with ledger_get "
@@ -209,6 +213,89 @@ async def _open_area_conventions(uid, notes: list[str]) -> str | None:
                      f"{len(body):,} characters: read_note(\"{path}\") has the rest.")
         body = body[:OPEN_AREA_CONVENTIONS_MAX_CHARS]
     return body
+
+
+# ── A folder in a git repo ──────────────────────────────────────────
+#
+# Agents in the owner's repos followed Claude Code's built-in "commit or push only when the user asks" in repos
+# the owner made AI-managed: the repo's one line says nothing more, and coding-practices, which explains it, went
+# unread (ledger C114, C119, C228, C230). Every Claude Code session outside the vault calls open_area first, so
+# its result names the guide and, for an AI-managed repo, carries the section itself (ledger P464). The server
+# can't see the PC: whether the folder is a repo, and what its agent rules say, come from the PC's snapshot
+# (`agent_paths.Snapshot.repo`), which the vault's sync brings here.
+
+_GUIDE = _agent_paths.CODING_GUIDE
+_HEADING = _agent_paths.AI_MANAGED_HEADING
+
+
+def _snapshots(uid, notes: list[str]) -> list[_agent_paths.Snapshot]:
+    """Every PC's snapshot, most recent first; one that can't be read is a note."""
+    folder = _vault_root(uid) / _agent_paths.SNAPSHOT_FOLDER
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".json") and not n.startswith("."))
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        notes.append(f"The PC snapshots in {_agent_paths.SNAPSHOT_FOLDER}/ could not be listed ({type(exc).__name__}).")
+        return []
+    found = []
+    for name in names:
+        path = f"{_agent_paths.SNAPSHOT_FOLDER}/{name}"
+        try:
+            found.append(_agent_paths.Snapshot.parse(_agent_paths.as_text(read_bytes(path, uid, MAX_NOTE_BYTES))))
+        except (ValueError, KeyError, OSError) as exc:
+            notes.append(f"The PC snapshot {path} could not be read ({type(exc).__name__}: {exc}).")
+    return sorted(found, key=lambda s: s.made or "", reverse=True)
+
+
+def _ai_managed_section(uid, notes: list[str]) -> str | None:
+    """coding-practices' `AI-managed repos` section, read now; None with a note when it can't be."""
+    missing = f"so its \"{_HEADING}\" section is not included: read it with read_note(\"{_GUIDE}\", section=\"{_HEADING}\")"
+    try:
+        text_ = _read_vault_text(_GUIDE, uid)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        notes.append(f"The note {_GUIDE} could not be read ({type(exc).__name__}), {missing}.")
+        return None
+    body = (_areas_index.section_body(_areas_index.strip_frontmatter(text_), _HEADING) or "").strip("\n")
+    if not body.strip():
+        notes.append(f"The note {_GUIDE} has no \"## {_HEADING}\" section, or an empty one: it was renamed or "
+                     f"moved, which breaks what open_area serves (the vault's _/Outside dependencies.md).")
+        return None
+    body += "\n"
+    if len(body) > OPEN_AREA_AI_MANAGED_MAX_CHARS:
+        notes.append(f"The \"{_HEADING}\" section is cut at {OPEN_AREA_AI_MANAGED_MAX_CHARS:,} of {len(body):,} "
+                     f"characters: read_note(\"{_GUIDE}\", section=\"{_HEADING}\") has the rest.")
+        body = body[:OPEN_AREA_AI_MANAGED_MAX_CHARS]
+    return body
+
+
+def _open_area_repo(folder: str, uid, notes: list[str]) -> tuple[str | None, str | None]:
+    """`(repo_guide, ai_managed_repos)` for a folder outside the vault; both None when it is in no git repo."""
+    snaps = _snapshots(uid, notes)
+    snap = next((s for s in snaps if s.folder(folder) is not None), None)
+    try:
+        if snap is None:
+            raise _agent_paths.RepoUnknown("no PC snapshot holds it or a folder above it" if snaps
+                                           else f"no PC has written a snapshot to {_agent_paths.SNAPSHOT_FOLDER}/")
+        repo = snap.repo(folder)
+    except _agent_paths.RepoUnknown as exc:
+        notes.append(f"Whether {folder} is in a git repo is unknown ({exc}). If it is, read {_GUIDE} before working "
+                     f"on its files, and its \"{_HEADING}\" section when the repo's agent rules say "
+                     f"\"{_agent_paths.AI_MANAGED_LINE}\".")
+        return None, None
+    if repo is None:
+        return None, None
+    guide = (f"{folder} is in the git repo {repo.root} (as {snap.machine} saw it): before working on its files, read "
+             f"the vault's note {_GUIDE}, the owner's rules for code work in any repo.")
+    if repo.ai_managed_in is None:
+        return guide, None
+    section = _ai_managed_section(uid, notes)
+    guide += (f" The repo's agent rules ({repo.ai_managed_in}) say \"{_agent_paths.AI_MANAGED_LINE}\": that "
+              f"guide's \"{_HEADING}\" section"
+              + (", in ai_managed_repos," if section else "")
+              + " says what that changes, such as committing and pushing without being asked, in place of Claude "
+                "Code's own \"commit or push only when the user asks\"; follow it.")
+    return guide, section
 
 
 async def _open_area_entries(tag: str, uid, notes: list[str]) -> tuple[list, bool]:
@@ -397,10 +484,11 @@ async def open_area_impl(area: str | None = None, folder: str | None = None) -> 
             notes = [f"{folder} belongs to the area {row.name!r}, but {why}: the "
                      f"list of areas says \"{row.vault_cell}\"."]
             conventions = await _open_area_conventions(uid, notes)
+            repo_guide, ai_managed = await asyncio.to_thread(_open_area_repo, folder, uid, notes)
             return OpenAreaResult(
                 found=True, name=row.name, matched_folder=matched_folder, related_folders=row.folders or None,
                 main_note=row.main_note, main_note_open_url=_open_area_note_url(row.main_note),
-                area_conventions=conventions, notes=notes)
+                area_conventions=conventions, repo_guide=repo_guide, ai_managed_repos=ai_managed, notes=notes)
         tag, main_note, description = declared[row.main_note.casefold()]
     else:
         try:
@@ -414,6 +502,8 @@ async def open_area_impl(area: str | None = None, folder: str | None = None) -> 
     if rows is not None and row is None:
         notes.append(f"The area has no row in {AREAS_INDEX_PATH}, so its related folders are unknown.")
     conventions = await _open_area_conventions(uid, notes)
+    repo_guide, ai_managed = (await asyncio.to_thread(_open_area_repo, folder, uid, notes) if folder is not None
+                              else (None, None))
     text_, full_chars, for_agents, code_project = await _open_area_main_note(main_note, uid, notes)
     area_map = await _open_area_map(main_note, uid, notes)
     entries, entries_truncated = await _open_area_entries(tag, uid, notes)
@@ -424,7 +514,8 @@ async def open_area_impl(area: str | None = None, folder: str | None = None) -> 
     return OpenAreaResult(
         found=True, area=tag, tag="#" + tag, name=row.name if row else None, description=description,
         code_project=code_project, main_note=main_note, main_note_open_url=_open_area_note_url(main_note), archived=archived,
-        matched_folder=matched_folder, for_agents=for_agents, area_conventions=conventions, main_note_text=text_,
+        matched_folder=matched_folder, for_agents=for_agents, area_conventions=conventions, repo_guide=repo_guide,
+        ai_managed_repos=ai_managed, main_note_text=text_,
         main_note_chars=full_chars, related_folders=(row.folders or None) if row else None, map=area_map,
         entries=entries or None, entries_truncated=entries_truncated or None,
         tasks=tasks or None, tasks_total=tasks_total if tasks_total > len(tasks) else None,
@@ -459,7 +550,11 @@ async def open_area(
     `## For agents` section: the rules for working in this area; follow
     them; absent when the area has none), the vault's conventions for
     working on any area (`area_conventions`, the vault's note
-    `_/agent/Working on an area.md`, read at each call; follow them), its
+    `_/agent/Working on an area.md`, read at each call; follow them),
+    for a `folder` in a git repo (as the PC's snapshot saw it) `repo_guide`,
+    saying to read `_/agent/guides/coding-practices.md` before working on
+    its files, and when the repo's agent rules make it AI-managed, that
+    guide's "AI-managed repos" section as `ai_managed_repos` (follow it), its
     main note's text (`## Current position` and the rest; without
     its For agents and Tasks sections), its related folders
     outside the vault, a `map` of its folder (each note's one-line

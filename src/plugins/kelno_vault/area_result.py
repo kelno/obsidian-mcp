@@ -63,9 +63,15 @@ class OpenAreaResult(_OmitNone):
     #: `## For agents` section (as the vault's list of rule files names it),
     #: kept out of `main_note_text`. Absent when the area has none.
     for_agents: str | None = None
-    #: The vault's conventions for working on any area: the `## Working on an
-    #: area` section of the vault guide note (`VAULT_GUIDE_NOTE`), read at each call.
+    #: The vault's conventions for working on any area: the note
+    #: `_/agent/Working on an area.md` (`OPEN_AREA_CONVENTIONS_NOTE`), read at each call.
     area_conventions: str | None = None
+    #: `folder=` in a git repo, as the PC's snapshot saw it: the line saying to
+    #: read coding-practices before working on its files. Absent otherwise.
+    repo_guide: str | None = None
+    #: The repo's agent rules say "This repository is AI-managed.": coding-practices'
+    #: "AI-managed repos" section, read at each call. Absent otherwise.
+    ai_managed_repos: str | None = None
     #: The main note's text without its frontmatter, its `## For agents`
     #: section (`for_agents`) and its `## Tasks` section (the open tasks are
     #: below, from every note).
