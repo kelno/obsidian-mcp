@@ -1,7 +1,7 @@
-"""open_area on a folder in a git repo: `repo_guide` names coding-practices, and an AI-managed repo also gets
-that guide's "AI-managed repos" section as `ai_managed_repos` (ledger P464).
+"""open_area on a folder in a git repo: `repo_guide` carries coding-practices whole, and an AI-managed repo also
+gets the guide ai-managed-repos whole as `ai_managed_repos` (ledger P464, P471).
 
-Offline: the vault is a tmp dir holding a PC snapshot (`_/agent-paths/<machine>.json`) and the guide; the
+Offline: the vault is a tmp dir holding a PC snapshot (`_/agent-paths/<machine>.json`) and the two guides; the
 functions under test read nothing else. That open_area's result carries the two fields is checked with the
 database in tests/integration/test_ledger_pg.py.
 """
@@ -14,8 +14,8 @@ from src.plugins.kelno_vault import agent_paths as ap
 from src.plugins.kelno_vault import open_area as oa
 from src.services import vault as vault_service
 
-GUIDE = ("---\ndescription: code work\n---\nIntro.\n\n## Commits\n\n- Do not commit.\n\n"
-         "## AI-managed repos\n\nServed by open_area.\n\n- Commit without asking.\n\n## After\n\nnot this\n")
+CODING = "---\ndescription: code work\n---\nCode rules.\n\n## Commits\n\n- Do not commit.\n"
+MANAGED = "---\ndescription: AI-managed\n---\nOn top of coding-practices.\n\n- Commit without asking.\n"
 
 
 def entry(folder, repo, *loads):
@@ -71,14 +71,17 @@ def test_a_snapshot_tells_a_repo_its_root_and_whether_it_is_ai_managed():
         snap.repo("E:/games")
 
 
+
 @pytest.fixture
 def vault(tmp_path, monkeypatch):
     monkeypatch.setattr(tools.settings, "vault_path", str(tmp_path))
     monkeypatch.setattr(tools.settings, "multi_user_mode", False)
     vault_service.clear_user_vault_cache()
     (tmp_path / "_" / "agent-paths").mkdir(parents=True)
-    (tmp_path / "_" / "agent" / "guides").mkdir(parents=True)
-    (tmp_path / "_" / "agent" / "guides" / "coding-practices.md").write_text(GUIDE, encoding="utf-8")
+    guides = tmp_path / "_" / "agent" / "guides"
+    guides.mkdir(parents=True)
+    (guides / "coding-practices.md").write_text(CODING, encoding="utf-8")
+    (guides / "ai-managed-repos.md").write_text(MANAGED, encoding="utf-8")
     yield tmp_path
     vault_service.clear_user_vault_cache()
 
@@ -88,23 +91,28 @@ def write_snapshot(vault, **kw):
     (vault / "_" / "agent-paths" / f"{data['machine']}.json").write_text(json.dumps(data), encoding="utf-8")
 
 
-def test_an_ai_managed_repo_gets_the_guide_and_its_section(vault):
+def test_an_ai_managed_repo_gets_both_guides_whole(vault):
     write_snapshot(vault)
     notes = []
-    guide, section = oa._open_area_repo("D:\\work\\managed", None, notes)
-    assert "D:\\work\\managed is in the git repo D:/work/managed (as PC saw it)" in guide
-    assert "read the vault's note _/agent/guides/coding-practices.md" in guide
-    assert "D:/work/managed/docs/rules.md" in guide and "in ai_managed_repos" in guide
-    assert "commit or push only when the user asks" in guide
-    assert section == "Served by open_area.\n\n- Commit without asking.\n"     # read now, frontmatter left out
+    coding, managed = oa._open_area_repo("D:\\work\\managed", None, notes)
+    lead, body = coding.split("\n\n", 1)
+    assert "D:\\work\\managed is in the git repo D:/work/managed (as PC saw it)" in lead
+    assert "_/agent/guides/coding-practices.md, read now" in lead
+    assert body == "Code rules.\n\n## Commits\n\n- Do not commit.\n"            # whole, frontmatter left out
+    lead, body = managed.split("\n\n", 1)
+    assert "D:/work/managed/docs/rules.md" in lead and "commit or push only when the user asks" in lead
+    assert body == "On top of coding-practices.\n\n- Commit without asking.\n"
     assert notes == []
+    # Read at each call.
+    (vault / "_" / "agent" / "guides" / "ai-managed-repos.md").write_text("Edited.\n", encoding="utf-8")
+    assert oa._open_area_repo("D:\\work\\managed", None, [])[1].endswith("\n\nEdited.\n")
 
 
-def test_a_plain_repo_gets_the_guide_only_and_a_folder_in_no_repo_nothing(vault):
+def test_a_plain_repo_gets_coding_practices_only_and_a_folder_in_no_repo_nothing(vault):
     write_snapshot(vault)
     notes = []
-    guide, section = oa._open_area_repo("D:\\work\\plain", None, notes)
-    assert "coding-practices.md" in guide and "AI-managed" not in guide and section is None
+    coding, managed = oa._open_area_repo("D:\\work\\plain", None, notes)
+    assert coding.endswith("- Do not commit.\n") and managed is None
     assert oa._open_area_repo("D:\\work\\notes", None, notes) == (None, None)
     assert notes == []
 
@@ -113,6 +121,7 @@ def test_when_no_snapshot_can_tell_a_note_says_what_to_check(vault):
     notes = []
     assert oa._open_area_repo("D:\\work\\managed", None, notes) == (None, None)
     assert "no PC has written a snapshot" in notes[0] and "read _/agent/guides/coding-practices.md" in notes[0]
+    assert "_/agent/guides/ai-managed-repos.md too" in notes[0]
     write_snapshot(vault)
     notes = []
     oa._open_area_repo("D:\\work\\old", None, notes)
@@ -127,24 +136,29 @@ def test_the_newest_snapshot_holding_the_folder_answers(vault):
     write_snapshot(vault, machine="LAPTOP", made="2026-11-30T10:00:00+01:00",
                    folders={"D:/work/managed": entry("D:/work/managed", None)})
     assert oa._open_area_repo("D:\\work\\managed", None, []) == (None, None)   # LAPTOP's is newer
-    guide, _ = oa._open_area_repo("D:\\work\\plain", None, [])                  # only PC holds it
-    assert "as PC saw it" in guide
+    coding, _ = oa._open_area_repo("D:\\work\\plain", None, [])                 # only PC holds it
+    assert "as PC saw it" in coding
     (vault / "_" / "agent-paths" / "BROKEN.json").write_text("{", encoding="utf-8")
     notes = []
     oa._open_area_repo("D:\\work\\plain", None, notes)
     assert any("BROKEN.json could not be read" in n for n in notes)
 
 
-def test_a_missing_or_long_section_is_said(vault, monkeypatch):
+def test_a_missing_empty_or_long_guide_is_said(vault, monkeypatch):
     write_snapshot(vault)
-    path = vault / "_" / "agent" / "guides" / "coding-practices.md"
-    path.write_text("## Commits\n\n- x\n", encoding="utf-8")
+    managed = vault / "_" / "agent" / "guides" / "ai-managed-repos.md"
+    managed.unlink()
     notes = []
-    guide, section = oa._open_area_repo("D:\\work\\managed", None, notes)
-    assert section is None and "in ai_managed_repos" not in guide and "AI-managed repos\" section says" in guide
-    assert "no \"## AI-managed repos\" section" in notes[0] and "Outside dependencies" in notes[0]
-    path.write_text(GUIDE, encoding="utf-8")
-    monkeypatch.setattr(oa, "OPEN_AREA_AI_MANAGED_MAX_CHARS", 5)
+    coding, missing = oa._open_area_repo("D:\\work\\managed", None, notes)
+    assert coding and missing is None
+    assert "ai-managed-repos.md was not found" in notes[0] and "Outside dependencies" in notes[0]
+    managed.write_text("---\ndescription: x\n---\n\n", encoding="utf-8")
     notes = []
-    assert oa._open_area_repo("D:\\work\\managed", None, notes)[1] == "Serve"
-    assert "cut at 5 of" in notes[0] and 'section="AI-managed repos") has the rest' in notes[0]
+    assert oa._open_area_repo("D:\\work\\managed", None, notes)[1] is None and "is empty" in notes[0]
+    managed.write_text(MANAGED, encoding="utf-8")
+    monkeypatch.setattr(oa, "OPEN_AREA_GUIDE_MAX_CHARS", 5)
+    notes = []
+    coding, managed_text = oa._open_area_repo("D:\\work\\managed", None, notes)
+    assert coding.endswith("\n\nCode ") and managed_text.endswith("\n\nOn to")
+    assert any("coding-practices.md is cut at 5 of" in n and 'read_note("_/agent/guides/coding-practices.md")' in n
+               for n in notes)

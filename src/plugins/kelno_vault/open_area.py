@@ -81,8 +81,8 @@ OPEN_AREA_CONVENTIONS_NOTE = "_/agent/Working on an area.md"
 OPEN_AREA_CONVENTIONS_MAX_CHARS = 8000
 #: The area's rules for agents (its main note's `## For agents` section) are cut past this many characters.
 OPEN_AREA_FOR_AGENTS_MAX_CHARS = 8000
-#: coding-practices' "AI-managed repos" section, served as `ai_managed_repos`, is cut past this many characters.
-OPEN_AREA_AI_MANAGED_MAX_CHARS = 8000
+#: The guides served for a repo (`repo_guide`, `ai_managed_repos`) are each cut past this many characters.
+OPEN_AREA_GUIDE_MAX_CHARS = 25000
 
 OPEN_AREA_INSTRUCTIONS = (
     "Starting work: check each task and entry against the work you're starting (read an entry with ledger_get "
@@ -220,12 +220,14 @@ async def _open_area_conventions(uid, notes: list[str]) -> str | None:
 # Agents in the owner's repos followed Claude Code's built-in "commit or push only when the user asks" in repos
 # the owner made AI-managed: the repo's one line says nothing more, and coding-practices, which explains it, went
 # unread (ledger C114, C119, C228, C230). Every Claude Code session outside the vault calls open_area first, so
-# its result names the guide and, for an AI-managed repo, carries the section itself (ledger P464). The server
-# can't see the PC: whether the folder is a repo, and what its agent rules say, come from the PC's snapshot
-# (`agent_paths.Snapshot.repo`), which the vault's sync brings here.
+# its result carries the guides themselves, read at each call: coding-practices for any repo, ai-managed-repos
+# for an AI-managed one (ledger P464, P471). A line naming a guide was not enough: agents open a text one call
+# away only about half the time (ledger Q145). The server can't see the PC: whether the folder is a repo, and
+# what its agent rules say, come from the PC's snapshot (`agent_paths.Snapshot.repo`), which the vault's sync
+# brings here.
 
-_GUIDE = _agent_paths.CODING_GUIDE
-_HEADING = _agent_paths.AI_MANAGED_HEADING
+_CODING = _agent_paths.CODING_GUIDE
+_AI_MANAGED = _agent_paths.AI_MANAGED_GUIDE
 
 
 def _snapshots(uid, notes: list[str]) -> list[_agent_paths.Snapshot]:
@@ -248,29 +250,33 @@ def _snapshots(uid, notes: list[str]) -> list[_agent_paths.Snapshot]:
     return sorted(found, key=lambda s: s.made or "", reverse=True)
 
 
-def _ai_managed_section(uid, notes: list[str]) -> str | None:
-    """coding-practices' `AI-managed repos` section, read now; None with a note when it can't be."""
-    missing = f"so its \"{_HEADING}\" section is not included: read it with read_note(\"{_GUIDE}\", section=\"{_HEADING}\")"
+def _guide(path: str, lead: str, uid, notes: list[str]) -> str | None:
+    """`lead`, a blank line, then the guide at `path` without its frontmatter, read now; None with a note when it
+    can't be read or is empty (a move or rename of the guide is a change in the vault's _/Outside dependencies.md)."""
+    missing = f"so it is not included: read it with read_note(\"{path}\") before working on the repo's files"
     try:
-        text_ = _read_vault_text(_GUIDE, uid)
-    except (FileNotFoundError, ValueError, OSError) as exc:
-        notes.append(f"The note {_GUIDE} could not be read ({type(exc).__name__}), {missing}.")
+        body = _areas_index.strip_frontmatter(_read_vault_text(path, uid)).strip("\n")
+    except FileNotFoundError:
+        notes.append(f"The guide {path} was not found, {missing}; it was moved or renamed, which breaks what "
+                     "open_area serves (the vault's _/Outside dependencies.md).")
         return None
-    body = (_areas_index.section_body(_areas_index.strip_frontmatter(text_), _HEADING) or "").strip("\n")
+    except (ValueError, OSError) as exc:
+        notes.append(f"The guide {path} could not be read ({type(exc).__name__}), {missing}.")
+        return None
     if not body.strip():
-        notes.append(f"The note {_GUIDE} has no \"## {_HEADING}\" section, or an empty one: it was renamed or "
-                     f"moved, which breaks what open_area serves (the vault's _/Outside dependencies.md).")
+        notes.append(f"The guide {path} is empty, {missing}.")
         return None
     body += "\n"
-    if len(body) > OPEN_AREA_AI_MANAGED_MAX_CHARS:
-        notes.append(f"The \"{_HEADING}\" section is cut at {OPEN_AREA_AI_MANAGED_MAX_CHARS:,} of {len(body):,} "
-                     f"characters: read_note(\"{_GUIDE}\", section=\"{_HEADING}\") has the rest.")
-        body = body[:OPEN_AREA_AI_MANAGED_MAX_CHARS]
-    return body
+    if len(body) > OPEN_AREA_GUIDE_MAX_CHARS:
+        notes.append(f"The guide {path} is cut at {OPEN_AREA_GUIDE_MAX_CHARS:,} of {len(body):,} characters: "
+                     f"read_note(\"{path}\") has it whole; read the rest before working on the repo's files.")
+        body = body[:OPEN_AREA_GUIDE_MAX_CHARS]
+    return f"{lead}\n\n{body}"
 
 
 def _open_area_repo(folder: str, uid, notes: list[str]) -> tuple[str | None, str | None]:
-    """`(repo_guide, ai_managed_repos)` for a folder outside the vault; both None when it is in no git repo."""
+    """`(repo_guide, ai_managed_repos)` for a folder outside the vault, each a line saying why, then the guide
+    whole; both None when it is in no git repo."""
     snaps = _snapshots(uid, notes)
     snap = next((s for s in snaps if s.folder(folder) is not None), None)
     try:
@@ -279,23 +285,22 @@ def _open_area_repo(folder: str, uid, notes: list[str]) -> tuple[str | None, str
                                            else f"no PC has written a snapshot to {_agent_paths.SNAPSHOT_FOLDER}/")
         repo = snap.repo(folder)
     except _agent_paths.RepoUnknown as exc:
-        notes.append(f"Whether {folder} is in a git repo is unknown ({exc}). If it is, read {_GUIDE} before working "
-                     f"on its files, and its \"{_HEADING}\" section when the repo's agent rules say "
+        notes.append(f"Whether {folder} is in a git repo is unknown ({exc}). If it is, read {_CODING} before working "
+                     f"on its files, and {_AI_MANAGED} too when the repo's agent rules say "
                      f"\"{_agent_paths.AI_MANAGED_LINE}\".")
         return None, None
     if repo is None:
         return None, None
-    guide = (f"{folder} is in the git repo {repo.root} (as {snap.machine} saw it): before working on its files, read "
-             f"the vault's note {_GUIDE}, the owner's rules for code work in any repo.")
+    coding = _guide(_CODING, f"{folder} is in the git repo {repo.root} (as {snap.machine} saw it). Below is the "
+                             f"vault's {_CODING}, read now: the owner's rules for code work in any repo. Follow it "
+                             "when working on the repo's files.", uid, notes)
     if repo.ai_managed_in is None:
-        return guide, None
-    section = _ai_managed_section(uid, notes)
-    guide += (f" The repo's agent rules ({repo.ai_managed_in}) say \"{_agent_paths.AI_MANAGED_LINE}\": that "
-              f"guide's \"{_HEADING}\" section"
-              + (", in ai_managed_repos," if section else "")
-              + " says what that changes, such as committing and pushing without being asked, in place of Claude "
-                "Code's own \"commit or push only when the user asks\"; follow it.")
-    return guide, section
+        return coding, None
+    managed = _guide(_AI_MANAGED, f"The repo's agent rules ({repo.ai_managed_in}) say "
+                                  f"\"{_agent_paths.AI_MANAGED_LINE}\" Below is the vault's {_AI_MANAGED}, read now. "
+                                  "It applies on top of coding-practices, and replaces Claude Code's own \"commit or "
+                                  "push only when the user asks\": follow it.", uid, notes)
+    return coding, managed
 
 
 async def _open_area_entries(tag: str, uid, notes: list[str]) -> tuple[list, bool]:
@@ -551,10 +556,10 @@ async def open_area(
     them; absent when the area has none), the vault's conventions for
     working on any area (`area_conventions`, the vault's note
     `_/agent/Working on an area.md`, read at each call; follow them),
-    for a `folder` in a git repo (as the PC's snapshot saw it) `repo_guide`,
-    saying to read `_/agent/guides/coding-practices.md` before working on
-    its files, and when the repo's agent rules make it AI-managed, that
-    guide's "AI-managed repos" section as `ai_managed_repos` (follow it), its
+    for a `folder` in a git repo (as the PC's snapshot saw it) the guide
+    `_/agent/guides/coding-practices.md` whole as `repo_guide`, and when the
+    repo's agent rules make it AI-managed, `_/agent/guides/ai-managed-repos.md`
+    whole as `ai_managed_repos`, both read at each call (follow them), its
     main note's text (`## Current position` and the rest; without
     its For agents and Tasks sections), its related folders
     outside the vault, a `map` of its folder (each note's one-line

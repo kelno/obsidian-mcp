@@ -62,10 +62,10 @@ CONVENTIONS_NOTE = "_/agent/Vault conventions.md"
 AREA_CONVENTIONS_NOTE = "_/agent/Working on an area.md"
 WHERE_NOTE = "_/agent/Where agent instructions go.md"
 CODING_GUIDE = "_/agent/guides/coding-practices.md"
-#: The section of `CODING_GUIDE` that `open_area` serves for an AI-managed repo (ledger P464); an outside
-#: dependency in the vault (`_/Outside dependencies.md`), like `AREA_CONVENTIONS_NOTE`'s path.
-AI_MANAGED_HEADING = "AI-managed repos"
-#: The line a repo's own agent rules carry when the owner made it AI-managed (that section says so).
+#: The guide `open_area` serves whole for an AI-managed repo, beside `CODING_GUIDE` (ledger P464, P471); its path
+#: is an outside dependency in the vault (`_/Outside dependencies.md`), like `AREA_CONVENTIONS_NOTE`'s.
+AI_MANAGED_GUIDE = "_/agent/guides/ai-managed-repos.md"
+#: The line a repo's own agent rules carry when the owner made it AI-managed (that guide says so).
 AI_MANAGED_LINE = "This repository is AI-managed."
 ROLES_DIR = "_/agent/roles/"
 #: A main note as `open_area` serves it, without its For agents and Tasks sections: not the note's whole text, so not
@@ -1351,8 +1351,8 @@ class PathBuilder:
                                  "the vault and the ledger at each call, not rules)")
 
     def load_work_repo(self, how: str) -> None:
-        """What `open_area(folder=…)` adds when the folder is in a git repo: `repo_guide` points to coding-practices,
-        and an AI-managed repo gets that guide's `AI_MANAGED_HEADING` section as `ai_managed_repos`."""
+        """What `open_area(folder=…)` serves whole when the folder is in a git repo: coding-practices as `repo_guide`,
+        and for an AI-managed repo `AI_MANAGED_GUIDE` as `ai_managed_repos`, each read from the vault."""
         if self.snap is None:
             return  # said once already: no PC has written a snapshot
         try:
@@ -1362,16 +1362,15 @@ class PathBuilder:
             return
         if repo is None:
             return
-        self.push(self.note_piece(CODING_GUIDE, WORK, how + " (repo_guide)", None,
-                                  f"repo_guide: {repo.root} is a git repo", "when met", True))
+        served = [(CODING_GUIDE, "repo_guide", f"{repo.root} is a git repo")]
         if repo.ai_managed_in:
-            body = section(self.v.text(CODING_GUIDE) or "", AI_MANAGED_HEADING)
-            if body:
-                self.push(Piece(f"section:{CODING_GUIDE}#{AI_MANAGED_HEADING}", WORK, how + " (ai_managed_repos)",
-                                self.v.where(CODING_GUIDE), body))
+            served.append((AI_MANAGED_GUIDE, "ai_managed_repos", f"{repo.ai_managed_in} says {AI_MANAGED_LINE!r}"))
+        for note, field_name, why in served:
+            text = self.v.text(note)
+            if text:
+                self.push(Piece(f"note:{note}", WORK, f"{how} ({field_name})", self.v.where(note), text))
             else:
-                self.broken.append({"from": f"tool:{SERVER}:open_area", "target": f"{CODING_GUIDE}#{AI_MANAGED_HEADING}",
-                                    "via": f"ai_managed_repos: {repo.ai_managed_in} says {AI_MANAGED_LINE!r}"})
+                self.broken.append({"from": f"tool:{SERVER}:open_area", "target": note, "via": f"{field_name}: {why}"})
 
     def load_tools(self, server: str) -> None:
         if server != SERVER:

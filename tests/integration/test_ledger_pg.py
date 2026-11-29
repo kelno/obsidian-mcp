@@ -1383,13 +1383,14 @@ async def test_open_area_carries_the_working_on_an_area_note(sessionmaker, ctx, 
                for n in cut.notes)
 
 
-async def test_open_area_on_a_git_repo_names_coding_practices_and_on_an_ai_managed_one_carries_its_section(
-        sessionmaker, ctx):
-    """P464: whether the folder is a repo, and AI-managed, comes from the PC's snapshot; the section is read now."""
+async def test_open_area_on_a_git_repo_serves_coding_practices_and_on_an_ai_managed_one_its_guide(sessionmaker, ctx):
+    """P464, P471: whether the folder is a repo, and AI-managed, comes from the PC's snapshot; both guides are
+    served whole, read now."""
     await _open_area_vault(sessionmaker, ctx)
-    guide = ctx / "_" / "agent" / "guides" / "coding-practices.md"
-    guide.parent.mkdir(parents=True)
-    guide.write_text("Code.\n\n## AI-managed repos\n\n- Commit without asking.\n", encoding="utf-8")
+    guides = ctx / "_" / "agent" / "guides"
+    guides.mkdir(parents=True)
+    (guides / "coding-practices.md").write_text("Code.\n", encoding="utf-8")
+    (guides / "ai-managed-repos.md").write_text("- Commit without asking.\n", encoding="utf-8")
     snap = ctx / "_" / "agent-paths" / "PC.json"
     snap.parent.mkdir(parents=True)
 
@@ -1404,16 +1405,15 @@ async def test_open_area_on_a_git_repo_names_coding_practices_and_on_an_ai_manag
 
     write("This repository is AI-managed.\n")
     managed = await open_area_impl(folder="D:\\work\\home-repo")
-    assert managed.area == "area/home" and "_/agent/guides/coding-practices.md" in managed.repo_guide
-    assert "in ai_managed_repos" in managed.repo_guide
-    assert managed.ai_managed_repos == "- Commit without asking.\n"
+    assert managed.area == "area/home" and managed.repo_guide.endswith("\n\nCode.\n")
+    assert managed.ai_managed_repos.endswith("\n\n- Commit without asking.\n")
     fields = list(type(managed).model_fields)
     assert fields.index("area_conventions") < fields.index("repo_guide") < fields.index("ai_managed_repos") \
         < fields.index("main_note_text")
 
     write("Repo rules.\n")
     plain = await open_area_impl(folder="D:\\work\\home-repo")
-    assert "coding-practices.md" in plain.repo_guide and plain.ai_managed_repos is None
+    assert plain.repo_guide.endswith("\n\nCode.\n") and plain.ai_managed_repos is None
     by_name = await open_area_impl(area="home")   # opened by name: no folder, so nothing about a repo
     assert by_name.repo_guide is None and by_name.ai_managed_repos is None
 

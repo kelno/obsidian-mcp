@@ -67,10 +67,10 @@ class OpenAreaResult(_OmitNone):
     #: `_/agent/Working on an area.md` (`OPEN_AREA_CONVENTIONS_NOTE`), read at each call.
     area_conventions: str | None = None
     #: `folder=` in a git repo, as the PC's snapshot saw it: the line saying to
-    #: read coding-practices before working on its files. Absent otherwise.
+    #: follow coding-practices, then that guide whole, read at each call. Absent otherwise.
     repo_guide: str | None = None
-    #: The repo's agent rules say "This repository is AI-managed.": coding-practices'
-    #: "AI-managed repos" section, read at each call. Absent otherwise.
+    #: The repo's agent rules say "This repository is AI-managed.": a line saying so,
+    #: then the guide `_/agent/guides/ai-managed-repos.md` whole, read at each call. Absent otherwise.
     ai_managed_repos: str | None = None
     #: The main note's text without its frontmatter, its `## For agents`
     #: section (`for_agents`) and its `## Tasks` section (the open tasks are
