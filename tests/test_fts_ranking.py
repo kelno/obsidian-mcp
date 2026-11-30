@@ -507,9 +507,9 @@ def test_the_two_search_tools_remain_symmetric_peers():
     # The three-peer routing sentence (#354) replaced the two "use … instead"
     # lines; it names every peer and ranks none.
     routing = (
-        "Exact identifiers, code symbols, titles or known phrases: `keyword_search`. "
-        "Conceptual or paraphrased questions: `semantic_search`. Unsure which: "
-        "`hybrid_search`."
+        "Use `keyword_search` for exact identifiers, code symbols, titles or known phrases, "
+        "`semantic_search` for conceptual or paraphrased questions, and `hybrid_search` "
+        "when unsure which."
     )
     assert routing in " ".join(keyword.split())
     assert routing in " ".join(semantic.split())

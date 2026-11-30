@@ -98,7 +98,7 @@ async def test_truncation_notice_offers_a_usable_next_offset(vault, cap):
 
     second = await tools.read_note_impl("huge.md", offset=500)
     assert (second.offset, second.total_chars) == (500, 5_000)
-    assert "showing characters 500–1,000 of 5,000" in second.notice
+    assert "shows characters 500–1,000 of 5,000" in second.notice
     # The windows must be adjacent, not overlapping or gapped.
     assert second.next_offset == 1_000
     assert first.content + second.content == "abcdefghij" * 100
@@ -108,7 +108,7 @@ async def test_truncation_notice_offers_a_usable_next_offset(vault, cap):
 async def test_final_window_has_no_continue_hint(vault, cap):
     _write(vault, "huge.md", "y" * 900)
     out = await tools.read_note_impl("huge.md", offset=500)
-    assert "showing characters 500–900 of 900" in out.notice
+    assert "shows characters 500–900 of 900" in out.notice
     assert out.next_offset is None
     assert "Continue with" not in out.notice
 

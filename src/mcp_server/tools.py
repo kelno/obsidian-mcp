@@ -2474,8 +2474,7 @@ def _truncation_lines(
     """What was shown and the call that reads on: the opening of every read notice."""
     origin = _origin_label(section)
     parts = [
-        f"Truncated: showing characters {offset:,}–{shown_to:,} of {total:,} "
-        f"for this {origin}."
+        f"This {origin} is truncated, so it shows characters {offset:,}–{shown_to:,} of {total:,}."
     ]
     if next_offset is not None:
         call = f'read_note(path="{path}"'

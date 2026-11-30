@@ -35,9 +35,9 @@ from src.services.hybrid import HybridResult, HybridRow, fuse  # noqa: E402
 from tests.test_mcp_argument_caps import OVER_THE_LIMIT, _run  # noqa: E402
 
 ROUTING = (
-    "Exact identifiers, code symbols, titles or known phrases: `keyword_search`. "
-    "Conceptual or paraphrased questions: `semantic_search`. Unsure which: "
-    "`hybrid_search`."
+    "Use `keyword_search` for exact identifiers, code symbols, titles or known phrases, "
+    "`semantic_search` for conceptual or paraphrased questions, and `hybrid_search` "
+    "when unsure which."
 )
 
 
@@ -812,7 +812,7 @@ def test_the_instructions_lead_names_the_three_search_peers():
     assert len(lead) <= 512 and len(text) <= 2000
     for name in ("`keyword_search`", "`semantic_search`", "`hybrid_search`"):
         assert name in lead
-    assert "(identifiers)" in lead and "(paraphrase)" in lead and "(unsure)" in lead
+    assert "for identifiers" in lead and "for paraphrase" in lead and "when unsure" in lead
     assert "primary" not in lead.lower() and "default" not in lead.lower().replace(
         "optional by default", "")
     rest = text[len(lead):]

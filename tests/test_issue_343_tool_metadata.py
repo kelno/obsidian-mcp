@@ -323,16 +323,16 @@ def test_the_instructions_state_the_round_trip_with_its_conditions():
 #: the `list_tasks` sentence after it is replaced (D15).
 LEAD_BEFORE_428 = (
     "Agent memory in a markdown Obsidian vault. Search with `keyword_search` "
-    "(identifiers), `semantic_search` (paraphrase) or `hybrid_search` "
-    "(unsure); read with `read_note`; write with `create_note` or "
-    "`edit_note` (`dry_run=true` first). `get_vault_guide` describes this "
-    "vault's conventions (one call per session). `create_note` never "
+    "for identifiers, `semantic_search` for paraphrase, or `hybrid_search` "
+    "when unsure. Read with `read_note` and write with `create_note` or "
+    "`edit_note` (`dry_run=true` first). Call `get_vault_guide` once per "
+    "session for the conventions. `create_note` never "
     "overwrites. Edits take `expected_hash` and refuse, writing nothing, if "
-    "it changed; optional by default (an unguarded stale edit overwrites) "
-    "unless the deployment requires it."
+    "it changed, but it is optional by default (an unguarded stale edit "
+    "overwrites) unless the deployment requires it."
     "\n\n"
-    "`expected_hash` is a read's `content_hash`; a deployment that requires "
-    "it refuses an unguarded edit (`precondition_required`). Round trips: only `content` from a complete whole-note `read_note` "
+    "`expected_hash` is a read's `content_hash`, and a deployment that requires "
+    "it refuses an unguarded edit (`precondition_required`). In a round trip, only `content` from a complete "
 )
 TASK_TOOL_NAMES = ("upstream_list_tasks", "task_agenda", "complete_task", "update_task", "add_task")
 #: Fork: the instructions name the fork's task tools; upstream's are switched off and not named.

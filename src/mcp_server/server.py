@@ -181,28 +181,28 @@ _READ_ONLY_OPEN_WORLD = ToolAnnotations(
 # depend on a client having read this (claude.ai is reported to drop it).
 SERVER_INSTRUCTIONS = (
     "Agent memory in a markdown Obsidian vault. Search with `keyword_search` "
-    "(identifiers), `semantic_search` (paraphrase) or `hybrid_search` "
-    "(unsure); read with `read_note`; write with `create_note` or "
-    "`edit_note` (`dry_run=true` first). `get_vault_guide` describes this "
-    "vault's conventions (one call per session). `create_note` never "
+    "for identifiers, `semantic_search` for paraphrase, or `hybrid_search` "
+    "when unsure. Read with `read_note` and write with `create_note` or "
+    "`edit_note` (`dry_run=true` first). Call `get_vault_guide` once per "
+    "session for the conventions. `create_note` never "
     "overwrites. Edits take `expected_hash` and refuse, writing nothing, if "
-    "it changed; optional by default (an unguarded stale edit overwrites) "
-    "unless the deployment requires it."
+    "it changed, but it is optional by default (an unguarded stale edit "
+    "overwrites) unless the deployment requires it."
     "\n\n"
-    "`expected_hash` is a read's `content_hash`; a deployment that requires "
-    "it refuses an unguarded edit (`precondition_required`). Round trips: only `content` from a complete whole-note `read_note` "
-    "(`offset=0`, `truncated=false`) may go back as a full replacement; a "
-    "section's `content` goes back only with the same `section=` selector; "
+    "`expected_hash` is a read's `content_hash`, and a deployment that requires "
+    "it refuses an unguarded edit (`precondition_required`). In a round trip, only `content` from a complete "
+    "whole-note `read_note` (`offset=0`, `truncated=false`) may go back as a full replacement, and a "
+    "section's `content` goes back only with the same `section=` selector, so "
     "finish a truncated read before writing, or the rest of the note is lost. "
     "Server refusals end with one machine-readable line, "
-    '`MCP-REFUSAL {"code":…}`; act on the code, not the prose '
+    '`MCP-REFUSAL {"code":…}`, so act on the code, not the prose '
     "(protocol-layer argument errors do not carry it). Non-markdown files use "
     "`read_file`, `write_file`, `list_files` and `delete_file`. "
     "`request_upload` and `request_download` mint short-lived links for a "
-    "person; `import_from_url` fetches a public https URL into the vault. The "
+    "person, and `import_from_url` fetches a public https URL into the vault. The "
     "link graph is `get_backlinks`, `get_links`, `get_neighborhood`, "
     "`find_related` and `find_orphans`. Deletes are soft (`.trash/`) unless "
-    "`permanent=true`. Calls are rate-limited per credential; a rate refusal "
+    "`permanent=true`. Calls are rate-limited per credential, and a rate refusal "
     "says when to retry and spends no daily quota. `list_tasks` answers a "
     "Tasks-plugin query from the index (query blocks in notes are text it "
     "does not run), `create_task` adds a task, and `edit_task` and "
@@ -311,9 +311,9 @@ async def keyword_search(
     """Full-text keyword search via PostgreSQL tsvector. Use this for exact identifiers,
     code symbols, proper nouns, titles, or known phrases — anywhere semantic noise hurts.
 
-    Exact identifiers, code symbols, titles or known phrases: `keyword_search`.
-    Conceptual or paraphrased questions: `semantic_search`. Unsure which:
-    `hybrid_search`.
+    Use `keyword_search` for exact identifiers, code symbols, titles or known phrases,
+    `semantic_search` for conceptual or paraphrased questions, and `hybrid_search`
+    when unsure which.
 
     **Bare terms are ANDed**: `budget forecast` matches only notes containing
     both stems. Notes matching every term come first, tagged `match: all`;
@@ -536,9 +536,9 @@ async def semantic_search(
     """Vector similarity search over the vault's chunk embeddings. Use this for conceptual
     or paraphrased queries — anywhere exact word matching would miss the point.
 
-    Exact identifiers, code symbols, titles or known phrases: `keyword_search`.
-    Conceptual or paraphrased questions: `semantic_search`. Unsure which:
-    `hybrid_search`.
+    Use `keyword_search` for exact identifiers, code symbols, titles or known phrases,
+    `semantic_search` for conceptual or paraphrased questions, and `hybrid_search`
+    when unsure which.
 
     Each result is one note (deduped) with its closest-matching chunk as a ~200-character preview.
     Call `read_note` on a result's path to get the full note content.
@@ -711,8 +711,8 @@ async def edit_note(
 
     **`expected_hash`**: pass the `content_hash` a read returned, verbatim, and the call is refused with
     nothing written if the file changed since — in every mode, `dry_run` included. It is the **whole file's**
-    hash, never a hash of the text you received. Optional by default — omitted, a stale edit overwrites —
-    unless the deployment requires it, when an omitted hash is refused `precondition_required`. Success
+    hash, never a hash of the text you received. It is optional by default, so an unguarded stale edit
+    overwrites, unless the deployment requires it, when an omitted hash is refused `precondition_required`. Success
     reports the `content_hash` of the bytes **this call wrote**, not what is on disk when you read it;
     `dry_run` reports none.
 
@@ -1477,8 +1477,8 @@ async def delete_file(
     backlinks), directories, and symlinks. Non-markdown files are not indexed,
     so search and embeddings are unaffected either way.
 
-    `expected_hash` binds the whole raw file in either mode; optional by default — omitted, the delete
-    proceeds — unless the deployment requires it, when an omitted hash is refused `precondition_required`.
+    `expected_hash` binds the whole raw file in either mode. It is optional by default, so without it the
+    delete proceeds, unless the deployment requires it, when an omitted hash is refused `precondition_required`.
     Use the canonical `sha256:<64 lowercase hex>` from `read_file`'s base64 header,
     `read_file(hash_only=True)`, or a write success. Malformed hashes refuse
     before path checks; unavailable, required and stale preconditions refuse
@@ -2564,9 +2564,9 @@ async def hybrid_search(
 ) -> str:
     """Keyword and semantic search fused into one ranking, for a query that is not clearly an identifier or a paraphrase.
 
-    Exact identifiers, code symbols, titles or known phrases: `keyword_search`.
-    Conceptual or paraphrased questions: `semantic_search`. Unsure which:
-    `hybrid_search`.
+    Use `keyword_search` for exact identifiers, code symbols, titles or known phrases,
+    `semantic_search` for conceptual or paraphrased questions, and `hybrid_search`
+    when unsure which.
 
     Both arms run for the same query and filters in one database snapshot:
     the `keyword_search` ranking and the `semantic_search` ranking, each taken
