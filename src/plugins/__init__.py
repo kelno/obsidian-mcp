@@ -435,7 +435,7 @@ def read_whole(paths: tuple[str, ...], user_id: int | None) -> dict[str, str]:
 
 def _error_line(plugin: Plugin, step: str, why: str, what: str = "write") -> str:
     return (f"\n\nplugin_error: the server's `{plugin.name}` plugin {why} in its {step} step, so this {what} went "
-            "ahead without it. Nothing for you to fix: it is logged for the server's maintainer.")
+            "ahead without it. There is nothing for you to fix, because it is logged for the server's maintainer.")
 
 
 def _usable_refusal(refusal: object) -> bool:
@@ -611,6 +611,6 @@ class NoteWriteRun:
                 logger.exception("plugin report failed on %s (%s)", self.path, self.tool)
                 block = None
             out.append(block if block is not None else (
-                "\n\nplugin_error: a server plugin's report on this write failed; the write itself is "
-                "as described above. Nothing for you to fix: it is logged for the server's maintainer."))
+                "\n\nplugin_error: a server plugin's report on this write failed, but the write itself is "
+                "as described above. There is nothing for you to fix, because it is logged for the server's maintainer."))
         return "".join(out) + "".join(self._errors)

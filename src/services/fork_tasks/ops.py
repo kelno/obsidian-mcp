@@ -47,9 +47,9 @@ class TaskOpError(Exception):
 
 #: Line warnings a rewrite would turn into damage (see the module docstring).
 DAMAGING_WARNINGS = {
-    "invalid_date": "it has a date that is not a real calendar date; the Tasks plugin would rewrite it as 'Invalid date'",
-    "unknown_on_completion": "its 🏁 value is neither 'keep' nor 'delete'; the Tasks plugin's parser drops it on any rewrite",
-    "duplicate_field": "it gives the same field twice (two due dates, two priorities, …); the Tasks plugin keeps one and drops the other on any rewrite",
+    "invalid_date": "it has a date that is not a real calendar date, which the Tasks plugin would rewrite as 'Invalid date'",
+    "unknown_on_completion": "its 🏁 value is neither 'keep' nor 'delete', so the Tasks plugin's parser drops it on any rewrite",
+    "duplicate_field": "it gives the same field twice (two due dates, two priorities, …), and the Tasks plugin keeps one and drops the other on any rewrite",
 }
 
 STATUS_NAMES = {"todo": "TODO", "done": "DONE", "cancelled": "CANCELLED", "in_progress": "IN_PROGRESS"}
@@ -64,8 +64,8 @@ def owner_today(timezone_name: str, now: datetime | None = None) -> date:
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise TaskOpError(
             "task_settings_invalid",
-            f"TASKS_TIMEZONE {timezone_name!r} is not a time zone this server knows ({exc}); "
-            "the task tools cannot tell which day it is",
+            f"TASKS_TIMEZONE {timezone_name!r} is not a time zone this server knows ({exc}), "
+            "so the task tools cannot tell which day it is",
         ) from None
     return (now.astimezone(zone) if now is not None else datetime.now(zone)).date()
 
@@ -146,7 +146,7 @@ def locate(text: str, path: str, line: int, expected_line: str, settings: TasksS
     """The task at `line` (1-based), checked against what the caller expects."""
     lines = split_lines(text)
     if not 1 <= line <= len(lines):
-        raise TaskOpError("line_mismatch", f"{path} has {len(lines)} line(s); there is no line {line}. Nothing was written.")
+        raise TaskOpError("line_mismatch", f"{path} has {len(lines)} line(s), so there is no line {line}. Nothing was written.")
     actual = lines[line - 1][0]
     if actual != expected_line:
         raise TaskOpError(
@@ -171,7 +171,7 @@ def locate(text: str, path: str, line: int, expected_line: str, settings: TasksS
         if warning in DAMAGING_WARNINGS:
             raise TaskOpError(
                 "not_a_task",
-                f"line {line} of {path} cannot be rewritten safely: {DAMAGING_WARNINGS[warning]}. "
+                f"line {line} of {path} cannot be rewritten safely, because {DAMAGING_WARNINGS[warning]}. "
                 "Fix the line by hand (edit_note) first. Nothing was written.",
             )
     return Located(lines, line - 1, task, text)
@@ -187,7 +187,7 @@ def _refuse_unmatched_fence(scan, path: str) -> None:
         where = ", ".join(str(n) for n in scan.unmatched_fence_lines)
         raise TaskOpError(
             "content_unsafe",
-            f"{path} has an indented code fence that nothing closes (line {where}); whether the "
+            f"{path} has an indented code fence that nothing closes (line {where}). Whether the "
             "lines below it are code cannot be decided, so the task tools do not write this note. "
             "Close the fence first. Nothing was written.",
         )
@@ -201,7 +201,7 @@ def resolve_status(registry: tf.StatusRegistry, status: str | None, symbol: str 
         found = registry.by_symbol(symbol)
         if found is None:
             known = ", ".join(f"{s.symbol!r} ({s.name})" for s in registry.registered)
-            raise TaskOpError("invalid_argument", f"no status with symbol {symbol!r} is set up in the Tasks plugin; known: {known}")
+            raise TaskOpError("invalid_argument", f"no status with symbol {symbol!r} is set up in the Tasks plugin, which knows {known}")
         return found
     wanted = STATUS_NAMES.get(status.strip().lower())
     if wanted is None:
@@ -237,7 +237,7 @@ def _on_completion_arg(value: str) -> str:
 
 def _description_arg(value: str) -> str:
     if any(ch in value for ch in "\n\r  "):
-        raise TaskOpError("invalid_argument", "a task description is one line; it may not contain a line break")
+        raise TaskOpError("invalid_argument", "a task description is one line, so it may not contain a line break")
     trimmed = tf.js_trim(value)
     if not trimmed:
         raise TaskOpError("invalid_argument", "a task needs a description")
@@ -250,7 +250,7 @@ def _recurrence_arg(value: str) -> str:
     except _recurrence.RecurrenceUnsupported as exc:
         raise TaskOpError(
             "invalid_argument",
-            f"recurrence {value!r} is not a rule the task tools can follow ({exc}). Supported: "
+            f"recurrence {value!r} is not a rule the task tools can follow ({exc}). The supported rules are "
             f"{_recurrence.SUPPORTED}.",
         ) from None
 
@@ -259,10 +259,10 @@ def recurring_unsupported(rule: str, reason: str, *, action: str) -> TaskOpError
     """The refusal for a task whose own `🔁` rule the tools cannot follow."""
     return TaskOpError(
         "recurring_task",
-        f"this task repeats (🔁 {rule}), and that rule is not one the task tools can follow ({reason}); "
-        f"{action} it in Obsidian, so the Tasks plugin handles its next occurrence, or, if the owner agrees "
+        f"this task repeats (🔁 {rule}), and that rule is not one the task tools can follow ({reason}). "
+        f"Instead, {action} it in Obsidian, so the Tasks plugin handles its next occurrence, or, if the owner agrees "
         "(it changes their rule), first replace the rule with edit_task(…, recurrence=…) or remove it with "
-        "edit_task(…, clear=[\"recurrence\"]). Supported rules: "
+        "edit_task(…, clear=[\"recurrence\"]). The supported rules are "
         f"{_recurrence.SUPPORTED}. Nothing was written.",
     )
 
@@ -272,7 +272,7 @@ def recurring_dates_unsupported(rule: str, reason: str) -> TaskOpError:
     return TaskOpError(
         "recurring_task",
         f"this task repeats (🔁 {rule}), a rule the task tools follow, but they cannot move its dates on "
-        f"({reason}); tick it in Obsidian, so the Tasks plugin handles its next occurrence. Nothing was written.",
+        f"({reason}). Tick it in Obsidian instead, so the Tasks plugin handles its next occurrence. Nothing was written.",
     )
 
 
@@ -287,7 +287,7 @@ def _id_arg(value: str) -> str:
 
 def _depends_on_arg(values: list[str]) -> tuple[str, ...]:
     if not values:
-        raise TaskOpError("invalid_argument", "depends_on needs at least one task id; to remove them, use clear")
+        raise TaskOpError("invalid_argument", "depends_on needs at least one task id, and to remove them, use clear")
     out: list[str] = []
     for value in values:
         if _id_arg(value) not in out:
@@ -356,7 +356,7 @@ def apply_fields(task: tf.Task, *, today: date, description: str | None = None, 
         raise TaskOpError(
             "invalid_argument",
             "a repeating task needs a due, scheduled or start date, which its next occurrence is counted "
-            "from (the Tasks plugin's dialog refuses one without); give one. Nothing was written.",
+            "from (the Tasks plugin's dialog refuses one without), so give one. Nothing was written.",
         )
     touches_dates = recurrence is not None or any(v is not None for v in (dates or {}).values()) or any(
         name in EDIT_DATE_FIELDS for name in (clear or ()))
@@ -370,7 +370,7 @@ def apply_fields(task: tf.Task, *, today: date, description: str | None = None, 
             raise TaskOpError(
                 "invalid_argument",
                 f"the 🔁 rule {updated.recurrence!r} cannot be followed from this task's dates ({when}: {exc}), so "
-                "ticking it would be refused; change the date or the rule. Nothing was written.",
+                "ticking it would be refused. Change the date or the rule. Nothing was written.",
             ) from None
     return updated
 
@@ -435,7 +435,7 @@ def check_task_ids(before: tf.Task | None, after: tf.Task, links: list[TaskLink]
     if new_id and after.id in carriers:
         raise TaskOpError(
             "invalid_argument",
-            f"another task already has 🆔 {after.id} ({_refs(carriers[after.id])}); task ids are unique across "
+            f"another task already has 🆔 {after.id} ({_refs(carriers[after.id])}), and task ids are unique across "
             "the vault, so the tasks that depend on it would be ambiguous. Choose another id. Nothing was written.",
         )
     if before is not None and before.id and after.id != before.id and not before.is_done:
@@ -443,10 +443,10 @@ def check_task_ids(before: tf.Task | None, after: tf.Task, links: list[TaskLink]
         if waiting:
             raise TaskOpError(
                 "invalid_argument",
-                f"other tasks wait for this one's 🆔 {before.id} ({_refs(waiting)}); changing or removing it would "
-                "unblock them without anyone asking. To rename it: give those tasks their depends_on without it "
+                f"other tasks wait for this one's 🆔 {before.id} ({_refs(waiting)}), and changing or removing it would "
+                "unblock them without anyone asking. To rename it, give those tasks their depends_on without it "
                 "(clear=[\"depends_on\"] only where it is the only one), rename it here, then add the new id to "
-                "their depends_on; otherwise keep the id. Nothing was written.",
+                "their depends_on. Otherwise keep the id. Nothing was written.",
             )
     had = set(before.depends_on) if before is not None else set()
     new = [i for i in after.depends_on if i not in had]
@@ -464,13 +464,13 @@ def check_task_ids(before: tf.Task | None, after: tf.Task, links: list[TaskLink]
         if cycle:
             raise TaskOpError(
                 "invalid_argument",
-                f"the tasks this one would wait for already wait for it, through {_refs(cycle)} (🆔 {after.id}); "
-                "they would all stay blocked for ever. Nothing was written.",
+                f"the tasks this one would wait for already wait for it, through {_refs(cycle)} (🆔 {after.id}), "
+                "so they would all stay blocked for ever. Nothing was written.",
             )
         if new_id:
             named = [ref for ref, _id, deps in open_links if after.id in deps]
             if named:
-                notes.append(f"Open tasks already waited for 🆔 {after.id} ({_refs(named)}): they are blocked by "
+                notes.append(f"Open tasks already waited for 🆔 {after.id} ({_refs(named)}), so they are blocked by "
                              "this task now, until it is done.")
     return notes
 
@@ -506,7 +506,7 @@ def dropped_dependency_notes(before: tf.Task | None, after: tf.Task) -> list[str
     dropped = [i for i in before.depends_on if i not in after.depends_on]
     if not dropped:
         return []
-    return [f"depends_on was replaced: this task no longer waits for 🆔 {', '.join(dropped)}. To add a dependency, "
+    return [f"depends_on was replaced, so this task no longer waits for 🆔 {', '.join(dropped)}. To add a dependency, "
             "pass every id it should keep waiting for too."]
 
 
@@ -686,7 +686,7 @@ def new_task(*, description: str, settings: TasksSettings, registry: tf.StatusRe
         if task.recurrence is not None and status.type == "DONE":
             raise TaskOpError(
                 "invalid_argument",
-                "a new repeating task cannot start done: ticking it would also write its next occurrence. "
+                "a new repeating task cannot start done, because ticking it would also write its next occurrence. "
                 "Create it, then tick it with set_task_status. Nothing was written.",
             )
         result = tf.apply_status(task, status, today, settings, registry)
@@ -770,7 +770,7 @@ def insert_line(text: str, new_line: str, heading: str | None, path: str) -> tup
     else:
         diagnosis = vault.parse_frontmatter_diagnose(text)[2]
         if not diagnosis.valid and diagnosis.defect:
-            raise TaskOpError("content_unsafe", f"{path} has a defective frontmatter block ({diagnosis.message}); fix it before adding a task under a heading. Nothing was written.")
+            raise TaskOpError("content_unsafe", f"{path} has a defective frontmatter block ({diagnosis.message}), so fix it before adding a task under a heading. Nothing was written.")
         offset = len(diagnosis.block) if diagnosis.valid else 0
         body = text[offset:]
         headings = vault._scan_headings(body)
@@ -832,7 +832,7 @@ def verify_written(new_text: str, line_number: int, intended: tf.Task, path: str
         raise TaskOpError(
             "invalid_argument",
             "the description would be read back differently by the Tasks plugin (it ends with something "
-            "the plugin reads as a field or tag, such as a date or priority emoji); put dates and "
+            "the plugin reads as a field or tag, such as a date or priority emoji), so put dates and "
             "priority in their own arguments. Nothing was written.",
         )
     if _toggles_comment(scanned.text) % 2:
@@ -845,7 +845,7 @@ def verify_written(new_text: str, line_number: int, intended: tf.Task, path: str
         raise TaskOpError(
             "invalid_argument",
             "the description contains a Tasks field emoji (📅 ⏳ 🛫 ➕ ✅ ❌ 🔁 🏁 🆔 ⛔ or a priority) that "
-            "the plugin would read as plain text; use the field's own argument. Nothing was written.",
+            "the plugin would read as plain text, so use the field's own argument. Nothing was written.",
         )
 
 

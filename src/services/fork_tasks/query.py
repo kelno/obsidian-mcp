@@ -85,7 +85,7 @@ def resolve_date(text: str, today: date) -> date:
         except ValueError:
             pass
     raise QueryError(
-        f"{text!r} is not a date the task tools understand: use YYYY-MM-DD, "
+        f"{text!r} is not a date the task tools understand, which take YYYY-MM-DD, "
         "'today', 'tomorrow' or 'yesterday'"
     )
 
@@ -128,7 +128,7 @@ def parse_filter_line(line: str, today: date, *, global_filter: str = "") -> Fil
     if m := _STATUS_TYPE.match(text):
         wanted = m.group(2).upper()
         if wanted not in tf.STATUS_TYPES:
-            raise QueryError(f"unknown status type {m.group(2)!r} in {text!r}; use one of {', '.join(tf.STATUS_TYPES)}")
+            raise QueryError(f"unknown status type {m.group(2)!r} in {text!r}, so use one of {', '.join(tf.STATUS_TYPES)}")
         negate = m.group(1).lower() == "is not"
         return Filter(text, lambda e: (e.task.status.type == wanted) != negate)
 
@@ -194,7 +194,7 @@ def parse_filter_line(line: str, today: date, *, global_filter: str = "") -> Fil
         return Filter(text, lambda e: matches(_date_of(e, field)))
 
     raise QueryError(
-        f"the task tools cannot apply the Tasks query line {text!r}. Supported: done, not done, "
+        f"the task tools cannot apply the Tasks query line {text!r}. The supported lines are done, not done, "
         "status.type is …, path/description includes …, tags include …, due/scheduled/starts/happens "
         "before|after|on|on or before|on or after <date>, has/no … date, priority is [above|below|not] …"
     )
@@ -210,7 +210,7 @@ def parse_global_query(query: str, today: date, *, global_filter: str = "") -> l
         try:
             filters.append(parse_filter_line(line, today, global_filter=global_filter))
         except QueryError as exc:
-            raise QueryError(f"the Tasks plugin's global query cannot be applied: {exc}") from None
+            raise QueryError(f"the Tasks plugin's global query cannot be applied, because {exc}") from None
     return filters
 
 
@@ -376,10 +376,10 @@ class AreaIndex:
         tags = {d.tag for d in hits}
         if not tags:
             known = ", ".join(self.known()) or "none declared"
-            raise UnknownArea(f"unknown area {name!r}; areas declared by an area_tag: {known}")
+            raise UnknownArea(f"unknown area {name!r}. The areas declared by an area_tag are: {known}")
         if len(tags) > 1 or len(hits) > 1:
             where = ", ".join(sorted(d.path for d in hits))
-            raise QueryError(f"area {name!r} is ambiguous: declared by {where}")
+            raise QueryError(f"area {name!r} is ambiguous, because it is declared by {where}")
         return tags.pop()
 
     def overlapping(self, tag: str) -> list[str]:
@@ -414,10 +414,10 @@ class AreaIndex:
             return None
         if len({d.tag for d in best}) > 1 or len(best) > 1:
             where = ", ".join(sorted(d.path for d in best))
-            raise QueryError(f"{path} is in a folder claimed by more than one area_tag ({where}); name the areas explicitly")
+            raise QueryError(f"{path} is in a folder claimed by more than one area_tag ({where}), so name the areas explicitly")
         if not best[0].valid:
             raise QueryError(
-                f"{best[0].path} declares area_tag {best[0].tag!r}, which is not of the form area/<slug>; "
-                "fix it or name the areas explicitly"
+                f"{best[0].path} declares area_tag {best[0].tag!r}, which is not of the form area/<slug>, "
+                "so fix it or name the areas explicitly"
             )
         return best[0].tag

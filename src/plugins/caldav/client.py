@@ -247,22 +247,22 @@ class Client:
             logger.warning("caldav: %s %s ran past the call's deadline", method, urlsplit(url).path)
             raise CalDavError("calendar_unavailable", "The calendar server took longer than "
                               f"{self._cfg.timeout_seconds:g} s in all (CALDAV_TIMEOUT_SECONDS) to answer this "
-                              f"call; it was still {what}. Try again later; if it keeps happening, tell the owner.") \
+                              f"call, and it was still {what}. Try again later, and if it keeps happening, tell the owner.") \
                 from exc
         except httpx.HTTPError as exc:
             logger.warning("caldav: %s %s failed: %s", method, urlsplit(url).path, type(exc).__name__)
             raise CalDavError("calendar_unavailable", f"The calendar server could not be reached for {what} "
-                              f"({type(exc).__name__}). Try again later; if it keeps failing, tell the owner.") \
+                              f"({type(exc).__name__}). Try again later, and if it keeps failing, tell the owner.") \
                 from exc
         if status in ok:
             return _Reply(status, response_headers, content)
         logger.info("caldav: %s %s answered %d", method, urlsplit(url).path, status)
         if status in (301, 302, 303, 307, 308):
             raise CalDavError("calendar_not_configured", f"The calendar server answered {what} with a redirect "
-                              f"(HTTP {status}) to {response_headers.get('location', '(no address)')}: the "
-                              "owner should set CALDAV_URL to that address.")
+                              f"(HTTP {status}) to {response_headers.get('location', '(no address)')}, so "
+                              "the owner should set CALDAV_URL to that address.")
         if status == 401:
-            raise CalDavError("calendar_not_configured", "The calendar server refused the login (HTTP 401): the "
+            raise CalDavError("calendar_not_configured", "The calendar server refused the login (HTTP 401), so the "
                               "owner should check CALDAV_USERNAME and CALDAV_PASSWORD (an app password).")
         error = _status_error(status, what, event_write)
         error.status = status
@@ -292,7 +292,7 @@ class Client:
         home = await self._href_prop(principal, C, "calendar-home-set")
         if home is None:
             raise CalDavError("calendar_not_configured", "The calendar server named no calendar home for this "
-                              "login: the owner should check that CALDAV_URL is the CalDAV address "
+                              "login, so the owner should check that CALDAV_URL is the CalDAV address "
                               "(for Nextcloud, https://<host>/remote.php/dav).")
         home = urlsplit(urljoin(self._origin + principal, home)).path
         home = home if home.endswith("/") else home + "/"
@@ -449,7 +449,7 @@ async def _exchange(session: _Session, method: str, url: str, body: bytes | None
             size += len(chunk)
             if size > MAX_RESPONSE_BYTES:
                 raise CalDavError("calendar_unavailable", f"The calendar server's answer to {what} is larger than "
-                                  f"{MAX_RESPONSE_BYTES // (1024 * 1024)} MB; ask for a shorter time range or one "
+                                  f"{MAX_RESPONSE_BYTES // (1024 * 1024)} MB, so ask for a shorter time range or one "
                                   "calendar.")
             chunks.append(chunk)
         return status, response_headers, b"".join(chunks)
@@ -467,20 +467,20 @@ def new_object_name(uid: str) -> str:
 
 def _status_error(status: int, what: str, event_write: bool) -> CalDavError:
     if status == 403:
-        return CalDavError("calendar_read_only", "The calendar server refused the change (HTTP 403): the login "
-                           "may only read this calendar. Use list_calendars to see which calendars are writable.")
+        return CalDavError("calendar_read_only", "The calendar server refused the change (HTTP 403), because the "
+                           "login may only read this calendar. Use list_calendars to see which calendars are writable.")
     if status == 404:
-        return CalDavError("not_found", "The calendar server has no such event or calendar (HTTP 404): it may "
+        return CalDavError("not_found", "The calendar server has no such event or calendar (HTTP 404), so it may "
                            "have been deleted or moved. List the events again with list_events.")
     if status == 412:
         return CalDavError("calendar_conflict", "The event changed on the calendar server since it was read "
                            "(HTTP 412), so nothing was written. Read it again with list_events, then redo the "
                            "change if it still applies.")
     if status in (400, 409, 415, 422) and event_write:
-        return CalDavError("invalid_argument", f"The calendar server refused the event (HTTP {status}); nothing "
-                           "was written. Check the values given (dates, the repeat rule).")
+        return CalDavError("invalid_argument", f"The calendar server refused the event (HTTP {status}), so "
+                           "nothing was written. Check the values given (dates, the repeat rule).")
     return CalDavError("calendar_unavailable", f"The calendar server answered {what} with HTTP {status}. Try "
-                       "again later; if it keeps failing, tell the owner.")
+                       "again later, and if it keeps failing, tell the owner.")
 
 
 def _parse(content: bytes) -> ET.Element:

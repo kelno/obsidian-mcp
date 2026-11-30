@@ -214,8 +214,8 @@ def master(calendar: icalendar.Calendar):
     for event in calendar.walk("VEVENT"):
         if "recurrence-id" not in event:
             return event
-    raise EventError("This calendar object holds no event of its own (only changed occurrences of one): "
-                     "change it in the calendar app.")
+    raise EventError("This calendar object holds no event of its own (only changed occurrences of one), "
+                     "so change it in the calendar app.")
 
 
 def repeats(event) -> bool:
@@ -304,7 +304,7 @@ def end_exclusive(start: Moment, end: Moment | None) -> Moment:
     if end is None:
         return start + (DEFAULT_TIMED_LENGTH if is_timed(start) else dt.timedelta(days=1))
     if is_timed(start) != is_timed(end):
-        raise EventError("`start` and `end` must be of the same kind: two dates (an all-day event) or two times.")
+        raise EventError("`start` and `end` must be of the same kind, either two dates (an all-day event) or two times.")
     if is_timed(start):
         if end <= start:
             raise EventError("`end` must be after `start`.")
@@ -337,7 +337,7 @@ def parse_repeat(text: str, start: Moment, tz: dt.tzinfo) -> icalendar.vRecur:
         raise EventError(f"`repeat` is not a repeat rule ({exc}). Give an iCalendar RRULE such as "
                          "FREQ=WEEKLY;BYDAY=TH or FREQ=MONTHLY;COUNT=6.") from exc
     if "FREQ" not in rule:
-        raise EventError("`repeat` has no FREQ: give an iCalendar RRULE such as FREQ=WEEKLY;BYDAY=TH.")
+        raise EventError("`repeat` has no FREQ, so give an iCalendar RRULE such as FREQ=WEEKLY;BYDAY=TH.")
     if "COUNT" in rule and "UNTIL" in rule:
         raise EventError("`repeat` may have COUNT or UNTIL, not both.")
     if "UNTIL" in rule:

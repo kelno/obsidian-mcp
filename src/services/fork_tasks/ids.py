@@ -24,7 +24,7 @@ MAX_ATTEMPTS = 100
 
 def no_free_id() -> TaskOpError:
     """The refusal when no free id could be made."""
-    return TaskOpError("concurrent_write", "no free task id could be made. Nothing was written; call again.")
+    return TaskOpError("concurrent_write", "no free task id could be made. Nothing was written, so call again.")
 
 
 def new_id(taken: set[str]) -> str:

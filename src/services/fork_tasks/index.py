@@ -89,13 +89,13 @@ async def reindex_note_tasks_now(user_id: int | None, rel_path: str, text_: str)
         async with async_session() as session:
             async with session.begin():
                 if not await _try_generation_lock(session, time.monotonic() + IMMEDIATE_INDEX_WAIT_SECONDS):
-                    return False, "an index pass is running; the task index catches up when it ends"
+                    return False, "an index pass is running, and the task index catches up when it ends"
                 owner = NoteMetadata.user_id.is_(None) if user_id is None else NoteMetadata.user_id == user_id
                 note_id = (await session.execute(
                     select(NoteMetadata.id).where(owner, NoteMetadata.file_path == rel_path).with_for_update()
                 )).scalar()
                 if note_id is None:
-                    return False, "the note is not in the index yet; its tasks appear after the next index pass"
+                    return False, "the note is not in the index yet, so its tasks appear after the next index pass"
                 await delete_task_rows(session, [note_id])
                 await insert_task_rows(session, task_rows(note_id, lines))
                 # The rows changed without the path, hash or extraction version
@@ -110,4 +110,4 @@ async def reindex_note_tasks_now(user_id: int | None, rel_path: str, text_: str)
 
         # Class only: a driver message can quote note content.
         logger.error("Immediate task re-index of %s failed: %s", _loggable_path(rel_path), type(exc).__name__)
-        return False, f"the task index could not be updated now ({type(exc).__name__}); it catches up at the next index pass"
+        return False, f"the task index could not be updated now ({type(exc).__name__}), but it catches up at the next index pass"

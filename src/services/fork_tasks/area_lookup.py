@@ -102,7 +102,7 @@ async def resolve(index: query.AreaIndex, name: str, uid: int | None, *,
         fresh = await refreshed(index, uid)
     except OSError as exc:
         raise query.UnknownArea(
-            f"{unknown}; notes changed in the last hour could not be read from disk to look for a new area "
+            f"{unknown}. Notes changed in the last hour could not be read from disk to look for a new area "
             f"({type(exc).__name__})") from None
     try:
         return fresh.lookup(name), fresh
@@ -110,6 +110,6 @@ async def resolve(index: query.AreaIndex, name: str, uid: int | None, *,
         minutes = RECENT_SECONDS // 60
         raise query.UnknownArea(
             f"{unknown}. Notes changed in the last {minutes} minutes were read from disk too, so a main note "
-            "written just now would have been found: check the name and the main note's area_tag. If the main "
+            "written just now would have been found, so check the name and the main note's area_tag. If the main "
             "note is older and the index is behind (index_status)"
             + (f", {workaround}" if workaround else ", retry once it is indexed")) from None

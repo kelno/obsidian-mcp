@@ -103,11 +103,11 @@ def _settings() -> tuple[config.CalDavSettings, dt.tzinfo]:
         cfg = config.current()
     except ValidationError as exc:
         fields = ", ".join(sorted({"CALDAV_" + str(e["loc"][0]).upper() for e in exc.errors() if e.get("loc")}))
-        raise _Refusal("calendar_not_configured", f"The calendar tools are not set up: {fields or 'a setting'} "
+        raise _Refusal("calendar_not_configured", f"The calendar tools are not set up, because {fields or 'a setting'} "
                        "has a value of the wrong type. Tell the owner.") from exc
     found = config.problems(cfg)
     if found:
-        raise _Refusal("calendar_not_configured", "The calendar tools are not set up on this server: "
+        raise _Refusal("calendar_not_configured", "The calendar tools are not set up on this server, because "
                        + "; ".join(found) + ". Tell the owner; nothing was read or written.")
     return cfg, config.zone(cfg)
 
@@ -194,7 +194,7 @@ def _view(found: list[client.CalendarInfo], wanted: list[str]) -> _View:
             shown += [c for c in found if c not in shown]
         if missing:
             notes.append(f"The server's CALDAV_CALENDARS setting names {', '.join(missing)}, not found among this "
-                         "login's calendars (not shared with it, or renamed): tell the owner if one was expected.")
+                         "login's calendars (not shared with it, or renamed), so tell the owner if one was expected.")
         hidden = len(events) - len(shown)
         if hidden:
             notes.append(f"{hidden} other calendar{'s' if hidden > 1 else ''} of this login "
@@ -213,7 +213,7 @@ def _pick(view: _View, given: str) -> client.CalendarInfo:
     text = given.strip()
     named = _matching(view.calendars, text)
     if len(named) > 1:
-        raise _Refusal("invalid_argument", f"Several calendars are named {text!r}: give one by its id "
+        raise _Refusal("invalid_argument", f"Several calendars are named {text!r}, so give one by its id "
                        f"({', '.join(c.id for c in named)}).")
     if not named:
         raise _Refusal("not_found", f"No calendar named {text!r}. The calendars are: {_names(view.calendars)}.")
@@ -223,8 +223,8 @@ def _pick(view: _View, given: str) -> client.CalendarInfo:
 def _writable(view: _View, calendar: client.CalendarInfo) -> None:
     if calendar.writable is False:
         others = [c for c in view.calendars if c.writable is not False]
-        raise _Refusal("calendar_read_only", f"The calendar {calendar.name!r} is read-only for this login; "
-                       f"nothing was written. Writable calendars: {_names(others)}.")
+        raise _Refusal("calendar_read_only", f"The calendar {calendar.name!r} is read-only for this login, "
+                       f"so nothing was written. The writable calendars are {_names(others)}.")
 
 
 def _event_id(calendar: client.CalendarInfo, href: str) -> str:
@@ -286,12 +286,12 @@ async def list_calendars_impl() -> CalendarListResult:
             view = await _open_view(dav, cfg)
         notes = list(view.notes)
         if view.default is None:
-            notes.append("No calendar takes new events by default: create_event needs `calendar`.")
+            notes.append("No calendar takes new events by default, so create_event needs `calendar`.")
         if not cfg.calendars:
             # Nextcloud gives every new user an empty calendar of its own ("Personal").
             notes.append("The server's CALDAV_CALENDARS setting is not set, so every calendar of this login is "
                          "listed. If this login is not the owner's own account, events in its own calendars are "
-                         "seen by no one else: ask the owner which calendar to use before adding an event, and "
+                         "seen by no one else, so ask the owner which calendar to use before adding an event, and "
                          "suggest they set CALDAV_CALENDARS.")
         return CalendarListResult(
             time_zone=config.zone_name(cfg),
@@ -330,7 +330,7 @@ def _range(start: str | None, end: str | None, tz: dt.tzinfo) -> _Range:
     if finish <= begin:
         raise _Refusal("invalid_argument", "`end` is before `start` (a date `end` is the last day listed).")
     if finish - begin > dt.timedelta(days=MAX_RANGE_DAYS):
-        raise _Refusal("invalid_argument", f"The range is longer than {MAX_RANGE_DAYS} days: list it in parts.")
+        raise _Refusal("invalid_argument", f"The range is longer than {MAX_RANGE_DAYS} days, so list it in parts.")
     return _Range(begin, finish, ical.format_moment(first, tz), ical.format_moment(last, tz))
 
 
@@ -436,7 +436,7 @@ async def list_events_impl(start: str | None = None, end: str | None = None, cal
                 raise exc
         if failed and len(failed) == len(chosen):
             raise failed[0][1]
-        notes = [f"The calendar {cal.name!r} could not be read, so its events are missing here: {exc.message}"
+        notes = [f"The calendar {cal.name!r} could not be read, so its events are missing here. Its error was: {exc.message}"
                  for cal, exc in failed]   # which calendars are left out on purpose is list_calendars' to say
         entries, unexpanded = [], 0
         for cal, outcome in zip(chosen, per_calendar):
@@ -446,7 +446,7 @@ async def list_events_impl(start: str | None = None, end: str | None = None, cal
             unexpanded += found.unexpanded
             if found.unreadable:
                 notes.append(f"{found.unreadable} event{'s' if found.unreadable > 1 else ''} in {cal.name!r} could "
-                             "not be read and " + ("are" if found.unreadable > 1 else "is") + " left out: tell the "
+                             "not be read and " + ("are" if found.unreadable > 1 else "is") + " left out, so tell the "
                              "owner if one is missing.")
             for occ, href in found.occurrences:
                 if text and not _matches(occ, text):
@@ -456,12 +456,12 @@ async def list_events_impl(start: str | None = None, end: str | None = None, cal
                                 entry))
         entries.sort(key=lambda item: item[:3])
         if unexpanded:
-            notes.append(f"{unexpanded} repeating event{'s' if unexpanded > 1 else ''} could not be listed: the "
+            notes.append(f"{unexpanded} repeating event{'s' if unexpanded > 1 else ''} could not be listed, because the "
                          "calendar server did not expand them into occurrences (CalDAV `expand`). Tell the owner.")
         total = len(entries)
         if total > limit:
-            notes.append(f"Only the first {limit} of {total} events are listed (`limit`): narrow the range, or "
-                         "list the rest from the last one's start.")
+            notes.append(f"Only the first {limit} of {total} events are listed (`limit`). To get the rest, narrow "
+                         "the range, or list from the last one's start.")
         return EventListResult(
             time_zone=config.zone_name(cfg), start=span.shown_start, end=span.shown_end,
             events=[e[3] for e in entries[:limit]],
@@ -522,14 +522,14 @@ async def create_event_impl(summary: str, start: str, end: str | None = None, ca
             elif view.default is not None:
                 target = view.default
             else:
-                raise _Refusal("invalid_argument", "No calendar was named and none takes new events by default: "
-                               "give `calendar`. Writable calendars: "
+                raise _Refusal("invalid_argument", "No calendar was named and none takes new events by default, "
+                               "so give `calendar`. The writable calendars are "
                                f"{_names([c for c in view.calendars if c.writable is not False])}.")
             _writable(view, target)
             twin = await _duplicate(dav, target, title, first, stored_end, tz)
             if twin is not None:
-                raise _Refusal("duplicate_event", f"{target.name!r} already has {_said(twin)} (event {twin.event}); "
-                               "nothing was written. If it is the one you meant, it is already there; otherwise "
+                raise _Refusal("duplicate_event", f"{target.name!r} already has {_said(twin)} (event {twin.event}), "
+                               "so nothing was written. If it is the one you meant, it is already there; otherwise "
                                "change it with update_event.")
             uid = str(uuid.uuid4())
             href = client.object_href(target, client.new_object_name(uid))
@@ -584,7 +584,7 @@ class _Target:
         """
         if ical.floating(self.stored):
             raise _Refusal("event_not_editable", "This event's times carry no time zone (\"floating\" times), so "
-                           f"the calendar server and the calendar tools may not agree on when it is: they do not {what}. "
+                           f"the calendar server and the calendar tools may not agree on when it is, so they do not {what}. "
                            "Ask the owner to change it in their calendar app. Nothing was changed.")
 
 
@@ -601,12 +601,12 @@ async def _read_target(dav: client.Client, cfg: config.CalDavSettings, cal_id: s
     if any(ical.restricted(component) for component in stored.walk("VEVENT")):
         # Nextcloud serves a sharee a confidential event stripped (as "Busy", no place, notes or
         # reminders) under the whole event's ETag: a PUT of it would erase the rest, and be accepted.
-        raise _Refusal("event_not_editable", "The owner marked this event confidential or private: the calendar "
+        raise _Refusal("event_not_editable", "The owner marked this event confidential or private, so the calendar "
                        "server shows this login only part of it (as \"Busy\", without its place, notes or "
-                       "reminders), and writing it back would erase the rest. The calendar tools leave it alone; "
-                       "ask the owner to change it in their calendar app. Nothing was changed.")
+                       "reminders), and writing it back would erase the rest. The calendar tools leave it alone, "
+                       "so ask the owner to change it in their calendar app. Nothing was changed.")
     if ical.has_attendees(stored):
-        raise _Refusal("event_has_attendees", "This event has attendees: changing or deleting it from here may "
+        raise _Refusal("event_has_attendees", "This event has attendees, and changing or deleting it from here may "
                        "send them mail from the calendar server, so the calendar tools leave it alone. Ask the "
                        "owner to change it in their calendar app.")
     return _Target(dav, view, calendar, href, obj.etag, stored, event)
@@ -619,7 +619,7 @@ def _scope(target: _Target, occurrence: str | None, all_occurrences: bool, tz: d
         raise _Refusal("invalid_argument", "Give `occurrence` or `all_occurrences`, not both.")
     if not ical.repeats(target.event):
         if occurrence is not None or all_occurrences:
-            raise _Refusal("invalid_argument", "This event does not repeat: leave out `occurrence` and "
+            raise _Refusal("invalid_argument", "This event does not repeat, so leave out `occurrence` and "
                            "`all_occurrences`.")
         return None
     if occurrence is None and not all_occurrences:
@@ -627,7 +627,7 @@ def _scope(target: _Target, occurrence: str | None, all_occurrences: bool, tz: d
         stop = (" To stop it from a date on and keep its past, use update_event with all_occurrences=true and "
                 "`repeat` set to its rule with UNTIL=<its last day> (in place of any COUNT)."
                 if verb == "delete" and ical.rule_text(target.event) else "")
-        raise _Refusal("occurrence_required", f"This event repeats ({how}): to {verb} one occurrence, give "
+        raise _Refusal("occurrence_required", f"This event repeats ({how}). To {verb} one occurrence, give "
                        f"`occurrence` (as list_events gives it); to {verb} every occurrence, past ones included, "
                        f"give all_occurrences=true.{stop} Nothing was changed.")
     if all_occurrences:
@@ -658,7 +658,7 @@ async def update_event_impl(event: str, occurrence: str | None = None, all_occur
             start=ical.parse_moment(start, tz, "start") if start is not None else None,
             end=ical.parse_moment(end, tz, "end") if end is not None else None)
         if changes.empty():
-            raise _Refusal("invalid_argument", "Nothing to change: give at least one of summary, start, end, "
+            raise _Refusal("invalid_argument", "There is nothing to change, so give at least one of summary, start, end, "
                            "location, description or repeat.")
         async with client.Client(cfg) as dav:
             target = await _read_target(dav, cfg, cal_id, name)
@@ -667,14 +667,14 @@ async def update_event_impl(event: str, occurrence: str | None = None, all_occur
             carried = 0
             if moment is not None:
                 if changes.repeat is not None:
-                    raise _Refusal("invalid_argument", "`repeat` changes the whole series: give "
+                    raise _Refusal("invalid_argument", "`repeat` changes the whole series, so give "
                                    "all_occurrences=true instead of `occurrence`.")
                 await _check_occurrence(target, moment, tz)
                 component = ical.override_for(target.stored, target.event, moment, tz)
             else:
                 if ical.repeats(target.event) and (changes.start is not None or changes.end is not None):
                     raise _Refusal("invalid_argument", "Moving every occurrence of a repeating event, or every one "
-                                   "from a date on, is not supported: change one occurrence (`occurrence`), or tell "
+                                   "from a date on, is not supported, so change one occurrence (`occurrence`), or tell "
                                    "the owner to change the series in their calendar app (ending it and creating a "
                                    "new one would not carry over its reminders). Nothing was changed.")
                 component = target.event
@@ -696,8 +696,8 @@ async def update_event_impl(event: str, occurrence: str | None = None, all_occur
                        repeat=ical.rule_text(component) if moment is None else None, occurrence=moment)
         notes = []
         if carried:
-            notes.append(f"{carried} occurrence{'s' if carried > 1 else ''} changed earlier took the change too; "
-                         "a title, place or notes given to one occurrence on purpose is kept.")
+            notes.append(f"{carried} occurrence{'s' if carried > 1 else ''} changed earlier took the change too, "
+                         "but a title, place or notes given to one occurrence on purpose is kept.")
         if dropped:
             notes.append(f"{dropped} occurrence{'s' if dropped > 1 else ''} changed earlier fell after the series' "
                          f"new end and {'were' if dropped > 1 else 'was'} removed.")
@@ -747,7 +747,7 @@ async def delete_event_impl(event: str, occurrence: str | None = None,
                     if exc.status != 500 or not ical.bounded(target.event):
                         raise
                     raise client.CalDavError(exc.code, exc.message + " If this was the series' last remaining "
-                                             "occurrence, the server may refuse to leave it empty: tell the owner, "
+                                             "occurrence, the server may refuse to leave it empty, so tell the owner, "
                                              "and delete the whole series (all_occurrences=true) only if they "
                                              "agree.", exc.status) from exc
             logger.info("caldav: deleted %s in %s", "an occurrence" if moment is not None else "an event",
@@ -760,45 +760,47 @@ async def delete_event_impl(event: str, occurrence: str | None = None,
 # ── The tools ───────────────────────────────────────────────────────────
 
 _A_START = Field(description="From this date (YYYY-MM-DD, the whole day) or time (YYYY-MM-DDTHH:MM, optionally "
-                             "with an offset such as +01:00). Default: today.")
-_A_END = Field(description="Up to this date, included (YYYY-MM-DD), or time, excluded. Default: `start` and the "
-                           "6 days after it. At most 366 days in all.")
-_A_CALENDAR_FILTER = Field(description="Only this calendar (its name or id, from list_calendars). Default: all.")
-_A_TEXT = Field(description="Only events whose title, place or description contains this text (any case).")
-_A_LIMIT = Field(description="At most this many events (1 to 500), the earliest first.")
+                             "with an offset such as +01:00). Defaults to today.")
+_A_END = Field(description="Up to this date, included (YYYY-MM-DD), or time, excluded. Defaults to `start` and the "
+                           "6 days after it. The range spans at most 366 days.")
+_A_CALENDAR_FILTER = Field(description="Lists only this calendar (its name or id, from list_calendars), instead of "
+                                       "all of them.")
+_A_TEXT = Field(description="Lists only events whose title, place or description contains this text (any case).")
+_A_LIMIT = Field(description="Lists at most this many events (1 to 500), the earliest first.")
 _A_SUMMARY = Field(description="The event's title.")
 _A_EVENT_START = Field(description="A date (YYYY-MM-DD) for an all-day event, or a time (YYYY-MM-DDTHH:MM) read "
                                    "in the calendar's time zone unless it has an offset (+01:00, Z).")
-_A_EVENT_END = Field(description="Of the same kind as `start`: an all-day event's last day (included), or the "
-                                 "time it ends. Default: one day, or one hour.")
+_A_EVENT_END = Field(description="An all-day event's last day (included), or the time it ends, of the same "
+                                 "kind as `start`. Defaults to one day, or one hour.")
 _A_CALENDAR = Field(description="The calendar's name or id, chosen by what list_calendars says each holds. "
-                                "Default: the calendar marked default_for_new_events, when there is one.")
+                                "Without it, the event goes to the calendar marked default_for_new_events, when "
+                                "there is one.")
 _A_LOCATION = Field(description="Where it happens.")
 _A_DESCRIPTION = Field(description="Notes about the event.")
-_A_REPEAT = Field(description="To repeat it: an iCalendar RRULE, such as FREQ=WEEKLY;BYDAY=TH, "
+_A_REPEAT = Field(description="An iCalendar RRULE that makes it repeat, such as FREQ=WEEKLY;BYDAY=TH, "
                               "FREQ=MONTHLY;BYMONTHDAY=1;COUNT=6 or FREQ=YEARLY;UNTIL=20301231.")
-_A_EVENT = Field(description="The event's id: `event` from list_events.")
-_A_OCCURRENCE = Field(description="For a repeating event: which occurrence, as `occurrence` in list_events (its "
-                                  "original start, unchanged when that occurrence was moved; the same moment in "
-                                  "another offset also works).")
-_A_ALL = Field(description="For a repeating event: true to act on the whole series, every occurrence, past ones "
+_A_EVENT = Field(description="The event's id, which list_events gives as `event`.")
+_A_OCCURRENCE = Field(description="For a repeating event, the occurrence to act on, as `occurrence` in list_events "
+                                  "(its original start, unchanged when that occurrence was moved; the same moment "
+                                  "in another offset also works).")
+_A_ALL = Field(description="For a repeating event, true acts on the whole series, every occurrence, past ones "
                            "included.")
 _A_U_SUMMARY = Field(description="New title.")
-_A_U_START = Field(description="New start (date or time, as in create_event); without `end`, the event keeps "
+_A_U_START = Field(description="New start (date or time, as in create_event). Without `end`, the event keeps "
                                "its length.")
-_A_U_END = Field(description="New end: an all-day event's last day (included), or a time.")
-_A_U_LOCATION = Field(description="New place; an empty string removes it.")
-_A_U_DESCRIPTION = Field(description="New notes; an empty string removes them.")
+_A_U_END = Field(description="New end, which is an all-day event's last day (included) or a time.")
+_A_U_LOCATION = Field(description="New place. An empty string removes it.")
+_A_U_DESCRIPTION = Field(description="New notes. An empty string removes them.")
 _A_U_REPEAT = Field(description="New repeat rule (iCalendar RRULE) for the whole series, with "
-                                "all_occurrences=true; on an event that does not repeat, makes it repeat. To stop "
+                                "all_occurrences=true. On an event that does not repeat, it makes it repeat. To stop "
                                 "a series after a date and keep its past, give its rule with UNTIL=<its last day> "
                                 "in place of any COUNT.")
 
 
 async def list_calendars() -> CalendarListResult:
-    """List the user's calendars; use only when the user asks about their calendar.
+    """List the user's calendars, only when the user asks about their calendar.
 
-    Never on your own initiative, even where it would help. The calendar
+    Don't call it on your own initiative, even where it would help. The calendar
     tools reach a calendar server (CalDAV), not the vault, and show which
     calendar takes new events. Each
     calendar has a `name` and an `id` (give either as `calendar`), a
@@ -820,22 +822,23 @@ async def list_events(
     text: Annotated[str | None, _A_TEXT] = None,
     limit: Annotated[int, _A_LIMIT] = DEFAULT_LIMIT,
 ) -> EventListResult:
-    """List calendar events in a date range; only when the user asks about their schedule.
+    """List calendar events in a date range, only when the user asks about their schedule.
 
-    Never on your own initiative, even where it would help. Read-only;
-    repeating events are listed as single occurrences. Without dates, today
-    and the 6 days after it. Each event gives its
+    Don't call it on your own initiative, even where it would help. It only
+    reads, and lists a repeating event as its single occurrences. Without
+    dates, it lists today and the 6 days after it. Each event gives its
     `calendar`, its id `event` (for `update_event` and `delete_event`), its
     `summary` (title), the `weekday` it starts on, `start` and `end` in the
     calendar's time zone (`time_zone`), with `all_day: true` on an all-day
     event, whose `end` is its last day. An occurrence of a repeating event
     also gives `occurrence`, which names it in `update_event` and
-    `delete_event`, and `repeat`, the series' rule. `has_attendees: true`
-    or `confidential: true` (the owner marked it confidential: its title may
-    show only as "Busy", its place and notes hidden): `update_event` and
-    `delete_event` refuse it; the owner changes it in their calendar app.
-    Sorted by start; `notes` say when the list is cut (`limit`) or an event
-    or a calendar could not be read.
+    `delete_event`, and `repeat`, the series' rule. On an event with
+    `has_attendees: true` or `confidential: true` (the owner marked it
+    confidential, so its title may show only as "Busy", its place and notes
+    hidden), `update_event` and `delete_event` refuse, and the owner changes
+    it in their calendar app instead. Events are sorted by start, and
+    `notes` say when the list is cut (`limit`) or an event or a calendar
+    could not be read.
     """
     return await list_events_impl(start=start, end=end, calendar=calendar, text=text, limit=limit)
 
@@ -851,17 +854,17 @@ async def create_event(
 ) -> EventWriteResult:
     """Add a calendar event, only when the user asks to add that event.
 
-    Never on your own initiative, even where it would help. An all-day event
-    takes dates, a timed one times. Requires a read-write connection.
-    Choose `calendar` by the names and
-    descriptions `list_calendars` gives; without it, the event goes to the
-    default calendar. Without `end`, an all-day event lasts one day and a
-    timed one an hour. Refused, writing nothing, when the calendar is
-    read-only (`calendar_read_only`), when no calendar is named and none is
-    the default, or when the calendar already has an event with the same
-    title starting at the same moment (`duplicate_event`, which describes it:
-    check whether it is the one you meant). The result is the event as
-    written, with its id.
+    Don't call it on your own initiative, even where it would help. An
+    all-day event takes dates, and a timed one times. It requires a
+    read-write connection. Choose `calendar` by the names and descriptions
+    `list_calendars` gives, and without it the event goes to the default
+    calendar. Without `end`, an all-day event lasts one day and a timed one
+    an hour. It is refused, writing nothing, when the calendar is read-only
+    (`calendar_read_only`), when no calendar is named and none is the
+    default, or when the calendar already has an event with the same title
+    starting at the same moment (`duplicate_event`, which describes it so
+    you can check whether it is the one you meant). The result is the event
+    as written, with its id.
     """
     return await create_event_impl(summary=summary, start=start, end=end, calendar=calendar, location=location,
                                    description=description, repeat=repeat)
@@ -880,21 +883,21 @@ async def update_event(
 ) -> EventWriteResult:
     """Change a calendar event or one occurrence, only when the user asks to change it.
 
-    Never on your own initiative, even where it would help. Requires a
-    read-write connection. Only the fields given change; everything else the
-    event holds (reminders, fields set by other apps) is kept. On a repeating
-    event, give `occurrence` to change that occurrence only (its time
-    included), or all_occurrences=true for the whole series: its title,
-    place, notes or rule, but not its time. Moving the time of a whole
-    series, or of every occurrence from a date on, is refused
-    (`invalid_argument`): tell the owner to do it in their calendar app,
+    Don't call it on your own initiative, even where it would help. It
+    requires a read-write connection. Only the fields given change, and
+    everything else the event holds (reminders, fields set by other apps) is
+    kept. On a repeating event, give `occurrence` to change that occurrence
+    only (its time included), or all_occurrences=true to change the whole
+    series' title, place, notes or rule, but not its time. Moving the time
+    of a whole series, or of every occurrence from a date on, is refused
+    (`invalid_argument`), so tell the owner to do it in their calendar app,
     rather than ending the series and creating a new one. With neither
     `occurrence` nor `all_occurrences` on a repeating event, it is refused
-    (`occurrence_required`). Refused, writing nothing, when the event changed
-    on the server between this call's own read and its write
-    (`calendar_conflict`: list it again), has attendees
+    (`occurrence_required`). It is refused, writing nothing, when the event
+    changed on the server between this call's own read and its write
+    (`calendar_conflict`, so list it again), has attendees
     (`event_has_attendees`), or is confidential or has times without a time
-    zone (`event_not_editable`, which says why); the owner changes those in
+    zone (`event_not_editable`, which says why). The owner changes those in
     their calendar app. `changed` lists what changed.
     """
     return await update_event_impl(event=event, occurrence=occurrence, all_occurrences=all_occurrences,
@@ -909,14 +912,14 @@ async def delete_event(
 ) -> EventWriteResult:
     """Delete a calendar event or one occurrence, only when the user asks to remove it.
 
-    Never on your own initiative, even where it would help. Requires a
-    read-write connection. On a repeating event, give `occurrence` to delete
-    that occurrence only, or all_occurrences=true to delete the whole
-    series, past occurrences included; with neither, it is refused
-    (`occurrence_required`). To stop a repeating event from a date on and
-    keep its past, don't delete it: use update_event with
+    Don't call it on your own initiative, even where it would help. It
+    requires a read-write connection. On a repeating event, give
+    `occurrence` to delete that occurrence only, or all_occurrences=true to
+    delete the whole series, past occurrences included. With neither, it is
+    refused (`occurrence_required`). To stop a repeating event from a date
+    on and keep its past, don't delete it, but use update_event with
     all_occurrences=true and `repeat` set to its rule with UNTIL=<its last
-    day>. Refused when the event has attendees (`event_has_attendees`), or
+    day>. It is refused when the event has attendees (`event_has_attendees`), or
     is confidential or, for one occurrence, has times without a time zone
     (`event_not_editable`, which says why). These tools cannot restore a
     deleted event. The result shows what was deleted, to tell the owner.
