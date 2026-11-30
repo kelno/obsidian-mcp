@@ -826,7 +826,7 @@ READ_NOTES_MAX_PATHS = 20
 
 
 class ReadNotesResult(_OmitNone):
-    """What `read_notes` returns: one whole-note read per path, in order.
+    """`read_notes` returns one whole-note read per path, in order.
 
     Each entry is a `ReadNoteResult` as `read_note` builds it for a whole note,
     with a smaller budget (the call's notes share the response cap) and no

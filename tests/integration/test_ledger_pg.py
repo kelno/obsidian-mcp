@@ -1137,8 +1137,8 @@ async def test_an_update_lists_what_cites_the_entry(sessionmaker, ctx, monkeypat
     assert by["notes"] == [{"ref": "Diary (private)/d.md:1"},
                            {"ref": "_/rules.md:1", "text": f"- A rule. [P1, {quirk.ref}]"}]
     assert changed.notes[0].startswith(
-        f"These cite {quirk.ref} (cited_by): check each still holds after your change. A task or note line "
-        "listed without its text is in a private folder: mention it to the owner only as being in a private "
+        f"These cite {quirk.ref} (cited_by), so check each still holds after your change. A task or note line "
+        "listed without its text is in a private folder, so mention it to the owner only as being in a private "
         "folder. If the owner asked for it")
     assert any("without its text is in a private folder" in n for n in
                (await tools.ledger_get_impl([quirk.ref])).notes)
@@ -1558,7 +1558,7 @@ async def test_ticking_the_last_citing_task_asks_to_close_the_feedback(sessionma
     assert not any("now all done" in n for n in one.notes or [])          # part two is still open
     two = await tools.set_task_status_impl("f51.md", second.line, second.text, one.content_hash, status="done")
     assert len(two.notes) == 1 and two.notes[0].startswith(
-        f"{fb.ref}'s tasks are now all done: close it with ledger_update(ref=\"{fb.ref}\", status=\"handled\", "
+        f"{fb.ref}'s tasks are now all done, so close it with ledger_update(ref=\"{fb.ref}\", status=\"handled\", "
         "handled_account=…) saying what was done, unless part of it is still to do")
     again = await tools.set_task_status_impl("f51.md", second.line, two.text, two.content_hash, status="done")
     assert not any("now all done" in n for n in again.notes or [])        # it was already done
@@ -1575,9 +1575,9 @@ async def test_cancelling_the_last_citing_task_says_undecided_and_a_quirk_gets_o
     cancelled = await tools.set_task_status_impl("f51b.md", task.line, task.text, task.content_hash,
                                                  status="cancelled")
     assert cancelled.notes == [
-        f"{fb.ref}'s tasks are now all cancelled: no decision on it stands any more, so it stays open, waiting for "
-        "the owner's call; say so to the owner if they don't know.",
-        f"{quirk.ref} has no open citing task any more: nothing is pending on it now; the quirk itself stays as it is."]
+        f"{fb.ref}'s tasks are now all cancelled, so no decision on it stands any more, and it stays open, waiting for "
+        "the owner's call. Say so to the owner if they don't know.",
+        f"{quirk.ref} has no open citing task any more, so nothing is pending on it now, but the quirk itself stays as it is."]
     redone = await tools.set_task_status_impl("f51b.md", task.line, cancelled.text, cancelled.content_hash,
                                               status="done")
     assert any(n.startswith(f"{fb.ref}'s tasks are now all done") for n in redone.notes)
