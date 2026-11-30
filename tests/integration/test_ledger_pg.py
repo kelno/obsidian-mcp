@@ -1593,7 +1593,7 @@ async def test_open_area_flags_feedback_whose_tasks_the_owner_ticked(sessionmake
     await task_index.reindex_note_tasks_now(None, "plans.md", (ctx / "plans.md").read_text(encoding="utf-8"))
     result = await open_area_impl(area="home")
     flag = next(n for n in result.notes if n.startswith("Feedback of this area whose citing tasks are all done"))
-    assert f"({fb.ref};" in flag and other.ref not in flag and 'status="handled"' in flag
+    assert f"({fb.ref}, which" in flag and other.ref not in flag and 'status="handled"' in flag
 
 
 async def test_a_delete_on_done_removal_still_points_to_closing_the_feedback(sessionmaker, ctx):
@@ -1940,7 +1940,7 @@ async def test_superseding_a_proposal_with_cases_says_where_they_are(ctx):
     moved = await tools.ledger_update_impl(ref="P1", expected_revision=1, reason="reworded", status="superseded",
                                            superseded_by="P2")
     assert moved.error is None, moved.error
-    assert ("P1 has 2 current cases (C1, C2): tie them to P2 too (ledger_update rules_add on each) if they test "
+    assert ("P1 has 2 current cases (C1, C2), so tie them to P2 too (ledger_update rules_add on each) if they test "
             "the same rule.") in moved.notes
     assert [r["ref"] for r in (await tools.ledger_get_impl(["C1"])).entries[0].rules] == ["P1"]
     plain = await tools.ledger_update_impl(ref="P2", expected_revision=1, reason="r", status="superseded",

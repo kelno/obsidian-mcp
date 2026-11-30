@@ -59,13 +59,13 @@ logger = logging.getLogger(__name__)
 #: Every served description stays within the cap `tests/test_issue_343_tool_metadata.py` sets, this
 #: text included: `edit_note` and `move_note` sit close to theirs, so each gets one line.
 _WRITER_TEXT = (
-    "**This vault's checks** run on the lines a write adds or changes (the conventions are in "
-    f"`{conventions.CONVENTIONS_NOTE}`, the details in the \"(this server)\" sections of `get_vault_guide`). A task "
+    "**This vault's checks** run on the lines a write adds or changes, following "
+    f"`{conventions.CONVENTIONS_NOTE}` (details are in the \"(this server)\" sections of `get_vault_guide`). A task "
     "line is refused (`task_line_by_hand`), so use the task tools. A first heading repeating the note's name is "
     "dropped (`title_heading_removed:`). A bare-name wikilink one note has gets its full path (`links_rewritten:`, "
-    "and an ambiguous or unknown one gets `links_flagged:`), so `content_hash` is of what was written. "
-    "A rule-note change none of whose lines gains a new proposal ref is flagged (`rule_change_unlogged:`), and so "
-    "are a link in its lines to another rule note in none of the pointer shapes (`pointer_or_mention:`) and a rule "
+    "or `links_flagged:` if ambiguous or unknown), so `content_hash` is of what was written. "
+    "A rule-note change where no line gains a new proposal ref is flagged (`rule_change_unlogged:`), as are "
+    "a link to another rule note in none of the pointer shapes (`pointer_or_mention:`) and a rule "
     "no agent path then reaches (`reached_by_no_path:`). A write in an area's folder "
     "with no `open_area` call for it in the last hour is flagged (`area_not_opened:`). A `<` read as HTML is "
     "escaped (`angle_brackets_escaped:`) unless `allow_html`."

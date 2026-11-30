@@ -619,9 +619,8 @@ async def create_note(
 
     {plugin_text}
 
-    **Agent-ledger refs.** When the note cites agent-ledger entries in
-    brackets (`[Q14]`), the result ends with `cites:`, listing each entry as it
-    stands now, so check your wording matches them.
+    **Agent-ledger refs** the note cites in brackets (`[Q14]`) come back at the
+    end under `cites:`, as they stand now, so check your wording matches them.
 
     Refuses a path whose final component is a symlink, naming its target, so a
     write never lands on a note other than the one named; symlinked folders

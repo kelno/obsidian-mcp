@@ -575,7 +575,7 @@ def test_open_area_registered_as_the_server_does_keeps_its_schema():
     assert tool.outputSchema is not None and tool.annotations.readOnlyHint is True
     assert tool.description.startswith("Open an area") and "code_project: true" in tool.description
     assert (tool.outputSchema["properties"]["code_project"]["description"]
-            == "true: this area is worked as a code project (`_/agent/guides/coding-practices.md`)")
+            == "true when this area is worked as a code project (see `_/agent/guides/coding-practices.md`)")
     # A plugin tool's meta is its listing's _meta: the path tools tell Claude Code their result size.
     assert tool.meta is None
     for name in ("agent_path", "agent_path_reached_by"):

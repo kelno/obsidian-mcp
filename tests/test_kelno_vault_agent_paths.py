@@ -699,7 +699,7 @@ def test_the_voice_bridges_texts_reach_the_relay_and_the_sessions_on_the_bridge(
     assert {a for hit in reached.reached_by for a in hit["agents"]} == {"a Claude Code worker in a repo"}
 
     # The command failed on the PC, or the bridge isn't there: said, never guessed.
-    for value, said in (({"command": "claude-voice texts", "error": "exit 1"}, "`claude-voice texts` failed on PC: exit 1"),
+    for value, said in (({"command": "claude-voice texts", "error": "exit 1"}, "`claude-voice texts` failed on PC (exit 1)"),
                         (None, "PC's snapshot says the bridge isn't on that PC")):
         (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps({**snap, "bridge": value}), encoding="utf-8")
         result = path(PathStart(typical=2))
