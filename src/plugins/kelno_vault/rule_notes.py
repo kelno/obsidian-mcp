@@ -187,7 +187,7 @@ async def check(path: str, old: str | None, new: str, user_id) -> RuleCheck:
         except rule_files.RuleFilesError as exc:
             return RuleCheck(failure=(
                 f"\n\nrule_files_broken: after this write, the vault's list of rule files cannot be read "
-                f"({exc}): until it is fixed, no note write is checked for rule changes. Fix it now."))
+                f"({exc}), and until it is fixed, no note write is checked for rule changes. Fix it now."))
         return RuleCheck()
     try:
         definition = await asyncio.to_thread(rule_files.read, user_id)
@@ -235,8 +235,8 @@ def render(lines: list[tuple[int, str]], shift: int) -> str:
             "count):\n" + shown + more
             + "\nIf this change follows a decision of the owner's, log it with ledger_add (kind proposal) and add "
               "the ref it returns at the end of each changed line (`[P95]`, or `[P35, P95]` beside an existing "
-              "one). A typo fix, or wording that changes no meaning, needs no proposal: nothing to do then. A "
-              "change of meaning the owner hasn't decided waits for their decision: ask first.")
+              "one). A typo fix, or wording that changes no meaning, needs no proposal, so there is nothing to do then. A "
+              "change of meaning the owner hasn't decided waits for their decision, so ask first.")
 
 
 def render_unshaped(lines: list[tuple[int, list[str], str]], shift: int) -> str:
@@ -249,27 +249,27 @@ def render_unshaped(lines: list[tuple[int, list[str], str]], shift: int) -> str:
     more = f"\n- and {len(lines) - SHOWN} more" if len(lines) > SHOWN else ""
     return ("\n\npointer_or_mention: these rule lines link to another rule note in none of the pointer shapes, so "
             "they are read as mentions, which send no agent to read the note:\n" + shown + more
-            + "\nIs each a pointer or a mention? A mention needs nothing; a pointer is reworded into one of the "
+            + "\nIs each a pointer or a mention? A mention needs nothing, but a pointer is reworded into one of the "
               f"shapes in \"{conventions.RULE_WRITING}\" (`{conventions.RULES_NOTE}`).")
 
 
 def render_unreached(places: list[str], unknown: str) -> str:
     """The result's `reached_by_no_path:` block, or its one line when it couldn't be told; "" when all is reached."""
     if unknown:
-        return (f"\n\nreached_by_no_path: not checked ({unknown}): `agent_path_reached_by` on each changed place "
+        return (f"\n\nreached_by_no_path: not checked ({unknown}), but `agent_path_reached_by` on each changed place "
                 "tells whether an agent path reaches it.")
     if not places:
         return ""
     shown = "\n".join(f"- {p}" for p in places)
-    return ("\n\nreached_by_no_path: after this write, no agent path reaches these rules: the path tools followed "
-            "every way they know that rules reach agents, and none leads here. Either nothing sends an agent here, "
-            "or something does by a way the path tools don't follow; either way it needs fixing:\n" + shown
+    return ("\n\nreached_by_no_path: after this write, no agent path reaches these rules, meaning the path tools "
+            "followed every way they know that rules reach agents and none leads here. Either nothing sends an agent here, "
+            "or something does by a way the path tools don't follow, and either way it needs fixing:\n" + shown
             + "\nTo tell which, look for what is meant to send agents here: a pointer in a rule, a convention naming "
               "a kind of note (such as `<folder>/<folder>.md`), a hook, an `@` import, a tool's text."
-            + "\n1. You find none, or only a link in none of the pointer shapes (a mention, which sends no one): add "
+            + "\n1. If you find none, or only a link in none of the pointer shapes (a mention, which sends no one), add "
               "a pointer from a rule the agents who need it already read (`agent_path` on their work shows what "
               f"they read), in one of the shapes in \"{conventions.RULE_WRITING}\" (`{conventions.RULES_NOTE}`)."
-            + "\n2. You find one: the path tools must be taught that way, as "
+            + "\n2. If you find one, the path tools must be taught that way, as "
               f"\"{conventions.RULE_PATHS}\" in `{conventions.RULES_NOTE}` says. If that change isn't yours to make "
               "in this session, tell the owner.")
 
@@ -284,8 +284,8 @@ GUIDE = (
     "or changes rule lines with none of them carrying a new proposal ref gets `rule_change_unlogged:` in its "
     "result, with those lines and what to do. One whose added or changed rule lines link to another rule note in "
     f"none of the pointer shapes (\"{conventions.RULE_WRITING}\" in `{conventions.RULES_NOTE}`) gets "
-    "`pointer_or_mention:`, asking which each link is: the agent path tools read such a link as a mention. One "
+    "`pointer_or_mention:`, asking which each link is, because the agent path tools read such a link as a mention. One "
     "that creates a rule note, or adds or changes rule lines, where no agent path then reaches that note or "
-    "section gets `reached_by_no_path:`, saying how to tell its two causes apart; when that can't be checked, "
+    "section gets `reached_by_no_path:`, saying how to tell its two causes apart, and when that can't be checked, "
     "one line says so."
 )

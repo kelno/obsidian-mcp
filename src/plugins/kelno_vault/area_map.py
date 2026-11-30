@@ -83,7 +83,7 @@ def build(folder: str, main_note: str, rows, *, list_notes_describes: bool) -> l
     undescribed = 0
     for name, description, private in sorted(found.notes, key=lambda n: (n[0].casefold(), n[0])):
         if private:
-            items.append((False, f"{name} — in a private folder, description not shown"))
+            items.append((False, f"{name} — in a private folder, so its description is not shown"))
         elif description:
             items.append((False, f"{name} — {note_description.render(description)}"))
         else:
@@ -94,7 +94,7 @@ def build(folder: str, main_note: str, rows, *, list_notes_describes: bool) -> l
         sub = found.subfolders[name]
         head = f"{name}/ — {_count(sub.notes, 'note')}"
         if private_folders.is_private(f"{folder}{name}/{name}.md"):
-            items.append((True, f"{head}, a private folder: description not shown"))
+            items.append((True, f"{head}, a private folder, so its description is not shown"))
             continue
         first_open_subfolder = first_open_subfolder or name
         if not sub.has_folder_note:
@@ -111,13 +111,13 @@ def build(folder: str, main_note: str, rows, *, list_notes_describes: bool) -> l
         left_folders = sum(1 for sub, _line in left if sub)
         left_notes = len(left) - left_folders
         parts = [_count(n, w) for n, w in ((left_notes, "note"), (left_folders, "subfolder")) if n]
-        lines.append(f"{len(left)} more not listed ({', '.join(parts)}): list_notes(folder=\"{folder}\") lists "
+        lines.append(f"{len(left)} more are not listed ({', '.join(parts)}), and list_notes(folder=\"{folder}\") lists "
                      "the area's notes.")
     if undescribed:
-        lines.append(f"{_count(undescribed, 'note')} without a description: add one when you work on "
-                     f"{'it' if undescribed == 1 else 'them'}.")
+        lines.append(f"{_count(undescribed, 'note')} {'has' if undescribed == 1 else 'have'} no description, so add "
+                     f"one when you work on {'it' if undescribed == 1 else 'them'}.")
     if found.subfolders:
         example = first_open_subfolder or sorted(found.subfolders, key=str.casefold)[0]
         what = "a subfolder's notes with their descriptions" if list_notes_describes else "a subfolder's notes"
-        lines.append(f"To list {what}: list_notes(folder=\"{folder}{example}/\"), for example.")
+        lines.append(f"To list {what}, call list_notes(folder=\"{folder}{example}/\"), for example.")
     return lines

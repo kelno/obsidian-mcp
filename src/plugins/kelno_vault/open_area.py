@@ -85,17 +85,17 @@ OPEN_AREA_FOR_AGENTS_MAX_CHARS = 8000
 OPEN_AREA_GUIDE_MAX_CHARS = 25000
 
 OPEN_AREA_INSTRUCTIONS = (
-    "Starting work: check each task and entry against the work you're starting (read an entry with ledger_get "
+    "When starting work, check each task and entry against the work you're starting (read an entry with ledger_get "
     "when its title is not enough). Is it related? Does the owner need to hear about it? Is it done, or made "
     "stale, by this work (set_task_status or edit_task for a task, ledger_update for an entry)? Is this work the "
     "event a \"When …\" task (#when) waits for? If so, say so to the owner in your reply before you tick or change that task.",
-    "Answering a status question (\"where am I on X?\"): report the Current position (with its date) and the "
-    "#next tasks, or say none is marked #next; the rest is for agents about to act.",
-    "Starting a piece of work here likely to span several conversations (a design, a decision, a plan or a "
-    "proposal): give it a work note. The rules are under \"Work notes\" in area_conventions; the template "
+    "When answering a status question (\"where am I on X?\"), report the Current position (with its date) and the "
+    "#next tasks, or say none is marked #next, because the rest is for agents about to act.",
+    "When starting a piece of work here likely to span several conversations (a design, a decision, a plan or a "
+    "proposal), give it a work note. The rules are under \"Work notes\" in area_conventions, and the template "
     "_/agent/templates/Work note.md is a starting point to copy and adapt.",
-    "If you haven't read get_vault_guide in this conversation, read it before your next vault call: opening an "
-    "area may come before it, nothing else.",
+    "If you haven't read get_vault_guide in this conversation, read it before your next vault call, because only "
+    "opening an area may come before it.",
 )
 
 
@@ -163,7 +163,7 @@ async def _open_area_main_note(path: str, uid, notes: list[str]) -> tuple[str | 
     text_ = text_.strip("\n") + "\n"
     if len(text_) <= OPEN_AREA_NOTE_MAX_CHARS:
         return text_, None, rules, code_project
-    notes.append(f"The main note's text is cut at {OPEN_AREA_NOTE_MAX_CHARS:,} of {len(text_):,} characters: "
+    notes.append(f"The main note's text is cut at {OPEN_AREA_NOTE_MAX_CHARS:,} of {len(text_):,} characters, and "
                  f"read_note(\"{path}\") has the rest.")
     return text_[:OPEN_AREA_NOTE_MAX_CHARS], len(text_), rules, code_project
 
@@ -186,7 +186,7 @@ async def _open_area_rules(text_: str, path: str, uid, notes: list[str]) -> tupl
         section = definition.sections[0] if len(definition.sections) == 1 else None
         where = f"read_note(\"{path}\", section=\"{section}\")" if section else f"read_note(\"{path}\")"
         notes.append(f"The area's rules for agents are cut at {OPEN_AREA_FOR_AGENTS_MAX_CHARS:,} of {len(rules):,} "
-                     f"characters: {where} has the rest.")
+                     f"characters, and {where} has the rest.")
         rules = rules[:OPEN_AREA_FOR_AGENTS_MAX_CHARS]
     return rest, rules
 
@@ -210,7 +210,7 @@ async def _open_area_conventions(uid, notes: list[str]) -> str | None:
     body = body.strip("\n") + "\n"
     if len(body) > OPEN_AREA_CONVENTIONS_MAX_CHARS:
         notes.append(f"The conventions for working on an area are cut at {OPEN_AREA_CONVENTIONS_MAX_CHARS:,} of "
-                     f"{len(body):,} characters: read_note(\"{path}\") has the rest.")
+                     f"{len(body):,} characters, and read_note(\"{path}\") has the rest.")
         body = body[:OPEN_AREA_CONVENTIONS_MAX_CHARS]
     return body
 
@@ -253,11 +253,11 @@ def _snapshots(uid, notes: list[str]) -> list[_agent_paths.Snapshot]:
 def _guide(path: str, lead: str, uid, notes: list[str]) -> str | None:
     """`lead`, a blank line, then the guide at `path` without its frontmatter, read now; None with a note when it
     can't be read or is empty (a move or rename of the guide is a change in the vault's _/Outside dependencies.md)."""
-    missing = f"so it is not included: read it with read_note(\"{path}\") before working on the repo's files"
+    missing = f"so it is not included and you need to read it with read_note(\"{path}\") before working on the repo's files"
     try:
         body = _areas_index.strip_frontmatter(_read_vault_text(path, uid)).strip("\n")
     except FileNotFoundError:
-        notes.append(f"The guide {path} was not found, {missing}; it was moved or renamed, which breaks what "
+        notes.append(f"The guide {path} was not found, {missing}. It was moved or renamed, which breaks what "
                      "open_area serves (the vault's _/Outside dependencies.md).")
         return None
     except (ValueError, OSError) as exc:
@@ -268,8 +268,8 @@ def _guide(path: str, lead: str, uid, notes: list[str]) -> str | None:
         return None
     body += "\n"
     if len(body) > OPEN_AREA_GUIDE_MAX_CHARS:
-        notes.append(f"The guide {path} is cut at {OPEN_AREA_GUIDE_MAX_CHARS:,} of {len(body):,} characters: "
-                     f"read_note(\"{path}\") has it whole; read the rest before working on the repo's files.")
+        notes.append(f"The guide {path} is cut at {OPEN_AREA_GUIDE_MAX_CHARS:,} of {len(body):,} characters, so read "
+                     f"the rest with read_note(\"{path}\"), which has it whole, before working on the repo's files.")
         body = body[:OPEN_AREA_GUIDE_MAX_CHARS]
     return f"{lead}\n\n{body}"
 
@@ -292,14 +292,14 @@ def _open_area_repo(folder: str, uid, notes: list[str]) -> tuple[str | None, str
     if repo is None:
         return None, None
     coding = _guide(_CODING, f"{folder} is in the git repo {repo.root} (as {snap.machine} saw it). Below is the "
-                             f"vault's {_CODING}, read now: the owner's rules for code work in any repo. Follow it "
+                             f"vault's {_CODING}, read now, which holds the owner's rules for code work in any repo. Follow it "
                              "when working on the repo's files.", uid, notes)
     if repo.ai_managed_in is None:
         return coding, None
     managed = _guide(_AI_MANAGED, f"The repo's agent rules ({repo.ai_managed_in}) say "
                                   f"\"{_agent_paths.AI_MANAGED_LINE}\" Below is the vault's {_AI_MANAGED}, read now. "
-                                  "It applies on top of coding-practices, and replaces Claude Code's own \"commit or "
-                                  "push only when the user asks\": follow it.", uid, notes)
+                                  "It applies on top of coding-practices and replaces Claude Code's own \"commit or "
+                                  "push only when the user asks\", so follow it.", uid, notes)
     return coding, managed
 
 
@@ -319,16 +319,16 @@ async def _open_area_entries(tag: str, uid, notes: list[str]) -> tuple[list, boo
     entries = [_ledger_summary(r, tasks=states.get(_ledger_tasks.canonical(r.ref)), via_topic=via.get(r.id))
                for r in rows]
     if truncated:
-        notes.append(f"Only the {OPEN_AREA_ENTRIES_MAX} most recently changed active entries are listed: "
+        notes.append(f"Only the {OPEN_AREA_ENTRIES_MAX} most recently changed active entries are listed, and "
                      f"ledger_search(area=\"{tag}\") lists the rest, by words or meaning too.")
     if links is not None:
         to_close = await _open_area_to_close(tag, uid, states)
         if to_close:
-            notes.insert(0, f"Feedback of this area whose citing tasks are all done ({', '.join(to_close)}; the "
-                            "owner may have ticked them in Obsidian): once the work you were asked for allows, or now "
-                            "if the owner asked about the area, close each with ledger_update(status=\"handled\", "
-                            "handled_account=…) saying what was done, unless part of it is still to do (then tell "
-                            "the owner instead); then say so to the owner.")
+            notes.insert(0, f"Feedback of this area whose citing tasks are all done ({', '.join(to_close)}, which "
+                            "the owner may have ticked in Obsidian) is still open. Once the work you were asked "
+                            "for allows, or now if the owner asked about the area, close each with "
+                            "ledger_update(status=\"handled\", handled_account=…) saying what was done, unless part "
+                            "of it is still to do, in which case tell the owner instead. Then say so to the owner.")
     return entries, truncated
 
 
@@ -410,15 +410,15 @@ async def _open_area_tasks(tag: str, uid, notes: list[str]) -> tuple[list[AreaTa
         ))
     total = len(found) - stale
     if stale:
-        notes.append(f"{stale} task line(s) changed since the index read them and are left out; the next index "
-                     "pass picks them up.")
+        notes.append(f"{stale} task line(s) changed since the index read them and are left out until the next "
+                     "index pass picks them up.")
     if total > len(out):
-        notes.append(f"{len(out)} of {total} open tasks are listed (#next first, then by urgency): "
+        notes.append(f"{len(out)} of {total} open tasks are listed (#next first, then by urgency), and "
                      f"list_tasks(area=\"{tag}\") lists them all.")
     if out and not any(t.next for t in out):
         notes.append("No open task of this area carries #next.")
     if any(t.text is None for t in out):
-        notes.append("A task listed without its text is in a private folder: mention it to the owner only as "
+        notes.append("A task listed without its text is in a private folder, so mention it to the owner only as "
                      "being in a private folder. If the owner asked for it, or a protocol the owner set up does, "
                      "list_tasks(area=…, include_private=true) shows its text.")
     return out, total
@@ -451,8 +451,8 @@ def _open_area_note_url(main_note: str | None) -> str | None:
 
 async def open_area_impl(area: str | None = None, folder: str | None = None) -> OpenAreaResult:
     if (area is None) == (folder is None) or not (area or folder or "").strip():
-        return _open_area_failed("give area (its name, slug or tag) or folder (a path outside the vault), "
-                                 "one of the two.")
+        return _open_area_failed("give exactly one of area (its name, slug or tag) and folder (a path outside "
+                                 "the vault).")
     uid = current_user_id.get()
     notes: list[str] = []
     areas = await _area_index(uid)
@@ -474,7 +474,7 @@ async def open_area_impl(area: str | None = None, folder: str | None = None) -> 
         if len(tied) > 1:
             return OpenAreaResult(found=False, notes=[
                 f"{folder} is listed under several areas ({', '.join(sorted(tied))}) in "
-                f"{AREAS_INDEX_PATH}: ask the owner which one it belongs to, then call open_area(area=…)."])
+                f"{AREAS_INDEX_PATH}, so ask the owner which one it belongs to, then call open_area(area=…)."])
         row, matched_folder = hits[0]
         if row.main_note is not None and row.main_note.casefold() not in declared:
             # The list of areas is read from disk, the declarations from the lagging index (ledger F50).
@@ -486,8 +486,8 @@ async def open_area_impl(area: str | None = None, folder: str | None = None) -> 
         if row.main_note is None or row.main_note.casefold() not in declared:
             why = ("it has no main note yet" if row.main_note is None
                    else f"its main note {row.main_note} declares no area_tag")
-            notes = [f"{folder} belongs to the area {row.name!r}, but {why}: the "
-                     f"list of areas says \"{row.vault_cell}\"."]
+            notes = [f"{folder} belongs to the area {row.name!r}, but {why} (the "
+                     f"list of areas says \"{row.vault_cell}\")."]
             conventions = await _open_area_conventions(uid, notes)
             repo_guide, ai_managed = await asyncio.to_thread(_open_area_repo, folder, uid, notes)
             return OpenAreaResult(
@@ -515,7 +515,7 @@ async def open_area_impl(area: str | None = None, folder: str | None = None) -> 
     tasks, tasks_total = await _open_area_tasks(tag, uid, notes)
     archived = _archived(main_note)
     if archived:
-        notes.insert(0, "This area is archived: its work is finished. Tell the owner before starting new work in it.")
+        notes.insert(0, "This area is archived, which means its work is finished. Tell the owner before starting new work in it.")
     return OpenAreaResult(
         found=True, area=tag, tag="#" + tag, name=row.name if row else None, description=description,
         code_project=code_project, main_note=main_note, main_note_open_url=_open_area_note_url(main_note), archived=archived,
@@ -532,9 +532,9 @@ async def open_area_impl(area: str | None = None, folder: str | None = None) -> 
 
 _A_AREA = Field(description="The area: its slug (voice-bridge), its tag (#area/voice-bridge), area/voice-bridge "
                             "or its main note's name (Voice bridge). Give area or folder, not both.")
-_A_FOLDER = Field(description="Instead of area: an absolute path outside the vault, such as the repo or working "
-                              "directory a session runs in; matched against each area's related folders, a "
-                              "subfolder included.")
+_A_FOLDER = Field(description="Given instead of area, an absolute path outside the vault, such as the repo or "
+                              "working directory a session runs in. It is matched against each area's related "
+                              "folders, a subfolder included.")
 
 
 async def open_area(
@@ -545,34 +545,34 @@ async def open_area(
 
     Read-only. Call it first when you start work in an area or answer a
     question about one, and when a session works in a folder outside the
-    vault (`folder`), to find its area; it may come before
+    vault (`folder`), to find its area, and it may come before
     `get_vault_guide`. One call returns the area's tag and
     description, `code_project: true` when the area is worked as a code
-    project (its main note's frontmatter flag; what that means is the
+    project (its main note's frontmatter flag, whose meaning is the
     paragraph "Where code work starts" at the top of
     `_/agent/guides/coding-practices.md`), its rules
-    for agents (`for_agents`, its main note's
-    `## For agents` section: the rules for working in this area; follow
-    them; absent when the area has none), the vault's conventions for
-    working on any area (`area_conventions`, the vault's note
-    `_/agent/Working on an area.md`, read at each call; follow them),
+    for working in this area, which you follow (`for_agents`, its main note's
+    `## For agents` section, absent when the area has none), the vault's
+    conventions for working on any area, which you follow too
+    (`area_conventions`, the vault's note
+    `_/agent/Working on an area.md`, read at each call),
     for a `folder` in a git repo (as the PC's snapshot saw it) the guide
     `_/agent/guides/coding-practices.md` whole as `repo_guide`, and when the
     repo's agent rules make it AI-managed, `_/agent/guides/ai-managed-repos.md`
     whole as `ai_managed_repos`, both read at each call (follow them), its
-    main note's text (`## Current position` and the rest; without
+    main note's text (`## Current position` and the rest, without
     its For agents and Tasks sections), its related folders
     outside the vault, a `map` of its folder (each note's one-line
     `description`, each subfolder's note count and folder-note description,
-    capped; a note without a description is marked), its active ledger
+    capped, with a note that has no description marked), its active ledger
     entries (those filed under another
     area but carrying one of its topics are marked `via_topic`), and its open
     tasks from every note carrying its tag, `#next` first, then by urgency.
-    Both lists are capped; `notes` say where the rest is, say when the
+    Both lists are capped, and `notes` say where the rest is, say when the
     conventions could not be read, and name open
     feedback whose citing tasks are all done (ticked in Obsidian, say). `instructions`
     then say what to do with it all. A folder no area lists comes back with
-    `found: false`: ask the owner which area it belongs to.
+    `found: false`, and then you ask the owner which area it belongs to.
     """
     result = await open_area_impl(area=area, folder=folder)
     if result.found and result.area:

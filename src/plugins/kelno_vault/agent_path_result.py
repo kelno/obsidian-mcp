@@ -26,18 +26,18 @@ class PathStart(BaseModel):
         "Arborist."))
     surface: Literal["claude-code", "claude-ai"] | None = Field(default=None, description=(
         "claude-ai includes the voice relay."))
-    folder: str | None = Field(default=None, description="Claude Code's start folder on the PC; default home.")
+    folder: str | None = Field(default=None, description="Claude Code's start folder on the PC, home by default.")
     started_by: Literal["owner", "relay", "coordinator"] | None = None
     role: Literal["worker", "coordinator", "arborist", "relay"] | None = Field(default=None, description=(
         "Picks its role note."))
-    machine: str | None = Field(default=None, description="The PC whose snapshot to use; default the latest.")
+    machine: str | None = Field(default=None, description="The PC whose snapshot to use, the latest by default.")
 
 
 # What the agent was given to do.
 class PathWork(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    area: str | None = Field(default=None, description="Its area: what open_area serves joins the path.")
+    area: str | None = Field(default=None, description="Its area, whose open_area result joins the path.")
     kind: str | None = Field(default=None, description="Recorded, not yet used.")
 
 

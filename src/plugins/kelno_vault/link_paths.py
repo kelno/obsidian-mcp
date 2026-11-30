@@ -292,14 +292,14 @@ def render(report: LinkReport, *, dry_run: bool = False) -> str:
             kind, r = item
             if kind == "ambiguous":
                 return (f"- line {r[0]}: {r[1]} names several notes ({', '.join(r[2][:5])}"
-                        + (", …" if len(r[2]) > 5 else "") + "): write the full path of the one you mean.")
+                        + (", …" if len(r[2]) > 5 else "") + "), so write the full path of the one you mean.")
             if kind == "unresolved":
                 return f"- line {r[0]}: {r[1]} names no note (fine if it is a note still to create)."
             if kind == "unknown_name":
                 # Only the index is searched for a bare name, and it lags the disk by minutes.
-                return (f"- line {r[0]}: {r[1]} names no indexed note (fine if it is a note still to create; a "
-                        "note made in the last few minutes may not be indexed yet: write its full path).")
+                return (f"- line {r[0]}: {r[1]} names no indexed note (fine if it is a note still to create, but a "
+                        "note made in the last few minutes may not be indexed yet, so write its full path).")
             return (f"- line {r[0]}: {r[1]}, in code formatting after a link, repeats a path the link already "
-                    "holds: drop it.")
-        parts.append("links_flagged: left as written, check each:\n" + listed(flags, flag))
+                    "holds, so drop it.")
+        parts.append("links_flagged: these were left as written, so check each:\n" + listed(flags, flag))
     return ("\n\n" + "\n\n".join(parts)) if parts else ""

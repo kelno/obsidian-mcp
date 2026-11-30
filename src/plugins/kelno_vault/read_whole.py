@@ -11,7 +11,7 @@ was not read in full, before the core's lines on how to go on.
 from src.plugins.kelno_vault import rule_files
 
 #: The line a cut rule note's notice opens with.
-CUT_RULE_NOTE = ("This is a rule note (`{rules}` lists it), and it is cut: you have read only part of the "
+CUT_RULE_NOTE = ("This is a rule note (`{rules}` lists it), and it is cut, so you have read only part of the "
                  "rules it holds. Read the rest, from `next_offset` (read_note with that offset, or this note "
                  "alone), before following any of it.")
 

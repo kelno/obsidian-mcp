@@ -85,10 +85,10 @@ async def check(write: plugins.NoteWrite) -> plugins.Refusal | None:
     return plugins.Refusal(CODE, (
         f"{write.tool}: this write adds or changes task lines by hand, which the vault's rules leave to the task "
         f"tools. Nothing was written.\n{shown}" + (f"\n- and {more} more" if more > 0 else "") + "\n"
-        "Create a task with create_task; change one with edit_task (its text or dates) or set_task_status (done, "
+        "Create a task with create_task, and change one with edit_task (its text or dates) or set_task_status (done, "
         "cancelled), which write the Tasks plugin's format. Write the rest of your text without these lines. "
-        "Allowed: deleting a task line; keeping one unchanged (the same text, wherever it sits in the note, so "
-        "reordering is fine); showing one in a code span or fenced code block."))
+        "Deleting a task line is allowed, and so are keeping one unchanged (the same text, wherever it sits in the "
+        "note, so reordering is fine) and showing one in a code span or fenced code block."))
 
 
 GUIDE = (

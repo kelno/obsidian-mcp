@@ -100,7 +100,7 @@ def test_a_full_path_the_index_lacks_is_looked_up_on_disk():
     # A bare name can't be looked up on disk: its flag says it may not be indexed yet and asks for the full path.
     assert [r[1] for r in report.unknown_names] == ["[[Just made]]"]
     out = lp.render(report)
-    assert "[[Just made]] names no indexed note" in out and "may not be indexed yet: write its full path" in out
+    assert "[[Just made]] names no indexed note" in out and "may not be indexed yet, so write its full path" in out
     assert "[[Areas/New/New|New]]" not in out
 
 
