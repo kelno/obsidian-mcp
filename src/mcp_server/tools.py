@@ -2821,6 +2821,16 @@ def share_budget_keeping_whole(lengths: list[int], whole: list[bool], budget: in
     return shares
 
 
+def _gave_way_line(kept_paths: list[str]) -> str:
+    """Why a note `read_notes` didn't keep whole was cut: it gave its room to the ones it did."""
+    names = ", ".join(f"`{_bounded(p, _NOTICE_SELECTOR_MAX)}`" for p in kept_paths)
+    return (
+        f"This note was cut to leave room for the notes this call returns whole ({names}): "
+        "the notes of one call share one response, and those come first. This is expected, "
+        "not an error; read the rest with `read_note`, as below."
+    )
+
+
 def _read_notes_files(paths: list[str], uid: int | None,
                       metadata_budget: int) -> tuple[list[dict | ReadNoteResult], dict[str, str]]:
     """The notes' reads, and the paths the plugins want whole with their notice lines (`plugins.read_whole`)."""
@@ -2871,10 +2881,14 @@ async def read_notes_impl(paths: list[str]) -> ReadNotesResult:
         else _note_result(r, path, None, 0, max(shares[i], 1), metadata_budget, with_outline=False)
         for i, (path, r) in enumerate(zip(paths, reads))
     ]
+    kept_paths = [path for path, kept in zip(paths, keep) if kept]
     for path, note, kept in zip(paths, notes, keep):
         if kept and note.truncated:
             # Still cut: the plugin's line says what reading part of this note costs, ahead of how to go on.
             note.notice = _scalar_safe(f"{whole[path]}\n\n{note.notice}")
+        elif kept_paths and note.truncated:
+            # Without the reason, a short note cut to a few characters beside two long whole ones reads as a bug.
+            note.notice = _scalar_safe(f"{_gave_way_line(kept_paths)}\n\n{note.notice}")
     result = ReadNotesResult(notes=notes)
     if all(note.error is not None for note in notes):
         # Nothing was read: the call's outcome is the first note's refusal, so

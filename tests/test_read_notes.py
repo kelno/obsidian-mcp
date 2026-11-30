@@ -147,6 +147,9 @@ async def test_a_note_a_plugin_marks_comes_whole_and_the_others_give_up_their_sh
     assert rules.content == "r" * 700 and rules.truncated is False and rules.notice is None
     assert len(other.content) == 300 and other.truncated is True
     assert "A rule note" not in other.notice      # an unmarked note's notice is the core's own
+    # It says why it was cut, naming the notes it gave its room to, ahead of how to go on.
+    assert other.notice.startswith("This note was cut to leave room for the notes this call returns whole (`rules.md`)")
+    assert "not an error" in other.notice and 'read_note(path="other.md", offset=300)' in other.notice
 
 
 @pytest.mark.asyncio
@@ -161,6 +164,7 @@ async def test_marked_notes_past_the_room_are_cut_and_say_so_first(vault, monkey
     assert r1.notice.startswith("A rule note, cut: read the rest.\n\n")
     assert 'Continue with `read_note(path="r1.md", offset=500)`.' in r1.notice
     assert n.truncated is True and not n.notice.startswith("A rule note")   # no room left for it
+    assert "(`r1.md`, `r2.md`)" in n.notice
     monkeypatch.setattr(tools.settings, "read_notes_whole_max_chars", 2_000)
     r1, r2, n = (await tools.read_notes_impl(["r1.md", "r2.md", "n.md"])).notes
     assert r1.truncated is False and r2.truncated is False
