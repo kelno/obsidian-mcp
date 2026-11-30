@@ -154,11 +154,7 @@ _TITLE_HEADING_GUIDE = (
 
 _OPEN_AREA_GUIDE = (
     "## Opening an area (this server)\n\n"
-    "`open_area` opens one of the vault's areas in one call. Call it before working on an area (the vault's "
-    "conventions note, below, says so too), and it may come before `get_vault_guide`. Its result carries the area's own "
-    "rules for agents (`for_agents`, its main note's `## For agents` section) and the conventions for working on "
-    f"any area (`area_conventions`, the note `{open_area.OPEN_AREA_CONVENTIONS_NOTE}`, read at each call, so it is "
-    "current). Follow both while you work in the area. Its description says what else it returns.\n\n"
+    "Call `open_area` before working on an area; its description says what it returns.\n\n"
     + area_opened.GUIDE
 )
 

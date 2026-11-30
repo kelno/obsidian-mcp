@@ -78,7 +78,7 @@ def test_summary_and_notes_follow_the_state():
                for n in stuck_notes)
     assert not any("Call again" in n for n in stuck_notes)
     assert tools._index_status_summary(backlog, NO_LEDGER, stuck, stuck_health).endswith(
-        " Embedding is failing, so tell the owner.")
+        " Embedding is failing.")
     assert "failing" not in tools._index_status_summary(backlog, NO_LEDGER, stuck, health())
     assert any(n.startswith("Embedding is failing") for n in failing)
 

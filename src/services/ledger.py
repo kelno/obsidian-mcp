@@ -270,7 +270,7 @@ def check_body(body: str) -> str:
 def clean_reason(raw: str | None) -> str:
     reason = (raw or "").strip()
     if not reason:
-        raise invalid("reason is required, saying why this change is made. It is kept in the history.")
+        raise invalid("reason is required, saying why this change is made.")
     if len(reason) > REASON_MAX:
         raise invalid(f"reason is {len(reason)} characters, but it may be at most {REASON_MAX}.")
     return reason
@@ -399,8 +399,7 @@ async def resolve_topics(session: AsyncSession, uid: int | None, slugs: list[str
     return {slug: found[slug].id for slug in wanted}
 
 
-_ONLY_CASES_TAKE_RULES = ("only a case takes rules, and a case is tied to the rules it tests through their proposal "
-                          "refs ([P41]).")
+_ONLY_CASES_TAKE_RULES = "only a case takes rules."
 
 
 async def resolve_rules(session: AsyncSession, uid: int | None, refs: list[str]) -> dict[int, str]:
@@ -1304,8 +1303,7 @@ async def _update_entry(
     problems = Problems()
     with problems.check("expected_revision"):
         if expected_revision is None:
-            raise invalid("expected_revision is required, set to the revision you read (ledger_get or ledger_search), "
-                          "since a change based on an outdated version is refused.")
+            raise invalid("expected_revision is required, set to the revision you read (ledger_get or ledger_search).")
     with problems.check("reason"):
         reason = clean_reason(reason)
     with problems.check("author"):

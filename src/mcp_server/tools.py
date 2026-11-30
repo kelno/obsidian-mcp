@@ -4263,7 +4263,7 @@ async def _ledger_guide(uid) -> str:
         f"`details`: a quirk needs `certainty` ({certainty}); feedback needs `subtype` ({subtype}); a proposal "
         f"needs `target` and `proposed_text`, plus `status`; a case needs `outcome` ({outcome}), `expected` and `expected_by` "
         f"({expected_by}), and its rules as proposal refs in `rules`. Titles are one line of at most "
-        f"{_ledger.TITLE_MAX} characters. Areas go with or without the `area/` prefix.\n\n"
+        f"{_ledger.TITLE_MAX} characters.\n\n"
         f"Topics:\n{topic_lines}\n\n"
         f"Areas: {vocabulary['areas']}. Their descriptions are in `ledger_topics`."
     )
@@ -12356,7 +12356,7 @@ def _index_status_summary(vault: _ISNoteCounts, ledger_: _ISLedgerCounts, progre
     if ledger_.pending:
         text_ += f" {ledger_.pending:,} of {ledger_.entries:,} agent-ledger entries are pending."
     if health is not None and (health.embedding_failing or health.embedding_stuck):
-        text_ += " Embedding is failing, so tell the owner."
+        text_ += " Embedding is failing."
     return text_
 
 

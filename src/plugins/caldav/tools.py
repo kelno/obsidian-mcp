@@ -800,7 +800,7 @@ _A_U_REPEAT = Field(description="New repeat rule (iCalendar RRULE) for the whole
 async def list_calendars() -> CalendarListResult:
     """List the user's calendars, only when the user asks about their calendar.
 
-    Don't call it on your own initiative, even where it would help. The calendar
+    The calendar
     tools reach a calendar server (CalDAV), not the vault, and show which
     calendar takes new events. Each
     calendar has a `name` and an `id` (give either as `calendar`), a
@@ -824,7 +824,7 @@ async def list_events(
 ) -> EventListResult:
     """List calendar events in a date range, only when the user asks about their schedule.
 
-    Don't call it on your own initiative, even where it would help. It only
+    It only
     reads, and lists a repeating event as its single occurrences. Without
     dates, it lists today and the 6 days after it. Each event gives its
     `calendar`, its id `event` (for `update_event` and `delete_event`), its
@@ -854,7 +854,7 @@ async def create_event(
 ) -> EventWriteResult:
     """Add a calendar event, only when the user asks to add that event.
 
-    Don't call it on your own initiative, even where it would help. An
+    An
     all-day event takes dates, and a timed one times. It requires a
     read-write connection. Choose `calendar` by the names and descriptions
     `list_calendars` gives, and without it the event goes to the default
@@ -883,7 +883,7 @@ async def update_event(
 ) -> EventWriteResult:
     """Change a calendar event or one occurrence, only when the user asks to change it.
 
-    Don't call it on your own initiative, even where it would help. It
+    It
     requires a read-write connection. Only the fields given change, and
     everything else the event holds (reminders, fields set by other apps) is
     kept. On a repeating event, give `occurrence` to change that occurrence
@@ -895,9 +895,8 @@ async def update_event(
     `occurrence` nor `all_occurrences` on a repeating event, it is refused
     (`occurrence_required`). It is refused, writing nothing, when the event
     changed on the server between this call's own read and its write
-    (`calendar_conflict`, so list it again), has attendees
-    (`event_has_attendees`), or is confidential or has times without a time
-    zone (`event_not_editable`, which says why). The owner changes those in
+    (so list it again), has attendees, or is confidential or has times
+    without a time zone. The owner changes those in
     their calendar app. `changed` lists what changed.
     """
     return await update_event_impl(event=event, occurrence=occurrence, all_occurrences=all_occurrences,
@@ -912,16 +911,15 @@ async def delete_event(
 ) -> EventWriteResult:
     """Delete a calendar event or one occurrence, only when the user asks to remove it.
 
-    Don't call it on your own initiative, even where it would help. It
+    It
     requires a read-write connection. On a repeating event, give
     `occurrence` to delete that occurrence only, or all_occurrences=true to
     delete the whole series, past occurrences included. With neither, it is
     refused (`occurrence_required`). To stop a repeating event from a date
     on and keep its past, don't delete it, but use update_event with
     all_occurrences=true and `repeat` set to its rule with UNTIL=<its last
-    day>. It is refused when the event has attendees (`event_has_attendees`), or
-    is confidential or, for one occurrence, has times without a time zone
-    (`event_not_editable`, which says why). These tools cannot restore a
+    day>. It is refused when the event has attendees, or is confidential or,
+    for one occurrence, has times without a time zone. These tools cannot restore a
     deleted event. The result shows what was deleted, to tell the owner.
     """
     return await delete_event_impl(event=event, occurrence=occurrence, all_occurrences=all_occurrences)

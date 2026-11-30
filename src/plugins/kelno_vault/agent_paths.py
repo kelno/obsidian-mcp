@@ -1058,7 +1058,7 @@ class PathBuilder:
             # snapshot's rule): the repo's own, as its main checkout has them.
             self.not_followed.append(f"the CLAUDE.md files of the worktree {folder}, taken as {repo}'s main checkout "
                                      "has them, without those of the folders above it, which Claude Code doesn't "
-                                     "load in a worktree (Q134)")
+                                     "load in a worktree")
             return found
         if found is None:
             # What loads in every folder (the user CLAUDE.md, its imports, the user rules) is the home folder's; the

@@ -1580,7 +1580,6 @@ async def list_tasks(
     question: each argument is one Tasks query line, with the plugin's own
     meaning, and the result's `query` field is that block. Follows the owner's
     Tasks plugin settings in the vault (statuses, global filter, global query).
-    Its counterpart is the Obsidian CLI's `tasks` (`path=`, `todo`/`done`, `format=json`).
 
     A task is a list item with a checkbox (`- [ ] …`, `1. [x] …`, also in
     quotes and callouts), outside code blocks and frontmatter. `- \\[ ] …`
@@ -1660,7 +1659,7 @@ async def create_task(
 ) -> TaskWriteResult:
     """Add a task, written exactly as the Tasks plugin's "Create task" dialog writes it.
 
-    Requires write permission. Its counterpart is the Tasks plugin's "create task" dialog.
+    Requires write permission.
     Writes one new line `- [ ] description #area/… <fields>` in the plugin's
     field order, adding the plugin's created date if its settings say so.
     Changes no other line. The line is read back before writing and the call
@@ -1825,9 +1824,7 @@ async def set_task_status(
 ) -> TaskWriteResult:
     """Mark one task done, to-do, cancelled, in progress, or any status the plugin has.
 
-    Requires write permission. Its counterparts are the Obsidian CLI's `task
-    ref=<path:line> done|todo|status=<char>`, and the Tasks plugin's status
-    change (`executeToggleTaskDoneCommand` does the same with the next status).
+    Requires write permission.
     Adds or removes the done (✅) and cancelled (❌) dates as the owner's Tasks
     settings say, with today's date in the owner's time zone. A task with
     `🏁 delete` is removed when it is done (`removed: true`). If the line
