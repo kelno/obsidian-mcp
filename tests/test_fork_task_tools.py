@@ -1451,8 +1451,8 @@ async def test_edit_refuses_a_dependency_cycle(vault):
 
 AREA_X_REFUSAL = (
     "Refused: this task has an area but no path, so it would go to the Tasks inbox, which is for tasks whose "
-    "place isn't known yet. Put it in that area: its main note is `projects/Area X/Area X.md` "
-    "(path=\"projects/Area X/Area X.md\", heading=\"Tasks\"), or a note about it within the area. If you don't "
+    "place isn't known yet. Put it in that area, whose main note is `projects/Area X/Area X.md` "
+    "(path=\"projects/Area X/Area X.md\", heading=\"Tasks\"), or in a note about it within the area. If you don't "
     "know where it goes, leave out the area."
 )
 
@@ -1510,7 +1510,7 @@ def test_the_path_description_gains_the_sentence_with_the_vault_plugin(monkeypat
     lines = served.split("\n")
     at = next(i for i, line in enumerate(lines) if line.strip().startswith("path: the note to add it to"))
     assert lines[at + 3].strip() == task_place.PATH_TEXT == (
-        "Required with `areas`: a task whose area is known goes in that area.")
+        "Required with `areas`, because a task whose area is known goes in that area.")
     assert "{plugin_text" not in served
 
 

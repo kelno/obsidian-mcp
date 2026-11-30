@@ -59,22 +59,22 @@ logger = logging.getLogger(__name__)
 #: Every served description stays within the cap `tests/test_issue_343_tool_metadata.py` sets, this
 #: text included: `edit_note` and `move_note` sit close to theirs, so each gets one line.
 _WRITER_TEXT = (
-    "**This vault's checks**, on the lines a write adds or changes (conventions: "
-    f"`{conventions.CONVENTIONS_NOTE}`; details: the \"(this server)\" sections of `get_vault_guide`). A task line "
-    "is refused (`task_line_by_hand`): use the task tools. A first heading repeating the note's name is dropped "
-    "(`title_heading_removed:`). A bare-name wikilink one note has gets its full path (`links_rewritten:`; an "
-    "ambiguous or unknown one `links_flagged:`), so `content_hash` is of what was written. A rule-note change none "
-    "of whose lines gains a new proposal ref is flagged (`rule_change_unlogged:`), a link in its lines to "
-    "another rule note in none of the pointer shapes (`pointer_or_mention:`), and a rule no agent path then "
-    "reaches (`reached_by_no_path:`). A write in an area's folder "
+    "**This vault's checks** run on the lines a write adds or changes (the conventions are in "
+    f"`{conventions.CONVENTIONS_NOTE}`, the details in the \"(this server)\" sections of `get_vault_guide`). A task "
+    "line is refused (`task_line_by_hand`), so use the task tools. A first heading repeating the note's name is "
+    "dropped (`title_heading_removed:`). A bare-name wikilink one note has gets its full path (`links_rewritten:`, "
+    "and an ambiguous or unknown one gets `links_flagged:`), so `content_hash` is of what was written. "
+    "A rule-note change none of whose lines gains a new proposal ref is flagged (`rule_change_unlogged:`), and so "
+    "are a link in its lines to another rule note in none of the pointer shapes (`pointer_or_mention:`) and a rule "
+    "no agent path then reaches (`reached_by_no_path:`). A write in an area's folder "
     "with no `open_area` call for it in the last hour is flagged (`area_not_opened:`). A `<` read as HTML is "
     "escaped (`angle_brackets_escaped:`) unless `allow_html`."
 )
 
 _CREATE_NOTE_NAME_TEXT = (
-    "A new note's name is checked against its folder's `note_names` setting: in a dated folder, one not starting "
-    "with the date the note is about is refused with `note_name_date`; in an undated one, a dated name is flagged "
-    f"(`note_name:`). Where a new note goes: `{conventions.FILING_NOTE}`."
+    "A new note's name is checked against its folder's `note_names` setting. In a dated folder, one not starting "
+    "with the date the note is about is refused with `note_name_date`, while in an undated one a dated name is flagged "
+    f"(`note_name:`). `{conventions.FILING_NOTE}` says where a new note goes."
 )
 
 _WRITE_FILE_TEXT = (
@@ -83,20 +83,20 @@ _WRITE_FILE_TEXT = (
     "`rule_change_unlogged:`, `pointer_or_mention:`, `reached_by_no_path:`, `area_not_opened:`)."
 )
 
-_MOVE_NOTE_TEXT = f"The name is checked as in `create_note`. Where a note goes: `{conventions.FILING_NOTE}`."
+_MOVE_NOTE_TEXT = f"The name is checked as in `create_note`. `{conventions.FILING_NOTE}` says where a note goes."
 
-_EDIT_NOTE_TEXT = "Vault checks as in `create_note`: hand-written task lines refused, `<` escaped unless `allow_html`."
+_EDIT_NOTE_TEXT = "Vault checks as in `create_note` refuse hand-written task lines and escape `<` unless `allow_html`."
 
 _LINKS_GUIDE = (
     "## Links (this server)\n\n"
     f"{conventions.see_below(conventions.LINKS)} As a safety net, the note tools (`edit_note`, `create_note`, "
     "`write_file` to a `.md`) give a bare-name link or note embed you write (`[[Areas]]`) the note's full path when "
-    "exactly one note has that name, archived notes counted (display text kept, or the text Obsidian showed added "
-    "when there was none), on the lines you add or change only, checkbox lines left alone, and list it under "
-    "`links_rewritten:`; the reported `content_hash` is of what was written, not what you sent. A name several "
+    "exactly one note has that name, archived notes counted (keeping the display text, or adding the text Obsidian "
+    "showed when there was none), on the lines you add or change only, leaving checkbox lines alone, and list it under "
+    "`links_rewritten:`, and the reported `content_hash` is of what was written, not what you sent. A name several "
     "notes share, or none has (a note made in the last few minutes may not be indexed yet), a full path to no note "
     "on disk, and a path in code formatting after a link are left as you wrote them and listed under "
-    "`links_flagged:`: write the full path of the note you mean. A write is never refused for a link."
+    "`links_flagged:`, so write the full path of the note you mean. A write is never refused for a link."
 )
 
 
@@ -136,16 +136,16 @@ async def _full_path_links(write: plugins.NoteWrite, new: str) -> tuple[str, lin
     except Exception as exc:  # noqa: BLE001 — the write goes ahead unchanged; the result says so
         # debug, not warning: a caller drives this path (the D18 permit rule); the result tells the caller.
         logger.debug("note write: bare-name links could not be checked", exc_info=True)
-        return new, None, (f"\n\nBare-name links in this write could not be checked ({type(exc).__name__}): "
-                           "write each link with the note's full path yourself.")
+        return new, None, (f"\n\nBare-name links in this write could not be checked ({type(exc).__name__}), "
+                           "so write each link with the note's full path yourself.")
 
 
 _TITLE_HEADING_GUIDE = (
     "## Titles (this server)\n\n"
     f"{conventions.see_below(conventions.TITLES)} When a write through the note tools adds or changes the body's "
     "first non-blank line and it is a heading (`#` to `######`) whose text is exactly the note's whole file name "
-    "without `.md`, its date too (case and surrounding spaces ignored, formatting such as `**` not stripped), the "
-    "tool removes it with the blank lines after it and says so under `title_heading_removed:`; the reported "
+    "without `.md`, its date too (ignoring case and surrounding spaces, but not stripping formatting such as `**`), the "
+    "tool removes it with the blank lines after it and says so under `title_heading_removed:`, and the reported "
     "`content_hash` is of what was written. A heading the write leaves as it was stays, and a near repeat "
     "(`# Call with the vet` in `2026-11-12 Call with the vet`, `# **Dog food**`) is not caught. A write is never "
     "refused for it."
@@ -154,11 +154,11 @@ _TITLE_HEADING_GUIDE = (
 
 _OPEN_AREA_GUIDE = (
     "## Opening an area (this server)\n\n"
-    "`open_area` opens one of the vault's areas in one call: call it before working on an area (the vault's "
-    "conventions note, below, says so too); it may come before `get_vault_guide`. Its result carries the area's own "
+    "`open_area` opens one of the vault's areas in one call. Call it before working on an area (the vault's "
+    "conventions note, below, says so too), and it may come before `get_vault_guide`. Its result carries the area's own "
     "rules for agents (`for_agents`, its main note's `## For agents` section) and the conventions for working on "
     f"any area (`area_conventions`, the note `{open_area.OPEN_AREA_CONVENTIONS_NOTE}`, read at each call, so it is "
-    "current): follow both while you work in the area. Its description says what else it returns.\n\n"
+    "current). Follow both while you work in the area. Its description says what else it returns.\n\n"
     + area_opened.GUIDE
 )
 

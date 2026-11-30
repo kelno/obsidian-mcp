@@ -113,17 +113,17 @@ def _snapshot(paths: list[str], read, machine: str | None, notes: list[str]) -> 
         try:
             found.append(ap.Snapshot.parse(read(path) or ""))
         except (ValueError, KeyError) as exc:
-            notes.append(f"The snapshot {path} could not be read ({exc}); it is left out.")
+            notes.append(f"The snapshot {path} could not be read ({exc}), so it is left out.")
     if machine:
         hit = [s for s in found if s.machine.casefold() == machine.casefold()]
         if not hit:
-            raise _SetupError(f"No snapshot from the machine {machine!r} in {ap.SNAPSHOT_FOLDER}/: there are "
-                              f"{', '.join(s.machine for s in found) or 'none'}.")
+            raise _SetupError(f"No snapshot from the machine {machine!r} is in {ap.SNAPSHOT_FOLDER}/, which holds "
+                              f"those of {', '.join(s.machine for s in found) or 'no machine'}.")
         return hit[0]
     if len(found) > 1:
         found.sort(key=lambda s: s.made or "", reverse=True)
-        notes.append(f"Several PCs have written a snapshot ({', '.join(s.machine for s in found)}): "
-                     f"{found[0].machine}'s, the most recent, is used; pass start.machine for another.")
+        notes.append(f"Several PCs have written a snapshot ({', '.join(s.machine for s in found)}). "
+                     f"{found[0].machine}'s, the most recent, is used, and start.machine picks another.")
     return found[0] if found else None
 
 
@@ -158,11 +158,11 @@ def _setup(uid, machine: str | None, served: ap.ServedTexts, read=None, trace: a
         rule_files = _rule_files.read(uid)
     except (FileNotFoundError, ValueError, OSError, _rule_files.RuleFilesError) as exc:
         raise _SetupError(f"The vault's list of rule files ({_rule_files.RULE_FILES_PATH}) could not be read "
-                          f"({exc or type(exc).__name__}): without it, no pointer can be told from a mention.")
+                          f"({exc or type(exc).__name__}), and without it, no pointer can be told from a mention.")
     points_text = read(ap.STARTING_POINTS_PATH)
     if points_text is None:
-        raise _SetupError(f"The starting points ({ap.STARTING_POINTS_PATH}) could not be read: they say what "
-                          "each surface loads first.")
+        raise _SetupError(f"The starting points ({ap.STARTING_POINTS_PATH}) could not be read, so nothing "
+                          "says what each surface loads first.")
     try:
         points = ap.StartingPoints.parse(points_text)
     except ap.StartingPointsError as exc:
@@ -170,7 +170,7 @@ def _setup(uid, machine: str | None, served: ap.ServedTexts, read=None, trace: a
     try:
         areas = _areas_index.parse(read(ap.AREAS_NOTE) or "")
     except _areas_index.AreasIndexError as exc:
-        notes.append(f"The list of areas ({ap.AREAS_NOTE}) could not be read ({exc}): no area joins a path.")
+        notes.append(f"The list of areas ({ap.AREAS_NOTE}) could not be read ({exc}), so no area joins a path.")
         areas = []
     snapshot = _snapshot(paths, read, machine, notes)
     vault = ap.Vault(paths, read, rule_files, areas, snapshot.vault if snapshot else None, trace)
@@ -967,7 +967,7 @@ def _with_texts(result, pieces: list[ap.Piece], out: list[PathPiece], notes: lis
         if hasattr(result, "reached_by"):
             result.reached_by = result.other_pieces = None
         notes.append("The structure (and for a backward question, who reaches the place and the other pieces' lines) "
-                     "comes only with a call without known: call once without it if you haven't had them, or to "
+                     "comes only with a call without known, so call once without it if you haven't had them, or to "
                      "see them again.")
     details = {id(o): _short_form(o) for _, o in due}
     used = len(result.model_dump_json())
@@ -1027,21 +1027,21 @@ def _with_texts(result, pieces: list[ap.Piece], out: list[PathPiece], notes: lis
     def withheld_note() -> list[str]:
         lines = []
         if listing and count["waiting"]:
-            lines.append(f"{texts(count['waiting'])} still to come (waiting): their pieces were in an earlier call. "
+            lines.append(f"{texts(count['waiting'])} still to come (waiting), and their pieces were in an earlier call. "
                          "Call again with the same arguments, passing in known the hash of every piece whose text you "
                          "now hold, and they come next with their details.")
         n = withheld()
         if n:
-            lines.append(f"{texts(n)} not in this result (text_withheld, counted in waiting): those pieces come in "
-                         "short form: `when` for one waiting on a moment (none: it is there every time), the lines "
-                         "pointing to it without their text (a moment that doesn't read right alone keeps its line). "
+            lines.append(f"{texts(n)} not in this result (text_withheld, counted in waiting), so those pieces come in "
+                         "short form, with `when` for one waiting on a moment (no `when` means it is there every "
+                         "time) and the lines pointing to it without their text (a moment that doesn't read right alone keeps its line). "
                          "Call again with the same arguments, passing in known the hash of every piece "
                          "whose text you now hold, and only what's new comes next, with these texts (read_from is "
                          + ("for a text marked text_in_parts, or a piece listed in other_pieces)."
                             if hasattr(result, "other_pieces") else "only for a text marked text_in_parts)."))
         if count["in_parts"]:
-            lines.append(f"{texts(count['in_parts'])} too long for the room in this result (text_in_parts): call "
-                         "again with the same arguments and read_from={id, offset: 0} for each; each part gives the "
+            lines.append(f"{texts(count['in_parts'])} too long for the room in this result (text_in_parts), so call "
+                         "again with the same arguments and read_from={id, offset: 0} for each, and each part gives the "
                          "next offset.")
         return lines
 
@@ -1088,7 +1088,7 @@ def _fit_metadata(result, notes: list[str], cap: int) -> None:
                 items.pop()
                 st.cut = sorted(set((st.cut or []) + [name]))
     if dropped:
-        notes.append(f"The last {dropped} pieces are left out: even in short form, the pieces pass the size "
+        notes.append(f"The last {dropped} pieces are left out, because even in short form the pieces pass the size "
                      "budget. Call again passing in known the hashes of the pieces you hold, and the rest come "
                      "next.")
     if st is not None and st.cut:
@@ -1115,18 +1115,18 @@ def _fit_overview(result) -> None:
                 t.pieces.pop()  # the "… more" line
             t.pieces.pop()
             left += 1
-            t.pieces.append(f"… {left} more: pass start={{typical: {t.number}}} for the whole path")
+            t.pieces.append(f"… {left} more, and start={{typical: {t.number}}} gives the whole path")
         cut = cut or bool(left)
     if cut:
         result.notes = (result.notes or []) + [
             "This overview is cut short to fit the size budget (each structure's cut says which of its lists, "
-            "and a cut path ends on how many pieces it leaves out): pass start for one agent's path in full."]
+            "and a cut path ends on how many pieces it leaves out), so pass start for one agent's path in full."]
 
 
 def _one_part(result, p: ap.Piece, o: PathPiece, offset: int) -> None:
     """Make `result` carry one part of `p`'s text, from `offset`, as much as fits; `o` alone in its pieces."""
     if o.private:
-        raise _SetupError(f"{p.id} is in a private folder: its text is not shown.")
+        raise _SetupError(f"{p.id} is in a private folder, so its text is not shown.")
     if offset > len(p.text):
         raise _SetupError(f"read_from.offset {offset} is past the end of {p.id} ({len(p.text)} characters).")
     result.pieces = [o]
@@ -1140,9 +1140,9 @@ def _one_part(result, p: ap.Piece, o: PathPiece, offset: int) -> None:
     end = offset + len(o.text)
     o.next_offset = end if end < len(p.text) else None
     result.notes = (result.notes or []) + [
-        f"Part of {p.id}: characters {offset} to {end} of {len(p.text)}. "
-        + (f"Next: read_from={{id: {json.dumps(p.id, ensure_ascii=False)}, offset: {end}}}." if o.next_offset
-           else "That was the last part; its hash is the whole text's.")]
+        f"This is part of {p.id}, characters {offset} to {end} of {len(p.text)}. "
+        + (f"For the next part, pass read_from={{id: {json.dumps(p.id, ensure_ascii=False)}, offset: {end}}}."
+           if o.next_offset else "That was the last part, and its hash is the whole text's.")]
 
 
 def _part_of(result, pieces: list[ap.Piece], out: list[PathPiece], read_from: ReadFrom,
@@ -1156,7 +1156,7 @@ def _part_of(result, pieces: list[ap.Piece], out: list[PathPiece], read_from: Re
         members = [(p, o) for p, o in zip(pieces, out) if ap.tool_text(p) and p.id.split(":")[1] == group[1]
                    and (lined is None or p.id in lined)]
         if not members:
-            raise _SetupError(f"read_from.id {read_from.id!r}: no tool texts of {group[1]} on this path.")
+            raise _SetupError(f"read_from.id {read_from.id!r} finds no tool texts of {group[1]} on this path.")
         result.structure = result.left_path = None
         _group_texts(result, members, read_from.id, read_from.offset)
         return result
@@ -1186,8 +1186,8 @@ def _group_texts(result, members: list[tuple[ap.Piece, PathPiece]], gid: str, of
             break
     end = offset + len(result.pieces)
     result.notes = (result.notes or []) + [
-        f"{gid}: texts {offset + 1} to {end} of {len(members)}, each whole. "
-        + (f"Next: read_from={{id: {json.dumps(gid, ensure_ascii=False)}, offset: {end}}}." if end < len(members)
+        f"These are {gid}'s texts {offset + 1} to {end} of {len(members)}, each whole. "
+        + (f"For the next ones, pass read_from={{id: {json.dumps(gid, ensure_ascii=False)}, offset: {end}}}." if end < len(members)
            else "That was the last of them.")]
 
 
@@ -1212,10 +1212,10 @@ def _changed_hook_scripts(setup: ap.Setup, piece_ids) -> list[str]:
             now = setup.vault.text(sid[len("note:"):])
             if then and now is not None and ap.digest(now) != then:
                 # The remedy comes with the notice, so no rule has to teach it (owner, 2026-11-18).
-                out.append(f"{sid[len('note:'):]} changed since the snapshot ({snap.made}): the message of {pid} "
-                           f"here may be out of date. Refresh it from a Claude Code session on {snap.machine}: "
-                           f"`python {_SNAPSHOT_SCRIPT} run` in the vault (any new session there refreshes it "
-                           f"too); from claude.ai, ask the owner or a desk session to.")
+                out.append(f"{sid[len('note:'):]} changed since the snapshot ({snap.made}), so the message of {pid} "
+                           f"here may be out of date. Refresh it from a Claude Code session on {snap.machine} by "
+                           f"running `python {_SNAPSHOT_SCRIPT} run` in the vault (any new session there refreshes "
+                           f"it too), or from claude.ai, ask the owner or a desk session to.")
     return out
 
 
@@ -1315,10 +1315,10 @@ def _piece_lines(pieces: list[ap.Piece], known: dict | None, numbered: bool, tag
 def _start_of(start: PathStart, points: ap.StartingPoints) -> ap.Start:
     if start.typical is not None:
         if any(v is not None for k, v in start.model_dump().items() if k not in ("typical", "machine")):
-            raise _SetupError("start.typical names a typical agent whole: give it alone (start.machine aside).")
+            raise _SetupError("start.typical names a typical agent whole, so give it alone (start.machine aside).")
         hit = next((t for t in points.typical if t.number == start.typical), None)
         if hit is None:
-            raise _SetupError(f"No typical agent {start.typical}: {ap.STARTING_POINTS_PATH} has "
+            raise _SetupError(f"No typical agent {start.typical} is in {ap.STARTING_POINTS_PATH}, which has "
                               f"{', '.join(str(t.number) for t in points.typical)}.")
         return hit
     if start.surface is None:
@@ -1394,13 +1394,13 @@ def _path_result(kept: _Kept, start: PathStart | None, work: PathWork | None, kn
     if s.role and not b.role_picked and not _ROLE_EXTRAS.get(s.role):
         # Nothing on this path offers a choice of role note (on claude.ai, no session-start hook does):
         # said, so a path drawn for a start that isn't a real case isn't taken for its answer (owner).
-        notes.append(f"role: {s.role} changed nothing: no line on this path picks a role note.")
+        notes.append(f"role: {s.role} changed nothing, because no line on this path picks a role note.")
     if b.role_unpicked:
-        notes.append("No role given: a line on this path names several role notes, so each waits on its role (its "
-                     "moments say which); pass start.role for that role's path.")
+        notes.append("No role was given, and a line on this path names several role notes, so each waits on its role "
+                     "(its moments say which). Pass start.role for that role's path.")
     if w.area and any(x.get("from") == "work.area" for x in b.broken):
         notes.append(f"work.area {w.area!r} names no area of {ap.AREAS_NOTE} (by its name, its main note's name, "
-                     "a related folder, its slug or its tag): the path goes on without one.")
+                     "a related folder, its slug or its tag), so the path goes on without one.")
     notes += _changed_hook_scripts(setup, b.order)
     pieces = [b.pieces[i] for i in b.order]
     out = [_piece(p, known) for p in pieces]
@@ -1490,7 +1490,7 @@ def _other_pieces(r: dict, pieces: list[ap.Piece]) -> list[str]:
         has = sorted({n for p in ps for n in r["met"].get(p.id, {})})
         out = "" if set(has) == every else f"  (groups {', '.join(map(str, has))})"
         if r["section_of"] in {p.id for p in ps}:
-            out += "  (the place's note: the place is its section, given in pieces)"
+            out += "  (the place's note, whose section the place is, given in pieces)"
         return out
 
     lines = _piece_lines(pieces, None, numbered=False, tag=tag)
@@ -1569,30 +1569,30 @@ async def agent_path_reached_by_impl(place: str, known: dict | None, machine: st
 
 #: Said with `other_pieces`: the result models' comments aren't served, and a writer asked how to read a line's text
 #: (Agent paths, 2026-11-20).
-_OTHER_PIECES_NOTE = ("other_pieces: every other piece on those paths, one line each; read any of them with the same "
-                      "arguments and read_from={id, offset: 0}; a tool:<server>:* line gives its texts whole, as "
+_OTHER_PIECES_NOTE = ("other_pieces: every other piece on those paths, one line each. Read any of them with the same "
+                      "arguments and read_from={id, offset: 0}, and a tool:<server>:* line gives its texts whole, as "
                       "many as fit, offset counting texts.")
 
 
 #: Said when a piece has another text on another path (test bench, 2026-11-20: an area-start hook's messages, one
 #: per area, stood under one id).
-_VERSIONS_NOTE = ("Some pieces have another text on other paths (an area-start hook's message names the area): "
-                  "`pieces` and `read_from` give the one the chain's agents meet; other_pieces ends on one line "
-                  "per such piece, counting its other versions and naming who meets them; agent_path for one of "
+_VERSIONS_NOTE = ("Some pieces have another text on other paths (an area-start hook's message names the area). "
+                  "`pieces` and `read_from` give the one the chain's agents meet, other_pieces ends on one line "
+                  "per such piece, counting its other versions and naming who meets them, and agent_path for one of "
                   "them gives that agent's text.")
 
 
 #: What the fields mean, on a call without `known` (the result models' comments aren't served; round 4, cold read
 #: 2026-11-20: `always`, `placed` and `after` were guessed; round 5 replaced them).
-_FIELD_NOTE = ("every_time: the piece is on the path whatever the conversation brings, and this is what brings it; "
-               "when: it arrives only when one of these moments comes; lines: each line pointing to it, the piece it "
-               "sits in and the moment it gives (none: it holds whenever that piece is read).")
+_FIELD_NOTE = ("every_time: the piece is on the path whatever the conversation brings, and this is what brings it. "
+               "when: it arrives only when one of these moments comes. lines: each line pointing to it, with the "
+               "piece it sits in and the moment it gives (a line with no moment holds whenever that piece is read).")
 
 
 #: Said with a backward question's groups (round 4, cold read 2026-11-20: which agent has which piece was guessed).
-_GROUPS_NOTE = ("group: each reached_by entry is one group, agents meeting the place by the same chain; a piece's "
-                "every_time_for and when_for name the groups whose agents have it every time, or only when its "
-                "moment comes (its every_time or when are as the first of them meets it); a line in other_pieces "
+_GROUPS_NOTE = ("group: each reached_by entry is one group, the agents meeting the place by the same chain. A "
+                "piece's every_time_for and when_for name the groups whose agents have it every time, or only when "
+                "its moment comes (its every_time or when are as the first of them meets it), and a line in other_pieces "
                 "ends on its groups when not every group has it. The pieces fill pages in this order: the place, "
                 "what arrives with it, what points to it and the chain, then the start pieces.")
 
@@ -1600,10 +1600,10 @@ _GROUPS_NOTE = ("group: each reached_by entry is one group, agents meeting the p
 #: Said in a result that reports a place no path reaches: a cold reader took it for `not_followed` (2026-11-19).
 _NO_PATH_NOTE = (
     "No path reaches (`rule_files_no_path_reaches`, or `matched_by` \"nothing\") means the path tools followed every "
-    "way they know that rules reach agents, and none leads there: either nothing sends an agent there, or something "
-    "does by a way they don't follow, which they must then be taught. `not_followed` is different: what the tools "
-    "know of and leave out, because they can't read it (such as claude.ai's own system prompt) or by design (the "
-    "tool's description lists those); a rule reached only through one of them also shows as reached by no path.")
+    "way they know that rules reach agents, and none leads there. So either nothing sends an agent there, or something "
+    "does by a way they don't follow, which they must then be taught. `not_followed` is different, since it holds what "
+    "the tools know of and leave out, because they can't read it (such as claude.ai's own system prompt) or by design "
+    "(the tool's description lists those). A rule reached only through one of them also shows as reached by no path.")
 
 
 #: What the tools leave out by design, said once in both descriptions (round 5: it was a line of every path's
@@ -1619,13 +1619,13 @@ BY_DESIGN = (
     "instructions go.")
 
 
-_A_START = Field(description="Who the agent is; omit it for the typical agents side by side.")
+_A_START = Field(description="Who the agent is. Omit it for the typical agents side by side.")
 _A_WORK = Field(description="What it was given to do.")
-_A_KNOWN = Field(description="{piece id: hash} of the texts you hold: only new or changed ones come back.")
-_A_READ_FROM = Field(description="{id, offset}: the next part of a text in parts, with the same other arguments.")
+_A_KNOWN = Field(description="{piece id: hash} of the texts you hold, so only new or changed ones come back.")
+_A_READ_FROM = Field(description="{id, offset} asks for the next part of a text in parts, with the same other arguments.")
 _A_PLACE = Field(description="A vault path, `note.md#Heading`, `tool:obsidian-mcp:<tool>` or "
-                             "`hook:<event>/<script>`; it may not exist yet.")
-_A_MACHINE = Field(description="The PC whose snapshot to use; default the latest.")
+                             "`hook:<event>/<script>`, which may not exist yet.")
+_A_MACHINE = Field(description="The PC whose snapshot to use, the latest by default.")
 
 
 async def agent_path(
@@ -1649,16 +1649,16 @@ async def agent_path_reached_by(
 #: The descriptions, set here so both can carry `BY_DESIGN` (a docstring can't be built from a constant).
 agent_path.__doc__ = f"""What an agent of this setup meets, in order: every rule text on its path, with a hash.
 
-    Without `start`: the typical agents side by side. `structure` lists the faults found, only when there are
-    any. Who meets one rule, and the path up to it: `agent_path_reached_by`.
+    Without `start`, it gives the typical agents side by side. `structure` lists the faults found, only when
+    there are any. `agent_path_reached_by` gives who meets one rule, and the path up to it.
 
     {BY_DESIGN}
 
-    Field reference, for maintaining this tool: https://github.com/kelno/obsidian-mcp/blob/main/docs/architecture/agent-paths.md
+    The field reference, for maintaining this tool, is https://github.com/kelno/obsidian-mcp/blob/main/docs/architecture/agent-paths.md
     """
 agent_path_reached_by.__doc__ = f"""Which agents of this setup meet a rule's place, by which chain, and what they have in front of them then.
 
-    `agent_path` backward: use it before adding or changing a rule. Texts come for the place first, what points
+    It is `agent_path` run backward, for use before adding or changing a rule. Texts come for the place first, what points
     to it and arrives with it, each chain, and the start pieces its agents share; the other pieces on their paths
     as lines, readable with `read_from`. Its pieces, `structure`, `known` and `read_from` work as in `agent_path`.
 

@@ -50,7 +50,7 @@ def _restart_note() -> str:
     if minutes * 60 >= WINDOW_SECONDS:
         return ""
     ago = "less than a minute ago" if minutes < 1 else f"{minutes} minute{'s' if minutes > 1 else ''} ago"
-    return (f" The server restarted {ago} and forgot open_area calls made before then: if you opened this area "
+    return (f" The server restarted {ago} and forgot open_area calls made before then, so if you opened this area "
             "before the restart, you already have its rules (calling open_area again stops this note).")
 
 
@@ -112,11 +112,11 @@ def render(found: tuple[str, str] | None, dry_run: bool = False) -> str:
         return ""
     tag, name = found
     slug = tag.removeprefix("area/")
-    after = ("This was a dry run: check the change against those rules before you write it." if dry_run else
-             "This write went ahead: check it against those rules, and if it breaks one, tell the owner what "
+    after = ("This was a dry run, so check the change against those rules before you write it." if dry_run else
+             "This write went ahead, so check it against those rules, and if it breaks one, tell the owner what "
              "you wrote rather than undoing it yourself.")
     return (f"\n\narea_not_opened: this note is in the area {name} (#{tag}), and open_area hasn't been called "
-            f"for it in the last hour.{_restart_note()} Call open_area(area=\"{slug}\") before more work there: it returns the "
+            f"for it in the last hour.{_restart_note()} Call open_area(area=\"{slug}\") before more work there, because it returns the "
             "area's rules for agents (how freely you may edit, how to report changes), its ledger entries and "
             "open tasks. " + after)
 
@@ -126,6 +126,6 @@ GUIDE = (
     "A search can lead straight to a note deep inside an area, past its rules. A note write inside an area's "
     "folder (`create_note`, `edit_note`, `write_file` to a `.md`, `move_note`'s destination) when `open_area` "
     "wasn't called for that area in the last hour gets `area_not_opened:` in its result, naming the area. The "
-    "write has gone ahead: call `open_area`, then check what you wrote against the area's rules; if it breaks "
+    "write has gone ahead, so call `open_area`, then check what you wrote against the area's rules, and if it breaks "
     "one, tell the owner what you wrote rather than undoing it yourself."
 )

@@ -417,21 +417,21 @@ def render(report: EscapeReport, *, dry_run: bool = False) -> str:
     listed = "\n".join(f"- line {i + 1}: `{token}`" for i, token in report.escaped)
     return (f"\n\nangle_brackets_escaped: Obsidian reads `<` before a letter, `/` or `!` as HTML, which breaks "
             f"the note's view, so these {verb} a backslash in front (`\\<` displays as `<`):\n{listed}\n"
-            "To keep one as HTML instead, edit it back in place with `allow_html=true`: `find` the escaped text "
-            "(`\\<tag>`) and give the tag as content, or resend a full or section replace. "
-            "Not for the owner: say nothing of it unless they ask.")
+            "To keep one as HTML instead, edit it back in place with `allow_html=true`, either with `find` on the "
+            "escaped text (`\\<tag>`) and the tag as content, or by resending a full or section replace. "
+            "This is not for the owner, so say nothing of it unless they ask.")
 
 
 GUIDE = (
     "## Angle brackets (this server)\n\n"
-    "Obsidian reads a `<` before a letter, `/` or `!` as the start of an HTML tag: a placeholder such as `<name>` "
+    "Obsidian reads a `<` before a letter, `/` or `!` as the start of an HTML tag, so a placeholder such as `<name>` "
     "breaks the rest of the note in Live Preview and vanishes in Reading view. So `create_note` and `edit_note` "
     "put a backslash in front of such a `<` on the lines a write adds or changes (`\\<name>` shows as `<name>`), "
-    "and list each one under `angle_brackets_escaped:`; the reported `content_hash` is of what was written. Left "
-    "alone: code (fenced at any indentation, inline, indented), the frontmatter, math, `%%` comments, wikilinks, "
+    "and list each one under `angle_brackets_escaped:`. The reported `content_hash` is of what was written. "
+    "These are left alone: code (fenced at any indentation, inline, indented), the frontmatter, math, `%%` comments, wikilinks, "
     "autolinks (`<https://…>`), link destinations in angle brackets (`[text](<a b.md>)`), a `<` already escaped, a "
     "tag the note already held as HTML before the write (the same text, such as `<br>`, anywhere in it), and "
     "checkbox lines. To write HTML on purpose (`<br>`, `<details>`, `<kbd>`, an `<iframe>`), pass "
-    "`allow_html=true`: nothing in that write is escaped, placeholders included, so escape those by hand there "
-    "(`\\<name>`). A write is never refused for it, and `write_file` writes bytes as sent."
+    "`allow_html=true`, and then nothing in that write is escaped, placeholders included, so escape those by hand "
+    "there (`\\<name>`). A write is never refused for it, and `write_file` writes bytes as sent."
 )

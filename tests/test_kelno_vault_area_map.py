@@ -64,8 +64,8 @@ def test_notes_then_subfolders_with_descriptions_counts_and_folder_notes():
         'Drafts/ — 1 note, no folder note (Drafts/Drafts.md)',
         'Ideas/ — 1 note, its folder note Ideas/Ideas.md has no description',
         'Log/ — 3 notes — "One note per session."',
-        "2 notes without a description: add one when you work on them.",
-        f'To list a subfolder\'s notes with their descriptions: list_notes(folder="{FOLDER}Drafts/"), for example.',
+        "2 notes have no description, so add one when you work on them.",
+        f'To list a subfolder\'s notes with their descriptions, call list_notes(folder="{FOLDER}Drafts/"), for example.',
     ]
 
 
@@ -76,7 +76,7 @@ def test_a_folder_with_only_described_notes_has_no_count_or_subfolder_line():
 
 def test_one_note_without_a_description_says_it():
     lines = build([(FOLDER + "a.md", "")])
-    assert lines == ["a.md — no description", "1 note without a description: add one when you work on it."]
+    assert lines == ["a.md — no description", "1 note has no description, so add one when you work on it."]
 
 
 def test_nothing_but_the_main_note_is_no_map():
@@ -86,7 +86,7 @@ def test_nothing_but_the_main_note_is_no_map():
 
 def test_the_subfolder_line_does_not_promise_descriptions_list_notes_does_not_show():
     lines = build([(FOLDER + "Log/Log.md", "Logs.")], describes=False)
-    assert lines[-1] == f'To list a subfolder\'s notes: list_notes(folder="{FOLDER}Log/"), for example.'
+    assert lines[-1] == f'To list a subfolder\'s notes, call list_notes(folder="{FOLDER}Log/"), for example.'
 
 
 def test_a_description_is_quoted_on_its_line():
@@ -100,7 +100,7 @@ def test_the_map_is_capped_with_a_line_for_the_rest(monkeypatch):
     rows += [(FOLDER + "Sub/x.md", None), (FOLDER + "Sub2/Sub2.md", "S.")]
     lines = build(rows)
     assert lines[:3] == ['n0.md — "Note 0."', 'n1.md — "Note 1."', 'n2.md — "Note 2."']
-    assert lines[3] == f'3 more not listed (1 note, 2 subfolders): list_notes(folder="{FOLDER}") lists the area\'s notes.'
+    assert lines[3] == f'3 more are not listed (1 note, 2 subfolders), and list_notes(folder="{FOLDER}") lists the area\'s notes.'
     assert lines[4].startswith("To list a subfolder's notes")
 
 
@@ -108,7 +108,7 @@ def test_the_cap_is_thirty_lines():
     rows = [(FOLDER + f"n{i:02}.md", "D.") for i in range(40)]
     lines = build(rows)
     assert area_map.OPEN_AREA_MAP_MAX == 30 and len(lines) == 31
-    assert lines[30].startswith("10 more not listed (10 notes)")
+    assert lines[30].startswith("10 more are not listed (10 notes)")
 
 
 @pytest.fixture
@@ -125,7 +125,7 @@ def test_private_notes_and_folders_are_listed_without_their_descriptions(private
     ]
     lines = build(rows)
     assert not any("secret" in line for line in lines)
-    assert lines[0] == "Diary (private)/ — 2 notes, a private folder: description not shown"
+    assert lines[0] == "Diary (private)/ — 2 notes, a private folder, so its description is not shown"
     assert lines[1] == 'Log/ — 2 notes — "Logs."'
     assert lines[-1].endswith(f'list_notes(folder="{FOLDER}Log/"), for example.')
 
@@ -134,5 +134,5 @@ def test_an_area_inside_a_private_folder_shows_no_description(private):
     folder, main = "Work (private)/Area/", "Work (private)/Area/Area.md"
     lines = area_map.build(folder, main, [(folder + "a.md", "secret"), (folder + "b.md", None)],
                            list_notes_describes=True)
-    assert lines == ["a.md — in a private folder, description not shown",
-                     "b.md — in a private folder, description not shown"]
+    assert lines == ["a.md — in a private folder, so its description is not shown",
+                     "b.md — in a private folder, so its description is not shown"]

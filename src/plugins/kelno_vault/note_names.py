@@ -190,15 +190,15 @@ def _check(stem: str) -> Problem | None:
             why = _valid(fy, fm, fd)
             fixed = f"{fy}-{fm}-{fd}" + (f" {rest}" if rest else "")
             return Problem("an unknown month or day is written XX, never 00"
-                           + (f"; and {why}." if why else "."), None if why else fixed)
+                           + (f", and {why}." if why else "."), None if why else fixed)
         if why := _valid(y, m, d):
-            return Problem(f"the date is not a real one: {why}.")
+            return Problem(f"the date is not a real one ({why}).")
         second = _STRICT_DATE_START_RE.match(rest) if rest else None
         if second and _valid(*_fix_parts(second.group("y"), second.group("m"), second.group("d"))) is None:
             tail = second.group("rest")
             same = (second.group("y"), second.group("m"), second.group("d")) == (y, m, d)
             return Problem(
-                "the name carries a second date right after the first: one date only, at the start"
+                "the name carries a second date right after the first, but a name has one date only, at the start"
                 + ("." if same else " (for a span of days, name it by its first day and put the end in the title "
                                      "or the note)."),
                 (f"{y}-{m}-{d} {tail}" if tail else f"{y}-{m}-{d}") if same else None)
@@ -214,9 +214,9 @@ def _check(stem: str) -> Problem | None:
     if trailing and not _TRAILING_RE.match(trailing.group("title")):
         y, m, d = _fix_parts(trailing.group("y"), trailing.group("m"), trailing.group("d"))
         if _valid(y, m, d) is None:
-            return Problem("the date is at the end: it goes at the start.",
+            return Problem("the date is at the end, but it goes at the start.",
                            f"{y}-{m}-{d} {trailing.group('title').strip()}")
-    return Problem(f"the name does not start with its date: it should read {pattern}.")
+    return Problem(f"the name does not start with its date, though it should read {pattern}.")
 
 
 def starts_with_date(stem: str) -> bool:
@@ -264,7 +264,7 @@ async def check_name(note: plugins.NoteName) -> plugins.NameCheck | None:
         if problem is None:
             return None
         fix = (f" Call again with `{posixpath.join(folder, problem.corrected)}.md`." if problem.corrected else
-               " Start the name with the date the note is about (the day it happened); a note with no date of its"
+               " Start the name with the date the note is about (the day it happened). A note with no date of its"
                " own, kept current, belongs in an undated folder (`Reference/`, say).")
         return plugins.NameCheck(refusal=plugins.Refusal(CODE, (
             f"{tool}: notes in {folder}/ are named with their date first ({where}), and in `{name}` "
@@ -272,7 +272,7 @@ async def check_name(note: plugins.NoteName) -> plugins.NameCheck | None:
     if starts_with_date(stem):
         return plugins.NameCheck(note=(
             f"\n\nnote_name: the note was written, but `{name}` starts with a date, and notes in "
-            f"{folder}/ carry none ({where}): they describe the present. Rename it without the date "
+            f"{folder}/ carry none ({where}) because they describe the present. Rename it without the date "
             "(move_note) unless the date is part of what it is."))
     return None
 
@@ -287,7 +287,7 @@ GUIDE = (
     "folder note above sets anything, names are not checked. In a dated folder, `create_note`, `move_note` and "
     "`write_file` (a new `.md`) refuse a name that doesn't start with the date it is about, written as the "
     "convention says, with "
-    "`note_name_date`, naming the folder note and the corrected name when it can be derived; nothing is written, so "
+    "`note_name_date`, naming the folder note and the corrected name when it can be derived. Nothing is written, so "
     "call again with the right name. In an undated folder, a name starting with a date is written and flagged "
     "(`note_name:`), not refused. A move into `Archive/` that keeps the note's name is not checked."
 )

@@ -940,7 +940,7 @@ class PathBuilder:
     def build(self) -> "PathBuilder":
         surface = self.surfaces.get(self.start.surface)
         if surface is None:
-            raise StartingPointsError(f"unknown surface {self.start.surface!r}: {STARTING_POINTS_PATH} has "
+            raise StartingPointsError(f"unknown surface {self.start.surface!r}, as {STARTING_POINTS_PATH} has only "
                                       f"{', '.join(self.surfaces)}")
         for load in surface.get("loads", []):
             loader = getattr(self, f"load_{load}", None)
@@ -1047,7 +1047,7 @@ class PathBuilder:
     def pc_folder(self) -> tuple[str, dict] | None:
         """The snapshot's entry for this start's folder (the home folder when none is given)."""
         if self.snap is None:
-            self.not_followed.append("what Claude Code loads at the start and its session-start hooks: no PC "
+            self.not_followed.append("what Claude Code loads at the start and its session-start hooks, because no PC "
                                      f"has written a snapshot to {SNAPSHOT_FOLDER}/ yet")
             return None
         folder = self.start.folder or self.snap.home
@@ -1056,7 +1056,7 @@ class PathBuilder:
         if repo and found and found[0].lower() == repo.lower():
             # Claude Code loads a worktree's own CLAUDE.md files, not those of the folders above it (Q134; the PC
             # snapshot's rule): the repo's own, as its main checkout has them.
-            self.not_followed.append(f"the CLAUDE.md files of the worktree {folder}: taken as {repo}'s main checkout "
+            self.not_followed.append(f"the CLAUDE.md files of the worktree {folder}, taken as {repo}'s main checkout "
                                      "has them, without those of the folders above it, which Claude Code doesn't "
                                      "load in a worktree (Q134)")
             return found
@@ -1064,11 +1064,11 @@ class PathBuilder:
             # What loads in every folder (the user CLAUDE.md, its imports, the user rules) is the home folder's; the
             # folder's own CLAUDE.md files, and what the session-start hooks say there, can't be known.
             found = self.snap.folder(self.snap.home)
-            self.not_followed.append(f"the CLAUDE.md files of {folder}: {self.snap.machine}'s snapshot holds neither "
+            self.not_followed.append(f"the CLAUDE.md files of {folder}, because {self.snap.machine}'s snapshot holds neither "
                                      "that folder nor one above it, so only what Claude Code loads in every folder "
                                      "is on the path" + (f", as it loads in {found[0]}" if found else ""))
         elif found[0].lower() != pc_norm(folder).lower():
-            self.not_followed.append(f"CLAUDE.md files below {found[0]} in {folder}: "
+            self.not_followed.append(f"CLAUDE.md files below {found[0]} in {folder}, because "
                                      f"{self.snap.machine}'s snapshot holds only {found[0]}, so its are used")
         return found
 
@@ -1200,7 +1200,7 @@ class PathBuilder:
             script = key.rsplit("/", 1)[-1]
             messages = entry.get("messages")
             if messages is None:
-                self.not_followed.append(f"what {key} says: {entry.get('why') or 'the snapshot could not say it'}")
+                self.not_followed.append(f"what {key} says, because {entry.get('why') or 'the snapshot could not say it'}")
                 continue
             how = f"{event} hook (matcher {entry.get('matcher') or 'any'})"
             for n, m in enumerate(messages, 1):
@@ -1235,10 +1235,10 @@ class PathBuilder:
             return
         b, machine = self.snap.bridge, self.snap.machine
         if b is None:
-            self.not_followed.append(f"the voice bridge's texts: {machine}'s snapshot says the bridge isn't on that PC")
+            self.not_followed.append(f"the voice bridge's texts, because {machine}'s snapshot says the bridge isn't on that PC")
             return
         if b.get("error"):
-            self.not_followed.append(f"the voice bridge's texts: `{b.get('command')}` failed on {machine}: {b['error']}")
+            self.not_followed.append(f"the voice bridge's texts, because `{b.get('command')}` failed on {machine} ({b['error']})")
             return
         where = f"{BRIDGE_SERVER}: `{b.get('command') or 'claude-voice texts'}` on {machine}"
 
@@ -1298,7 +1298,7 @@ class PathBuilder:
 
     def load_relay_notes(self) -> None:
         if self.snap is None:
-            self.not_followed.append("the relay's notes: no PC has written a snapshot yet")
+            self.not_followed.append("the relay's notes, because no PC has written a snapshot yet")
             return
         for pid in self.snap.relay_notes:
             if not pid.startswith("note:"):
@@ -1332,7 +1332,7 @@ class PathBuilder:
             self.push(Piece(f"section:{main}#For agents", WORK, how + " (for_agents)", self.v.where(main), rules))
         else:  # told apart from a section left out (test bench, 2026-11-20)
             self.not_followed.append(f"{area['name']}'s `## For agents`: its main note, {main}, has none, so open_area "
-                                     "serves none; nothing is left out")
+                                     "serves none, and nothing is left out")
         # Not a rule file, but the agent reads it: its pointers are followed and flagged as outside the rule files.
         self.push(Piece(f"{OPEN_AREA_ID}{main}", WORK, how + " (main_note_text, without For agents and Tasks)",
                         self.v.where(main), without_sections(text, ["For agents", "Tasks"]), rules_only=True))
@@ -1358,7 +1358,7 @@ class PathBuilder:
         try:
             repo = self.snap.repo(self.start.folder)
         except RepoUnknown as exc:
-            self.not_followed.append(f"whether open_area finds a git repo in {self.start.folder}: {exc}")
+            self.not_followed.append(f"whether open_area finds a git repo in {self.start.folder}, because {exc}")
             return
         if repo is None:
             return
@@ -1952,8 +1952,8 @@ def heading_section(text: str, heading: str) -> str | None:
 
 #: A `not_followed` line for an area whose main note has no `## For agents` (`load_work`), and the one line they
 #: fold into on a backward question over many areas (round 4: 22 lines on the owner's vault).
-NO_FOR_AGENTS = re.compile(r"^(.+)'s `## For agents`: its main note, .+, has none, so open_area serves none; "
-                           r"nothing is left out$")
+NO_FOR_AGENTS = re.compile(r"^(.+)'s `## For agents`: its main note, .+, has none, so open_area serves none, "
+                           r"and nothing is left out$")
 
 
 def folded_not_followed(lines) -> list[str]:
@@ -1966,7 +1966,7 @@ def folded_not_followed(lines) -> list[str]:
         if not NO_FOR_AGENTS.match(x):
             out.append(x)
         elif not done:
-            out.append(f"These areas' main notes have no `## For agents`, so open_area serves none; nothing is left "
+            out.append(f"These areas' main notes have no `## For agents`, so open_area serves none and nothing is left "
                        f"out: {', '.join(areas)}")
             done = True
     return out

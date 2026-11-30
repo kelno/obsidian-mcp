@@ -393,7 +393,7 @@ def test_a_snapshot_in_an_unknown_format_is_left_out_with_a_note(vault):
 def test_a_role_that_picks_nothing_on_the_path_is_said(vault):
     chat = path(PathStart(surface="claude-ai", role="coordinator"))
     assert ids(chat) == ids(path(PathStart(surface="claude-ai")))
-    assert "role: coordinator changed nothing: no line on this path picks a role note." in chat.notes
+    assert "role: coordinator changed nothing, because no line on this path picks a role note." in chat.notes
     worker = path(PathStart(surface="claude-code", folder="D:/work/repo", role="worker"))
     assert not any("changed nothing" in n for n in worker.notes or [])
 
@@ -646,7 +646,7 @@ def test_what_hooks_say_at_other_events_is_on_claude_codes_paths(vault):
     assert "note:_/agent/roles/Relay.md" not in by_id
     nf = result.structure.not_followed
     assert not any(line.startswith("hook messages at other events") for line in nf)
-    assert "what hook:UserPromptSubmit/keep.py says: the script has no messages role" in nf
+    assert "what hook:UserPromptSubmit/keep.py says, because the script has no messages role" in nf
     # Only Claude Code runs hooks.
     assert not any(p.id.startswith("hook:") for p in path(PathStart(surface="claude-ai")).pieces)
 
@@ -1202,7 +1202,7 @@ def test_a_folder_the_snapshot_holds_nothing_of_still_loads_what_every_folder_lo
     assert order[:2] == ["file:C:/Users/me/.claude/CLAUDE.md", "note:_/agent/Common-rules.md"]
     # The hooks are the user's: they run there too (`test_a_start_in_a_folder_the_snapshot_doesnt_hold_...`).
     assert "hook:SessionStart/area-start.py" in order
-    assert any(line.startswith("the CLAUDE.md files of Z:/elsewhere: ") for line in result.structure.not_followed)
+    assert any(line.startswith("the CLAUDE.md files of Z:/elsewhere, because ") for line in result.structure.not_followed)
 
 
 def test_known_is_kept_by_piece_id_not_by_text(vault):
@@ -1225,10 +1225,10 @@ def test_without_a_role_each_role_note_waits_on_its_role(vault):
     worker, coordinator = by_id["note:_/agent/roles/Worker.md"], by_id["note:_/agent/roles/Coordinator.md"]
     assert not always(worker) and moments(worker) == ["if its role is Worker"]
     assert not always(coordinator) and moments(coordinator) == ["if its role is Coordinator"]
-    assert any(n.startswith("No role given") for n in result.notes)
+    assert any(n.startswith("No role was given") for n in result.notes)
     picked = path(PathStart(surface="claude-code", folder="D:/work/repo", role="worker"))
     assert always({p.id: p for p in picked.pieces}["note:_/agent/roles/Worker.md"])
-    assert not any(n.startswith("No role given") for n in picked.notes or [])
+    assert not any(n.startswith("No role was given") for n in picked.notes or [])
 
 
 def test_the_arborist_role_picks_its_own_note_from_the_hooks_line(vault):
@@ -1572,7 +1572,7 @@ def test_read_from_on_a_servers_tool_line_gives_its_texts_whole_page_by_page(vau
         assert len(page.pieces) == 1 or len(page.model_dump_json()) <= 20_000
         got += page.pieces
         assert f"texts {offset + 1} to {len(got)} of {count}" in page.notes[-1]
-        offset = len(got) if "Next: read_from=" in page.notes[-1] else None
+        offset = len(got) if "For the next ones, pass read_from=" in page.notes[-1] else None
         calls += 1
     assert len(got) == count and calls > 1 and len({p.id for p in got}) == count
     assert all(ap.digest(p.text) == p.hash for p in got)
@@ -1796,7 +1796,7 @@ def test_a_section_place_gives_the_section_as_the_place_and_its_note_as_a_line(v
     assert part.hash == ap.digest(part.text) and part.every_time.startswith("in note:_/agent/roles/Worker.md, which is ")
     assert "note:_/agent/roles/Worker.md" not in by_id
     (line,) = [x for x in result.other_pieces if x.startswith("note:_/agent/roles/Worker.md  ")]
-    assert line.endswith("(the place's note: the place is its section, given in pieces)")
+    assert line.endswith("(the place's note, whose section the place is, given in pieces)")
     whole = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Worker.md#Landing", None, None,
                                                         ReadFrom(id="note:_/agent/roles/Worker.md")))
     assert whole.pieces[0].text.startswith("Worker rules.")
@@ -1861,10 +1861,10 @@ def test_pointers_alike_but_for_where_they_come_from_are_one_entry():
          "via": "> When here, read x."},
         {"from": ["note:y.md"], "to": "note:_/agent/x.md", "via": "other"}]
     assert apt._grouped_from(None) is None and apt._grouped_from([]) == []
-    none = [f"{a}'s `## For agents`: its main note, Areas/{a}/{a}.md, has none, so open_area serves none; nothing is "
+    none = [f"{a}'s `## For agents`: its main note, Areas/{a}/{a}.md, has none, so open_area serves none, and nothing is "
             "left out" for a in ("Dog", "Mail")]
     assert ap.folded_not_followed(["first", *none, "last"]) == [
-        "first", ("These areas' main notes have no `## For agents`, so open_area serves none; nothing is left out: "
+        "first", ("These areas' main notes have no `## For agents`, so open_area serves none and nothing is left out: "
                   "Dog, Mail"), "last"]
     assert ap.folded_not_followed(none[:1]) == none[:1]
     assert apt._who(["a Claude Code worker in A", "the Coordinator", "a Claude Code worker in B",

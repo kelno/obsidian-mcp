@@ -1444,16 +1444,16 @@ async def test_open_area_maps_the_areas_folder_from_the_index(sessionmaker, ctx,
     assert result.map == [
         "Bare.md — no description",
         'Paint.md — "Which paint, where."',
-        "Diary (private)/ — 1 note, a private folder: description not shown",
+        "Diary (private)/ — 1 note, a private folder, so its description is not shown",
         'Log/ — 2 notes — "One note per day."',
         "Old/ — 1 note, no folder note (Old/Old.md)",
-        "1 note without a description: add one when you work on it.",
-        "To list a subfolder's notes: list_notes(folder=\"projects/Home/Log/\"), for example.",
+        "1 note has no description, so add one when you work on it.",
+        "To list a subfolder's notes, call list_notes(folder=\"projects/Home/Log/\"), for example.",
     ]
 
     monkeypatch.setattr(tools.settings, "list_notes_description_field", "description")
     described = await open_area_impl(area="home")
-    assert described.map[-1].startswith("To list a subfolder's notes with their descriptions:")
+    assert described.map[-1].startswith("To list a subfolder's notes with their descriptions,")
     listed = await tools.list_notes_impl("projects/Home/Log/")
     assert 'description: "One note per day."' in listed and 'description: "x"' in listed
     hidden = await tools.list_notes_impl(home + "Diary (private)/")
