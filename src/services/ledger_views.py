@@ -67,7 +67,7 @@ def one_line(raw, name: str, cap: int) -> str:
     if "\n" in value or "\r" in value:
         raise invalid(f"{name} must be one line.")
     if len(value) > cap:
-        raise invalid(f"{name} is {len(value)} characters; at most {cap}.")
+        raise invalid(f"{name} is {len(value)} characters, but it may be at most {cap}.")
     return value
 
 
@@ -172,7 +172,7 @@ async def _edit_topic(session: AsyncSession, uid: int | None, *, action: str, sl
     topic = (await session.execute(select(LedgerTopic).where(
         _owner(LedgerTopic, uid), LedgerTopic.slug == slug).with_for_update())).scalar_one_or_none()
     if topic is None:
-        raise LedgerError("not_found", f"topic {slug} not found. Nothing was written.",
+        raise LedgerError("not_found", f"topic {slug} was not found. Nothing was written.",
                           allowed=await ledger.topics_allowed(session, uid))
     if topic.status == "merged":
         raise invalid(f"topic {slug} was merged and can no longer change. Nothing was written.")
@@ -217,7 +217,7 @@ async def _edit_topic(session: AsyncSession, uid: int | None, *, action: str, sl
     target = (await session.execute(select(LedgerTopic).where(
         _owner(LedgerTopic, uid), LedgerTopic.slug == target_slug).with_for_update())).scalar_one_or_none()
     if target is None or target.status != "active":
-        raise LedgerError("not_found", f"topic {target_slug} not found or not active. Nothing was written.",
+        raise LedgerError("not_found", f"topic {target_slug} was not found or is not active. Nothing was written.",
                           allowed=await ledger.topics_allowed(session, uid))
     entries = (await session.execute(
         select(LedgerEntry.id, LedgerEntry.ref).join(LedgerEntryTopic, LedgerEntryTopic.entry_id == LedgerEntry.id)
@@ -313,7 +313,7 @@ async def read_digest(session: AsyncSession, uid: int | None, slug: str, *, with
     """
     digest = await _digest(session, uid, clean_slug(slug))
     if digest is None:
-        raise LedgerError("not_found", f"summary view {slug} not found. Call ledger_digest without slug for the list.",
+        raise LedgerError("not_found", f"summary view {slug} was not found. Call ledger_digest without slug for the list.",
                           allowed=[{"name": d["slug"], "description": d["description"]}
                                    for d in await list_digests(session, uid)])
     lines = (await session.execute(
@@ -368,8 +368,8 @@ async def read_digest(session: AsyncSession, uid: int | None, slug: str, *, with
     if not_shown:
         md += ["", f"{not_shown} more line(s) not shown, to keep this answer within the response cap."]
     if review:
-        md += ["", f"{len(review)} line(s) under review: whoever changed the entry they cite checks each one "
-                   "(ledger_digest_edit: replace or resolve)."]
+        md += ["", f"{len(review)} line(s) are under review, and whoever changed the entry they cite checks each one "
+                   "(with ledger_digest_edit's replace or resolve)."]
     result = {"slug": digest.slug, "title": digest.title, "layout": digest.layout, "markdown": "\n".join(md),
               "lines_under_review": len(review), "lines_not_shown": not_shown or None}
     if with_ids:
@@ -406,7 +406,7 @@ async def _source_ids(session, uid, refs) -> dict[str, int]:
 async def _line(session, uid, digest: LedgerDigest, op: dict) -> LedgerDigestLine:
     line_id = op.get("line")
     if not isinstance(line_id, int) or isinstance(line_id, bool):
-        raise invalid(f"{op.get('op')} needs line: the line id (ledger_digest with with_ids=true).")
+        raise invalid(f"{op.get('op')} needs line, the line id (ledger_digest with with_ids=true).")
     line = (await session.execute(select(LedgerDigestLine).where(
         _owner(LedgerDigestLine, uid), LedgerDigestLine.id == line_id, LedgerDigestLine.digest_id == digest.id
     ).with_for_update())).scalar_one_or_none()
@@ -414,9 +414,9 @@ async def _line(session, uid, digest: LedgerDigest, op: dict) -> LedgerDigestLin
         raise LedgerError("not_found", f"line {line_id} is not a live line of {digest.slug}. Nothing was written.")
     expected = op.get("expected_revision")
     if expected is None:
-        raise invalid(f"{op.get('op')} needs expected_revision: the line's revision you read.")
+        raise invalid(f"{op.get('op')} needs expected_revision, the line's revision you read.")
     if expected != line.revision:
-        raise LedgerError("stale_revision", f"line {line_id} is at revision {line.revision}, not {expected}: it "
+        raise LedgerError("stale_revision", f"line {line_id} is at revision {line.revision}, not {expected}, because it "
                           "changed since you read it. Read the view again. Nothing was written.",
                           current_revision=line.revision)
     return line
@@ -430,7 +430,7 @@ def _check_cell(digest: LedgerDigest, columns: list[str], row, column):
                           "(add one with add_column).", allowed=[{"name": c} for c in columns])
         return row, column
     if column is not None:
-        raise invalid(f"{digest.slug} is a list; its lines have no column.")
+        raise invalid(f"{digest.slug} is a list, so its lines have no column.")
     return (one_line(row, "row", ROW_LABEL_MAX) if row is not None else None), None
 
 
@@ -452,7 +452,7 @@ async def _check_cell_free(session, digest: LedgerDigest, row, column) -> None:
         LedgerDigestLine.digest_id == digest.id, LedgerDigestLine.removed_at.is_(None),
         LedgerDigestLine.row_label == row, LedgerDigestLine.column_label == column))).first()
     if taken is not None:
-        raise LedgerError("already_exists", f"cell ({row}, {column}) already holds line {taken[0]}; replace or "
+        raise LedgerError("already_exists", f"cell ({row}, {column}) already holds line {taken[0]}, so replace or "
                           "remove that line instead.")
 
 
@@ -487,7 +487,7 @@ async def _edit_digest(session: AsyncSession, uid: int | None, *, slug: str, rea
             if kind in OPERATION_KEYS:
                 unknown = sorted(set(op) - OPERATION_KEYS[kind] - {"op"})
                 if unknown:
-                    raise invalid(f"{', '.join(unknown)} is not a key of {kind}; its keys: "
+                    raise invalid(f"{', '.join(unknown)} is not a key of {kind}, whose keys are "
                                   f"{', '.join(sorted(OPERATION_KEYS[kind]))}.")
             if kind == "create":
                 if digest is not None:
@@ -513,7 +513,7 @@ async def _edit_digest(session: AsyncSession, uid: int | None, *, slug: str, rea
                 applied.append({"op": "create", "slug": slug})
                 continue
             if digest is None:
-                raise LedgerError("not_found", f"summary view {slug} not found; start with a create operation.",
+                raise LedgerError("not_found", f"summary view {slug} was not found, so start with a create operation.",
                                   allowed=[{"name": d["slug"], "description": d["description"]}
                                            for d in await list_digests(session, uid)])
             columns = await _columns(session, digest.id)
@@ -568,7 +568,7 @@ async def _edit_digest(session: AsyncSession, uid: int | None, *, slug: str, rea
                 before = ledger.line_snapshot(line, sorted(current, key=ledger._ref_sort_key))
                 if kind == "replace":
                     if not any(op.get(k) is not None for k in ("text", "row", "column", "position", "sources")):
-                        raise invalid("replace needs at least one of text, row, column, position, sources; to "
+                        raise invalid("replace needs at least one of text, row, column, position, sources, but to "
                                       "confirm a flagged line still holds, use resolve.")
                     if op.get("text") is not None:
                         line.text = one_line(op.get("text"), "text", LINE_TEXT_MAX)
@@ -593,7 +593,7 @@ async def _edit_digest(session: AsyncSession, uid: int | None, *, slug: str, rea
                     line.removed_at = func.now()
                 else:
                     if not line.needs_review:
-                        raise invalid(f"line {line.id} is not under review; nothing to resolve.")
+                        raise invalid(f"line {line.id} is not under review, so there is nothing to resolve.")
                     line.needs_review = False
                     line.review_reason = None
                 session.add(LedgerRevision(user_id=line.user_id, line_id=line.id, revision=line.revision,

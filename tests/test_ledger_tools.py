@@ -254,7 +254,7 @@ def test_problems_pass_one_through_and_combine_several():
     assert exc.value.code == "invalid_argument"
     assert [p["field"] for p in exc.value.problems] == ["title", "related"]
     assert exc.value.problems[0]["message"] == "bad title."
-    assert str(exc.value).startswith("2 problems; nothing was written. (1) title: bad title. (2) related: no F9.")
+    assert str(exc.value).startswith("2 problems, so nothing was written. (1) title: bad title. (2) related: no F9.")
     ledger.Problems().raise_if_any()  # nothing collected: no refusal
 
 

@@ -258,7 +258,7 @@ async def refs_on_line(session: AsyncSession, uid: int | None, text: str,
     notes = [
         f"The line mentions {ref} without brackets, so it is not linked to ledger entry {ref} "
         f"(\"{entries[ref].title}\"). To link it, write [{ref}]"
-        + ("; a task citing feedback marks the owner's decision on it, so link only work the owner decided."
+        + (", but a task citing feedback marks the owner's decision on it, so link only work the owner decided."
            if entries[ref].kind == "feedback" else ".")
         for ref in loose if ref in entries
     ]

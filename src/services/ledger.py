@@ -201,7 +201,7 @@ class Problems:
             listed.append(entry)
         codes = {p["code"] for p in listed}
         code = codes.pop() if len(codes) == 1 else "invalid_argument"
-        message = (f"{len(listed)} problems; nothing was written. "
+        message = (f"{len(listed)} problems, so nothing was written. "
                    + " ".join(f"({i}) {p['field']}: {p['message']}" for i, p in enumerate(listed, 1))
                    + " Each is also in `problems`, with the allowed values where there is a list.")
         raise LedgerError(code, message, problems=listed)
@@ -218,7 +218,7 @@ def parse_ref(raw: str) -> tuple[str, int]:
     """`(kind, number)` for `Q14`, `q014`, `F3`; `LedgerError` otherwise."""
     match = _REF.match(raw or "") if isinstance(raw, str) else None
     if match is None:
-        raise invalid(f"{raw!r} is not a ledger ref: a letter Q, F, P or C and a number, such as Q14 or F3.")
+        raise invalid(f"{raw!r} is not a ledger ref, which is a letter Q, F, P or C and a number, such as Q14 or F3.")
     return _LETTER_KIND[match.group(1).upper()], int(match.group(2))
 
 
@@ -252,26 +252,27 @@ def day_start_utc(day: date) -> datetime:
 def clean_title(raw: str) -> str:
     title = (raw or "").strip()
     if not title:
-        raise invalid("title is required: one line saying what the entry is about.")
+        raise invalid("title is required, as one line saying what the entry is about.")
     if "\n" in title or "\r" in title:
-        raise invalid("title must be one line; put the detail in body.")
+        raise invalid("title must be one line, so put the detail in body.")
     if len(title) > TITLE_MAX:
-        raise invalid(f"title is {len(title)} characters; at most {TITLE_MAX}. Put the detail in body.")
+        raise invalid(f"title is {len(title)} characters, but it may be at most {TITLE_MAX}. Put the detail in body.")
     return title
 
 
 def check_body(body: str) -> str:
     if len(body) > BODY_MAX:
-        raise LedgerError("size_limit", f"body is {len(body)} characters; at most {BODY_MAX}. Nothing was written.")
+        raise LedgerError("size_limit", f"body is {len(body)} characters, but it may be at most {BODY_MAX}. "
+                          "Nothing was written.")
     return body
 
 
 def clean_reason(raw: str | None) -> str:
     reason = (raw or "").strip()
     if not reason:
-        raise invalid("reason is required: say why this change is made. It is kept in the history.")
+        raise invalid("reason is required, saying why this change is made. It is kept in the history.")
     if len(reason) > REASON_MAX:
-        raise invalid(f"reason is {len(reason)} characters; at most {REASON_MAX}.")
+        raise invalid(f"reason is {len(reason)} characters, but it may be at most {REASON_MAX}.")
     return reason
 
 
@@ -292,7 +293,7 @@ def bounded_list(values, name: str) -> list[str]:
     if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
         raise invalid(f"{name} must be a list of strings.")
     if len(values) > LIST_ARG_MAX:
-        raise invalid(f"{name} holds {len(values)} items; at most {LIST_ARG_MAX}.")
+        raise invalid(f"{name} holds {len(values)} items, but it may hold at most {LIST_ARG_MAX}.")
     return values
 
 
@@ -386,19 +387,19 @@ async def resolve_topics(session: AsyncSession, uid: int | None, slugs: list[str
             select(LedgerTopic.id, LedgerTopic.slug).where(LedgerTopic.id.in_([r.merged_into for r in merged]))
         )).all())
         names = ", ".join(f"{r.slug} (merged into {targets.get(r.merged_into, '?')})" for r in merged)
-        raise invalid(f"topic {names} was merged; use the topic it was merged into. Nothing was written.",
+        raise invalid(f"topic {names} was merged, so use the topic it was merged into. Nothing was written.",
                       allowed=await topics_allowed(session, uid))
     unknown = [s for s in wanted if s not in found]
     if unknown:
         raise invalid(
-            f"unknown topic(s) {', '.join(unknown)}. Use one of the listed topics, or create one first "
+            f"these topics are unknown: {', '.join(unknown)}. Use one of the listed topics, or create one first "
             "with ledger_topic_edit. Nothing was written.",
             allowed=await topics_allowed(session, uid),
         )
     return {slug: found[slug].id for slug in wanted}
 
 
-_ONLY_CASES_TAKE_RULES = ("only a case takes rules: a case is tied to the rules it tests through their proposal "
+_ONLY_CASES_TAKE_RULES = ("only a case takes rules, and a case is tied to the rules it tests through their proposal "
                           "refs ([P41]).")
 
 
@@ -416,7 +417,7 @@ async def resolve_rules(session: AsyncSession, uid: int | None, refs: list[str])
         with problems.check("rules"):
             kind, number = parse_ref(raw)
             if kind != "proposal":
-                raise invalid(f"{raw.strip()} is a {kind}, not a proposal: a case is tied to a rule through the "
+                raise invalid(f"{raw.strip()} is a {kind}, not a proposal, but a case is tied to a rule through the "
                               "proposal ref the rule carries ([P41]).")
             parsed.append((raw.strip(), number))
     found: dict[int, str] = {}
@@ -431,8 +432,8 @@ async def resolve_rules(session: AsyncSession, uid: int | None, refs: list[str])
         missing = [raw for raw, n in parsed if n not in by_number]
         if missing:
             problems.add("rules", LedgerError(
-                "not_found", f"proposal{'s' if len(missing) > 1 else ''} {', '.join(missing)} not found: a case's "
-                "rules are existing proposals (ledger_search kinds=[\"proposal\"]). Nothing was written."))
+                "not_found", f"proposal{'s' if len(missing) > 1 else ''} {', '.join(missing)} not found, but a case's "
+                "rules must be existing proposals (ledger_search kinds=[\"proposal\"]). Nothing was written."))
         found = {by_number[n].id: by_number[n].ref for _r, n in parsed if n in by_number}
     problems.raise_if_any()
     return found
@@ -452,7 +453,7 @@ def validate_details(kind: str, details: dict | None, *, for_add: bool) -> dict:
     unknown = sorted(set(details) - set(allowed))
     if unknown:
         problems.add("details", invalid(
-            f"{', '.join(unknown)} is not a field of a {kind}. A {kind}'s fields: {', '.join(allowed)} "
+            f"{', '.join(unknown)} is not a field of a {kind}. A {kind}'s fields are {', '.join(allowed)} "
             f"(required: {', '.join(REQUIRED_FIELDS[kind])}). Nothing was written.",
             allowed=[{"name": k} for k in allowed],
         ))
@@ -474,9 +475,9 @@ def validate_details(kind: str, details: dict | None, *, for_add: bool) -> dict:
                     raise invalid(f"details.{name} must be one of {', '.join(ENUM_FIELDS[name])} (got {value!r}).",
                                   allowed=[{"name": v} for v in ENUM_FIELDS[name]])
             elif not value:
-                raise invalid(f"details.{name} is empty; leave it out instead.")
+                raise invalid(f"details.{name} is empty, so leave it out instead.")
             if len(value) > allowed[name]:
-                raise invalid(f"details.{name} is {len(value)} characters; at most {allowed[name]}.")
+                raise invalid(f"details.{name} is {len(value)} characters, but it may be at most {allowed[name]}.")
             out[name] = value
     if for_add:
         for name in REQUIRED_FIELDS[kind]:
@@ -484,7 +485,7 @@ def validate_details(kind: str, details: dict | None, *, for_add: bool) -> dict:
                 values = ENUM_FIELDS.get(name)
                 problems.add(f"details.{name}", invalid(
                     f"a {kind} needs details.{name}"
-                    + (f": one of {', '.join(values)}." if values else ".") + " Nothing was written.",
+                    + (f", set to one of {', '.join(values)}." if values else ".") + " Nothing was written.",
                     allowed=[{"name": v} for v in values] if values else None))
     problems.raise_if_any()
     return out
@@ -702,7 +703,7 @@ async def check_challenges(session: AsyncSession, uid: int | None, raw) -> list[
     if not isinstance(raw, list) or not all(isinstance(v, int) and not isinstance(v, bool) for v in raw):
         raise invalid("challenges must be a list of summary-view line ids (ledger_digest with with_ids=true).")
     if len(raw) > LIST_ARG_MAX:
-        raise invalid(f"challenges holds {len(raw)} lines; at most {LIST_ARG_MAX}.")
+        raise invalid(f"challenges holds {len(raw)} lines, but it may hold at most {LIST_ARG_MAX}.")
     ids = sorted(set(raw))
     live = set((await session.execute(
         select(LedgerDigestLine.id).where(_owner(LedgerDigestLine, uid), LedgerDigestLine.id.in_(ids),
@@ -742,7 +743,7 @@ async def view_hints(session: AsyncSession, uid: int | None, topic_ids: list[int
     return [
         {"topic": r.slug, "current_quirks": r.n, "not_in_any_view": r.uncited,
          "hint": (f"Topic {r.slug} holds {r.n} current quirks and {r.uncited} of them are in no summary "
-                  "view: extend a view that covers it, or create one (ledger_digest_edit), and tell the owner.")}
+                  "view, so extend a view that covers it, or create one (ledger_digest_edit), and tell the owner.")}
         for r in rows if r.n >= threshold and r.uncited * 2 > r.n
     ]
 
@@ -949,7 +950,7 @@ def parse_statuses(status) -> tuple[str, ...]:
     unknown = [v for v in values if v not in ALL_STATUSES]
     if unknown:
         raise invalid(
-            f"unknown status {', '.join(unknown)}. Statuses: active (default), closed, any, or any of "
+            f"status {', '.join(unknown)} is unknown. A status is active (default), closed, any, or any of "
             f"{', '.join(ALL_STATUSES)}.",
             allowed=[{"name": s} for s in ("active", "closed", "any", *ALL_STATUSES)],
         )
@@ -961,7 +962,7 @@ async def build_filters(session: AsyncSession, uid: int | None, *, kinds=None, a
     f = Filters(statuses=parse_statuses(status), unseen=bool(unseen))
     for kind in bounded_list(kinds, "kinds"):
         if kind not in db.LEDGER_KINDS:
-            raise invalid(f"unknown kind {kind!r}; kinds: {', '.join(db.LEDGER_KINDS)}.")
+            raise invalid(f"kind {kind!r} is unknown, since the kinds are {', '.join(db.LEDGER_KINDS)}.")
         f.kinds.append(kind)
     if area is not None:
         if area.strip().lower() == "none":
@@ -982,7 +983,7 @@ async def build_filters(session: AsyncSession, uid: int | None, *, kinds=None, a
         known = {r.slug: (r.merged_into or r.id) for r in rows}
         unknown = [t for t in topics if t.strip().lower() not in known]
         if unknown:
-            raise invalid(f"unknown topic(s) {', '.join(unknown)}.", allowed=await topics_allowed(session, uid))
+            raise invalid(f"these topics are unknown: {', '.join(unknown)}.", allowed=await topics_allowed(session, uid))
         f.topic_ids = sorted(set(known.values()))
     if origin is not None:
         if origin not in db.LEDGER_ORIGINS:
@@ -997,7 +998,7 @@ async def build_filters(session: AsyncSession, uid: int | None, *, kinds=None, a
         f.rule_id = (await session.execute(select(LedgerEntry.id).where(
             _owner(LedgerEntry, uid), LedgerEntry.kind == "proposal", LedgerEntry.number == number))).scalar()
         if f.rule_id is None:
-            raise LedgerError("not_found", f"proposal {rule.strip()} not found.")
+            raise LedgerError("not_found", f"proposal {rule.strip()} was not found.")
     return f
 
 
@@ -1088,7 +1089,7 @@ async def add_entry(
                 status = {"quirk": "current", "case": "current",
                           "feedback": "open" if area_tag else "to_triage"}.get(kind)
                 if status is None:
-                    raise invalid("a proposal needs status: its outcome, accepted, adjusted, rejected or withdrawn.",
+                    raise invalid("a proposal needs a status, which is its outcome: accepted, adjusted, rejected or withdrawn.",
                                   allowed=[{"name": s} for s in ADD_STATUSES["proposal"]])
             if status not in ADD_STATUSES[kind]:
                 raise invalid(
@@ -1096,7 +1097,7 @@ async def add_entry(
                     "update with a reason.", allowed=[{"name": s} for s in ADD_STATUSES[kind]])
             if kind == "feedback":
                 if status == "open" and area_tag is None:
-                    raise invalid("open feedback needs an area; feedback with no area is to_triage.")
+                    raise invalid("open feedback needs an area, since feedback with no area is to_triage.")
                 if status == "to_triage" and area_tag is not None:
                     raise invalid("feedback with an area is open, not to_triage.")
         with problems.check("seen"):
@@ -1110,7 +1111,7 @@ async def add_entry(
         if not problems.failed("status", "details"):
             with problems.check("details.final_text"):
                 if status in ("accepted", "adjusted") and not fields.get("final_text"):
-                    raise invalid(f"an {status} proposal needs details.final_text: the version that went in.")
+                    raise invalid(f"an {status} proposal needs details.final_text, the version that went in.")
 
     topic_ids: dict[str, int] = {}
     with problems.check("topics"):
@@ -1173,8 +1174,8 @@ async def add_entry(
         # No rollback: it would expire `entry`, which the answer reads. The
         # caller's session closes, ending the failed read.
         notes.append(f"{entry.ref} was written, but what comes with the answer (similar entries, view hints, "
-                     f"area and topic names) could not be read ({type(exc).__name__}): search for duplicates "
-                     "with ledger_search; ledger_topics lists the names.")
+                     f"area and topic names) could not be read ({type(exc).__name__}), so search for duplicates "
+                     "with ledger_search, and ledger_topics lists the names.")
     timing.add_ms("similar_ms", _time.perf_counter() - started)
     return AddOutcome(
         entry=entry, topics=sorted(topic_ids), related=sorted({e.ref for e in related_entries.values()},
@@ -1257,7 +1258,7 @@ async def superseded_rule_note(session: AsyncSession, entry: LedgerEntry) -> str
         return None
     target = (await superseding_refs(session, [entry.superseded_by])).get(entry.superseded_by, "?")
     return (f"{_canonical(entry.ref)} has {len(cases)} current case{'s' if len(cases) != 1 else ''} "
-            f"({_capped_refs(cases)}): tie them to {_canonical(target)} too (ledger_update rules_add on each) if "
+            f"({_capped_refs(cases)}), so tie them to {_canonical(target)} too (ledger_update rules_add on each) if "
             "they test the same rule.")
 
 
@@ -1303,20 +1304,20 @@ async def _update_entry(
     problems = Problems()
     with problems.check("expected_revision"):
         if expected_revision is None:
-            raise invalid("expected_revision is required: the revision you read (ledger_get or ledger_search). "
-                          "A change based on an outdated version is refused.")
+            raise invalid("expected_revision is required, set to the revision you read (ledger_get or ledger_search), "
+                          "since a change based on an outdated version is refused.")
     with problems.check("reason"):
         reason = clean_reason(reason)
     with problems.check("author"):
         author = clean_author(author)
     found, missing = await find_entries(session, uid, [ref], lock=True)
     if missing:
-        raise LedgerError("not_found", f"entry {ref} not found. Nothing was written.")
+        raise LedgerError("not_found", f"entry {ref} was not found. Nothing was written.")
     entry = found[ref]
     if expected_revision is not None and entry.revision != expected_revision:
         raise LedgerError(
             "stale_revision",
-            f"{entry.ref} is at revision {entry.revision}, not {expected_revision}: it changed since you read "
+            f"{entry.ref} is at revision {entry.revision}, not {expected_revision}, because it changed since you read "
             "it. Read it again (ledger_get, history=true shows what changed), then decide. Nothing was written.",
             current_revision=entry.revision,
         )
@@ -1421,7 +1422,7 @@ async def _update_entry(
         if not problems.failed("status"):
             with problems.check("details.final_text"):
                 if entry.kind == "proposal" and entry.status in ("accepted", "adjusted") and not entry.final_text:
-                    raise invalid(f"an {entry.status} proposal needs details.final_text: the version that went in.")
+                    raise invalid(f"an {entry.status} proposal needs details.final_text, the version that went in.")
 
     if topics_add or topics_remove:
         with problems.check("topics_add"):
@@ -1435,7 +1436,7 @@ async def _update_entry(
             remove = [t.strip().lower() for t in bounded_list(topics_remove, "topics_remove")]
             not_on = [t for t in remove if t not in topics_before]
             if not_on:
-                raise invalid(f"{entry.ref} has no topic {', '.join(not_on)} to remove (it has: "
+                raise invalid(f"{entry.ref} has no topic {', '.join(not_on)} to remove (it has "
                               f"{', '.join(topics_before) or 'none'}).")
             if remove:
                 remove_ids = list((await resolve_topics(session, uid, remove)).values())
@@ -1469,7 +1470,7 @@ async def _update_entry(
     if not changed and not challenged:
         # No rollback here: it would expire `entry` before the message reads
         # it. The caller's session closes, which rolls everything back.
-        raise invalid(f"nothing to change: every value given is what {entry.ref} already holds. "
+        raise invalid(f"nothing to change, because every value given is what {entry.ref} already holds. "
                       "Nothing was written.")
 
     who = created_by()
@@ -1521,13 +1522,13 @@ async def _change_rules(session, uid, entry: LedgerEntry, before: dict[int, str]
     both = [removing[key] for key in removing if key in adding]
     if both:
         problems.add("rules_remove", invalid(
-            f"{', '.join(both)} {'is' if len(both) == 1 else 'are'} named in both rules_add and rules_remove: "
-            "say which you mean."))
+            f"{', '.join(both)} {'is' if len(both) == 1 else 'are'} named in both rules_add and rules_remove, "
+            "so say which you mean."))
     numbers = {parse_ref(ref)[1] for ref in before.values()}
     not_on = [raw for (kind, number), raw in removing.items() if kind != "proposal" or number not in numbers]
     if not_on:
         problems.add("rules_remove", invalid(
-            f"{entry.ref} is not tied to {', '.join(not_on)} (its rules: "
+            f"{entry.ref} is not tied to {', '.join(not_on)} (it is tied to "
             f"{', '.join(sorted(before.values(), key=_ref_sort_key)) or 'none'})."))
     rules: dict[int, str] = {}
     with problems.check("rules_add"):
@@ -1562,22 +1563,22 @@ async def _apply_status(session, uid, entry: LedgerEntry, status: str, supersede
                 f"closing {entry.ref} would leave that content in no active entry. Point "
                 f"{'it' if len(pointing) == 1 else 'them'} to the entry that holds it first. Nothing was written.")
     if status == "to_triage" and entry.area_tag is not None:
-        raise invalid("feedback with an area is open, not to_triage; clear the area (area=\"\") first.")
+        raise invalid("feedback with an area is open, not to_triage, so clear the area (area=\"\") first.")
     if status == "open" and entry.kind == "feedback" and entry.area_tag is None:
-        raise invalid("open feedback needs an area: give area as well.")
+        raise invalid("open feedback needs an area, so give area as well.")
     if status == "superseded":
         if superseded_by is None:
-            raise invalid("status superseded needs superseded_by: the ref of the entry that holds the content.")
+            raise invalid("status superseded needs superseded_by, the ref of the entry that holds the content.")
         # Share-locked, so the target cannot be closed while this points to it.
         others, missing = await find_entries(session, uid, [superseded_by], lock="share")
         if missing:
-            raise LedgerError("not_found", f"entry {superseded_by} not found. Nothing was written.")
+            raise LedgerError("not_found", f"entry {superseded_by} was not found. Nothing was written.")
         other = others[superseded_by]
         if other.id == entry.id:
             raise invalid("an entry cannot be superseded by itself.")
         if other.status in db.LEDGER_CLOSING_STATUSES:
             raise invalid(
-                f"{other.ref} is itself {other.status}, so it cannot hold {entry.ref}'s content: point to the "
+                f"{other.ref} is itself {other.status}, so it cannot hold {entry.ref}'s content. Point to the "
                 "entry that does (a chain or a loop of superseded entries would leave the content in none). "
                 "Nothing was written.")
         if other.id != entry.superseded_by:
@@ -1590,10 +1591,10 @@ async def _apply_status(session, uid, entry: LedgerEntry, status: str, supersede
     if status == "handled":
         account = (handled_account or "").strip() or (entry.handled_account if entry.status == "handled" else "")
         if not account:
-            raise invalid("status handled needs handled_account: what was done about it, or why nothing is "
+            raise invalid("status handled needs handled_account, saying what was done about it, or why nothing is "
                           "left to do.")
         if len(account) > BODY_MAX:
-            raise invalid(f"handled_account is {len(account)} characters; at most {BODY_MAX}.")
+            raise invalid(f"handled_account is {len(account)} characters, but it may be at most {BODY_MAX}.")
         if account != entry.handled_account:
             if entry.status == "handled":
                 changed.append("handled_account")
@@ -1615,7 +1616,7 @@ async def mark_seen(session: AsyncSession, uid: int | None, refs: list[str]) -> 
     if not refs:
         raise invalid("refs is empty.")
     if len(refs) > SEEN_MAX_REFS:
-        raise invalid(f"refs holds {len(refs)} entries; at most {SEEN_MAX_REFS} per call.")
+        raise invalid(f"refs holds {len(refs)} entries, but it may hold at most {SEEN_MAX_REFS} per call.")
     found, missing = await find_entries(session, uid, refs)
     marked, already, not_feedback = [], [], []
     ids = []

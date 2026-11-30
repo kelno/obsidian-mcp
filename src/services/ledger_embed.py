@@ -365,11 +365,11 @@ async def meaning_search(session: AsyncSession, uid: int | None, query: str, fil
     except asyncio.TimeoutError:
         return MeaningResult([], await count_unembedded(), error=(
             f"the embedding provider did not answer within {settings.ledger_query_embed_timeout_seconds:g} s, "
-            "so there is no meaning list this time; the words list is complete."))
+            "so there is no meaning list this time, but the words list is complete."))
     except Exception as exc:  # noqa: BLE001 - reported to the caller, words still answer
         return MeaningResult([], await count_unembedded(), error=(
             f"the embedding provider is unavailable ({type(exc).__name__}), so there is no meaning list this "
-            "time; the words list is complete."))
+            "time, but the words list is complete."))
     # Best chunk per entry, ranked in SQL: an over-fetch of chunks deduped in
     # Python let one long entry's many close chunks fill every slot.
     distance = LedgerEmbedding.embedding.cosine_distance(vector)

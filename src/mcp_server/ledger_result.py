@@ -32,7 +32,7 @@ class _LedgerResult(_OmitNone):
 
 
 class EntrySummary(_OmitNone):
-    """One line of a list: never the body."""
+    """One line of a list, which never holds the body."""
 
     ref: str
     kind: str
