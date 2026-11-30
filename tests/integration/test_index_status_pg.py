@@ -130,8 +130,8 @@ async def test_counts_every_state_and_the_rate(vault):
     assert result.progress.paused is False and result.progress.embedding_now is False
     assert result.folder is None and result.folder_counts is None
     assert result.checked_at is not None
-    assert "8 notes indexed: 3 embedded, 3 pending, 2 never embedded" in result.summary
-    assert "about 30 min to go" in result.summary and "1 of 1 entries pending" in result.summary
+    assert "8 notes indexed, of which 3 are embedded, 3 pending, 2 never embedded" in result.summary
+    assert "about 30 min to go" in result.summary and "1 of 1 agent-ledger entries are pending" in result.summary
 
 
 async def test_a_folder_gets_its_own_counts(vault):
@@ -144,7 +144,7 @@ async def test_a_folder_gets_its_own_counts(vault):
     # A prefix match is on whole folder names: "_x" is not "_xy".
     nowhere = await tools.index_status_impl(folder="_xy")
     assert nowhere.folder_counts.notes == 0
-    assert "No indexed note under _xy/" in nowhere.notes[0]
+    assert "No indexed note is under _xy/" in nowhere.notes[0]
 
 
 async def test_nothing_embedded_lately_has_no_estimate_and_says_why(vault, sessionmaker):

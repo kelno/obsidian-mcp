@@ -46,15 +46,15 @@ def test_embedding_excluded_matches_like_the_embed_stage():
 
 def test_summary_and_notes_follow_the_state():
     done = tools._index_status_summary(counts(), NO_LEDGER, progress())
-    assert done == "100 notes indexed: 100 embedded, 0 pending. Every note that can be embedded is up to date."
+    assert done == "100 notes indexed, of which 100 are embedded, 0 pending. Every note that can be embedded is up to date."
     assert tools._index_status_notes(counts(), progress(), health()) == []
 
     backlog = counts(embedded=60, pending=30, excluded=8, no_text=2)
     moving = progress(embedded_last_hour=350, estimated_minutes_left=206)
     text = tools._index_status_summary(backlog, LedgerCounts(entries=10, pending=4), moving)
-    assert text == ("100 notes indexed: 60 embedded, 30 pending, 10 never embedded (excluded or empty). "
-                    "350 embedded in the last hour; about 3 h 26 min to go at that rate. "
-                    "Agent ledger: 4 of 10 entries pending.")
+    assert text == ("100 notes indexed, of which 60 are embedded, 30 pending, 10 never embedded (excluded or empty). "
+                    "350 embedded in the last hour, so about 3 h 26 min to go at that rate. "
+                    "4 of 10 agent-ledger entries are pending.")
     notes = tools._index_status_notes(backlog, moving, health())
     assert len(notes) == 1 and "keyword_search" in notes[0]
 
@@ -74,11 +74,11 @@ def test_summary_and_notes_follow_the_state():
     # plainly, in the summary too, without the "call again" hedge.
     stuck_health = health(embedding_stuck=True, status="degraded")
     stuck_notes = tools._index_status_notes(backlog, stuck, stuck_health, 25)
-    assert any(n.startswith("Embedding is failing: notes have been pending for 25 min") and "Tell the owner" in n
+    assert any(n.startswith("Embedding is failing, since notes have been pending for 25 min") and "Tell the owner" in n
                for n in stuck_notes)
     assert not any("Call again" in n for n in stuck_notes)
     assert tools._index_status_summary(backlog, NO_LEDGER, stuck, stuck_health).endswith(
-        " Embedding is failing: tell the owner.")
+        " Embedding is failing, so tell the owner.")
     assert "failing" not in tools._index_status_summary(backlog, NO_LEDGER, stuck, health())
     assert any(n.startswith("Embedding is failing") for n in failing)
 

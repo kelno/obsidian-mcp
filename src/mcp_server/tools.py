@@ -732,7 +732,7 @@ def _not_embedded_message(path: str, file_path: str, stale: bool) -> str:
             "will not get any. keyword_search still finds it. " + neighbours
         )
     return (
-        f"`{path}` has no embeddings: the indexer processed its current "
+        f"`{path}` has no embeddings, because the indexer processed its current "
         "content and found no text to embed. " + neighbours
     )
 
@@ -2770,7 +2770,7 @@ def _note_result(
 #: exist to prevent (vault-tools.md, #149).
 _CUT_OFF_WRITE_BACK = (
     "Don't write this note's `content` back with `edit_note` before reading "
-    "the rest: it would replace the whole note with this part."
+    "the rest, because it would replace the whole note with this part."
 )
 
 
@@ -2825,8 +2825,8 @@ def _gave_way_line(kept_paths: list[str]) -> str:
     """Why a note `read_notes` didn't keep whole was cut: it gave its room to the ones it did."""
     names = ", ".join(f"`{_bounded(p, _NOTICE_SELECTOR_MAX)}`" for p in kept_paths)
     return (
-        f"This note was cut to leave room for the notes this call returns whole ({names}): "
-        "the notes of one call share one response, and those come first. This is expected, "
+        f"This note was cut to leave room for the notes this call returns whole ({names}), "
+        "because the notes of one call share one response, and those come first. This is expected, "
         "not an error; read the rest with `read_note`, as below."
     )
 
@@ -4257,11 +4257,11 @@ async def _ledger_guide(uid) -> str:
     ) or "- none yet"
     return (
         "\n\n## Logging to the agent ledger (this server)\n\n"
-        "Search first (`ledger_search`): the same thing seen again is an `append` to the existing entry, "
+        "Search first (`ledger_search`), because the same thing seen again is an `append` to the existing entry, "
         "not a new one. Give every new entry (`ledger_add`) an area and the topics that fit (none when none "
-        "does): searches by area or topic miss an entry without them. Each kind has a required field in "
-        f"`details`: a quirk `certainty` ({certainty}); feedback `subtype` ({subtype}); a proposal `target` "
-        f"and `proposed_text`, plus `status`; a case `outcome` ({outcome}), `expected` and `expected_by` "
+        "does), since searches by area or topic miss an entry without them. Each kind has required fields in "
+        f"`details`: a quirk needs `certainty` ({certainty}); feedback needs `subtype` ({subtype}); a proposal "
+        f"needs `target` and `proposed_text`, plus `status`; a case needs `outcome` ({outcome}), `expected` and `expected_by` "
         f"({expected_by}), and its rules as proposal refs in `rules`. Titles are one line of at most "
         f"{_ledger.TITLE_MAX} characters. Areas go with or without the `area/` prefix.\n\n"
         f"Topics:\n{topic_lines}\n\n"
@@ -4276,7 +4276,7 @@ def _private_folders_guide() -> str:
     names = ", ".join(f"`{n}`" for n in private_folders.patterns())
     return (
         "\n\n## Private folders (this server)\n\n"
-        f"Folders named {names} (any case, at any depth) are private, with everything under them: their "
+        f"Folders named {names} (any case, at any depth) are private, with everything under them, which means their "
         "content stays out of what you come across, and you go there when asked.\n\n"
         "- By default `keyword_search`, `semantic_search`, `hybrid_search` and `find_related` leave private "
         "notes out and end "
@@ -4291,8 +4291,8 @@ def _private_folders_guide() -> str:
         "- A question private notes might answer is not enough. When the count may matter to what the owner "
         "asked, tell them how many were left out, and they decide.\n"
         "- `read_note` on a path, and the listing and link tools (`list_notes`, `get_recent`, `get_backlinks`, "
-        "`get_links`, `get_neighborhood`, `find_orphans`), are not filtered: they show private paths and "
-        "titles. That is no leave to open a private note; the rule above decides when you read one."
+        "`get_links`, `get_neighborhood`, `find_orphans`), are not filtered, so they show private paths and "
+        "titles. That is no leave to open a private note, because the rule above decides when you read one."
     )
 
 
@@ -4311,7 +4311,7 @@ def _agent_edit_stamp_guide() -> str:
         f"Every tool that writes a note's text sets its `{field}` property to the "
         "write's date, time and UTC offset"
         f"{except_clause}, so a reader can tell an agent's last edit from a "
-        f"person's. Don't set `{field}` yourself through this connector; it is "
+        f"person's. Don't set `{field}` yourself through this connector, since it is "
         "overwritten on the write."
     )
 
@@ -6801,7 +6801,7 @@ async def _refresh_index_before_move(uid: int | None) -> str | None:
         return _body_refusal(
             f"Move aborted: {e}. With rewrite_links=True the move first brings "
             "the link index up to date, so that every note linking here is "
-            "found; without that, links written recently would be left "
+            "found, since without that, links written recently would be left "
             "pointing at the old path. Nothing was moved or rewritten (the "
             "index itself may have been brought partly up to date). Retry in "
             "a minute, or move with rewrite_links=False and update the links "
@@ -6935,7 +6935,7 @@ def _archive_counterpart_hint(uid: int | None, from_rel: str, to_rel: str) -> st
         return None
     return (
         f"note: the folder this note left, {src_dir}/, has a counterpart "
-        f"{counterpart}/, and the archive mirrors the tree: if {src_dir}/ was "
+        f"{counterpart}/, and since the archive mirrors the tree, if {src_dir}/ was "
         f"renamed, moved or split, move or rename {counterpart}/ to match, or "
         f"ask the user. Nothing under {archive}/ was changed."
     )
@@ -9003,7 +9003,7 @@ async def request_upload_impl(
         f'  curl -H "Authorization: Bearer <the part after the #>" '
         f'-T <file> {base}/transfer/upload\n\n'
         "If the sandbox's proxy refuses this host, it is not in the sandbox's "
-        "network allowlist; the person can add it in their client's settings. "
+        "network allowlist, and the person can add it in their client's settings. "
         "Otherwise give the URL to the person you are helping and ask them to "
         "open it — it is a page with a file picker. Treat it as a secret: "
         "anyone holding it can write this one path once, until it expires.\n\n"
@@ -9447,7 +9447,7 @@ async def fetch_page_impl(
                 # Checked before the body is read: a PDF or an image is not
                 # downloaded just to be refused.
                 return _fail(_body_refusal(
-                    f"Refused to fetch that URL: it is not a text page (Content-Type: "
+                    f"Refused to fetch that URL, because it is not a text page (Content-Type: "
                     f"{mtype or 'none'}). To save a file into the vault, use "
                     "`import_from_url`.",
                     "fetch_refused",
@@ -9678,7 +9678,7 @@ async def move_file_impl(
         for rel in (from_rel, to_rel):
             if PurePosixPath(rel).name.lower().endswith(".md"):
                 return _body_refusal(
-                    f"{rel} is a markdown note. Use `move_note` for notes — it is "
+                    f"{rel} is a markdown note. Use `move_note` for notes, because it is "
                     "the tool that knows about the index and about backlinks. "
                     "`move_file` handles everything else, at both ends.",
                     "invalid_argument",
@@ -9736,7 +9736,7 @@ async def move_file_impl(
             return verify_error
         return (
             f"Moved {from_rel} to {to_rel}. Links to it in notes were not "
-            "rewritten; the file's bytes are unchanged, so a content_hash read "
+            "rewritten, and the file's bytes are unchanged, so a content_hash read "
             "before the move still binds it."
         )
     finally:
@@ -9803,9 +9803,9 @@ async def delete_folder_impl(path: str) -> str:
             if e.errno in (errno.ENOTEMPTY, errno.EEXIST):
                 return _body_refusal(
                     f"Folder is not empty: {target.rel}. Only an empty folder "
-                    "can be deleted: delete what it holds first, notes with "
+                    "can be deleted, so delete what it holds first, notes with "
                     "`delete_note` and other files with `delete_file`. Hidden "
-                    "entries (names starting with `.`) count too; `list_files` "
+                    "entries (names starting with `.`) count too, though `list_files` "
                     "does not show them and these tools cannot remove them.",
                     "folder_not_empty",
                 )
@@ -10085,15 +10085,15 @@ async def _resolve_task_id(uid, task_id: str, path: str | None):
     if not found:
         where = f" in {path}" if path is not None else ""
         return _body_refusal(
-            f"No task carries 🆔 {task_id}{where}. Nothing was written. Check the id with list_tasks; a task "
+            f"No task carries 🆔 {task_id}{where}. Nothing was written. Check the id with list_tasks, but a task "
             "added by hand in the last minutes, or in a note new since the last index pass, is found only "
             "once indexed, or by giving its path.", "task_id_not_found"), None, None, None
     if len(found) > 1:
         refs = ", ".join(f"{p}:{n}" for p, n, _ in found[:10])
         return _body_refusal(
-            f"{len(found)} tasks carry 🆔 {task_id} ({refs}); ids are meant to be unique, so none was chosen. "
-            "Nothing was written. Give `path` to choose between notes; to make them unique, give one of them "
-            "a new id: edit_task(path=…, line=…, expected_line=…, expected_hash=…, new_id=…), with the line, "
+            f"{len(found)} tasks carry 🆔 {task_id} ({refs}), and since ids are meant to be unique, none was chosen. "
+            "Nothing was written. Give `path` to choose between notes, or, to make them unique, give one of them "
+            "a new id with edit_task(path=…, line=…, expected_line=…, expected_hash=…, new_id=…), with the line, "
             "text and content_hash list_tasks returns for it.", "task_id_ambiguous"), None, None, None
     return None, *found[0]
 
@@ -10117,7 +10117,7 @@ async def _task_address(tool: str, uid, id: str | None, path: str | None, line: 
     if missing:
         return _body_refusal(
             f"{tool} needs the task's `id` (from list_tasks), or else all of path, line, expected_line and "
-            f"expected_hash; missing: {', '.join(missing)}. Nothing was written.", "invalid_argument"), \
+            f"expected_hash, and this call lacks {', '.join(missing)}. Nothing was written.", "invalid_argument"), \
             None, None, None
     return None, path, line, expected_line
 
@@ -10135,7 +10135,7 @@ def _private_by_id(result: TaskWriteResult, by_line: bool, named_path: str | Non
             result.path, result.next_occurrence, result.next_occurrence_id, private=True)
     result.text = result.previous_text = result.next_occurrence = None
     result.notes = (result.notes or []) + [
-        "The task is in a private folder, so its text is left out; give `path` too to see it."]
+        "The task is in a private folder, so its text is left out, but giving `path` too shows it."]
     return result
 
 
@@ -10151,7 +10151,7 @@ async def _refuse_line_address(uid, located, path: str, task_settings, registry)
     if len(in_note) > 1 or elsewhere:
         return None
     return _body_refusal(
-        f"This task has 🆔 {task_id}: name it by id (id=\"{task_id}\"), not by line. Nothing was written.",
+        f"This task has 🆔 {task_id}, so name it by id (id=\"{task_id}\"), not by line. Nothing was written.",
         "task_has_id")
 
 
@@ -10602,7 +10602,7 @@ async def fork_list_tasks_impl(
             stale.append(StaleTask(
                 ref=f"{entry.path}:{entry.line_number}", path=entry.path, line=entry.line_number,
                 indexed_text=None if hidden else entry.text,
-                reason=reason or "the line changed since the index read it; it is re-indexed at the next pass",
+                reason=reason or "the line changed since the index read it, and it is re-indexed at the next pass",
             ))
             continue
         if hidden:
@@ -10628,7 +10628,7 @@ async def fork_list_tasks_impl(
     if task_settings.global_query.strip():
         notes.append("The plugin's global query was applied as well, as Obsidian applies it to every query.")
     if sort == "random":
-        notes.append("random order is this server's own shuffle; Obsidian's `sort by random` orders differently.")
+        notes.append("random order is this server's own shuffle, so Obsidian's `sort by random` orders differently.")
     # A private note's tasks and problems are listed by location only, unless
     # the call sets `include_private`, as ledger_get and ledger_update do (F63, P98).
     problem_items = [
@@ -10639,7 +10639,7 @@ async def fork_list_tasks_impl(
     ]
     if (any(t.private for t in tasks) or any(p.text is None for p in problem_items)
             or any(st.indexed_text is None for st in stale)):
-        notes.append("A task or problem listed by location only is in a private folder: mention it to the owner "
+        notes.append("A task or problem listed by location only is in a private folder, so mention it to the owner "
                      "only as being in a private folder. If the owner asked for it, or a protocol the owner set up "
                      "does, call again with include_private=true.")
     return TaskListResult(
@@ -10708,7 +10708,7 @@ async def _publish_task_text_unstamped(uid, target, path: str, new_text: str, ex
         return err
     except FileExistsError:
         return _leaf_state_error(target, path) or _body_refusal(
-            f"{path} appeared while the task was being added. Nothing was written; call again.",
+            f"{path} appeared while the task was being added. Nothing was written, so call again.",
             "already_exists",
         )
     except (ValueError, RuntimeError, vault_fs.VaultFSError) as e:
@@ -10846,18 +10846,18 @@ def _task_closing_notes(refs: list[dict], before: str | None, after: str | None,
                 gone = (" (the task you ticked was removed by 🏁 delete, so no task cites it any more)"
                         if removed and ref.get("tasks") is None else "")
                 notes.append(
-                    f"{ref['ref']}'s tasks are now all done{gone}: close it with ledger_update(ref=\"{ref['ref']}\", "
+                    f"{ref['ref']}'s tasks are now all done{gone}, so close it with ledger_update(ref=\"{ref['ref']}\", "
                     "status=\"handled\", handled_account=…) saying what was done, unless part of it is still to "
-                    "do (a lead not built yet, say: then tell the owner instead of closing it); then say so to the "
-                    "owner. The task state is the index's: a task added by hand in the last minutes may not count "
-                    "yet.")
+                    "do (a lead not built yet, say), in which case tell the owner instead of closing it. Then say so "
+                    "to the owner. The task state is the index's, so a task added by hand in the last minutes may "
+                    "not count yet.")
             elif state == "cancelled":
                 notes.append(
-                    f"{ref['ref']}'s tasks are now all cancelled: no decision on it stands any more, so it stays "
-                    "open, waiting for the owner's call; say so to the owner if they don't know.")
+                    f"{ref['ref']}'s tasks are now all cancelled, so no decision on it stands any more, and it stays "
+                    "open, waiting for the owner's call. Say so to the owner if they don't know.")
         elif state in ("done", "cancelled") and (
                 kind == "proposal" or (kind in ("quirk", "case") and ref.get("status") == "current")):
-            notes.append(f"{ref['ref']} has no open citing task any more: nothing is pending on it now; the "
+            notes.append(f"{ref['ref']} has no open citing task any more, so nothing is pending on it now, but the "
                          f"{kind} itself stays as it is.")
     return notes
 
@@ -10946,7 +10946,7 @@ async def create_task_impl(
             if target.rel != inbox or heading is not None:
                 return _task_failed(TaskWriteResult, _body_refusal(
                     f"Note not found: {path}. create_task creates only the inbox ({inbox}), and only "
-                    "without a heading; create the note first. Nothing was written.", "not_found"))
+                    "without a heading, so create the note first. Nothing was written.", "not_found"))
             if err := _precondition_error("create_task", path, None, expected_hash,
                                           no_incumbent=True, enforceable=False):
                 return _task_failed(TaskWriteResult, err)
@@ -11012,8 +11012,8 @@ async def _existing_task(tool, uid, target, path, line, expected_line, expected_
             if len(matches) != 1:
                 code = "task_id_not_found" if not matches else "task_id_ambiguous"
                 return _body_refusal(
-                    f"{path} changed while this call ran: it now holds {len(matches)} task(s) with 🆔 {task_id}. "
-                    "Nothing was written; call again.", code), None, None, None, None, None
+                    f"{path} changed while this call ran, and it now holds {len(matches)} task(s) with 🆔 {task_id}. "
+                    "Nothing was written, so call again.", code), None, None, None, None, None
             line, expected_line = matches[0]
         located = _task_ops.locate(text_, path, line, expected_line, task_settings, registry)
     except _task_ops.TaskOpError as exc:
@@ -11061,7 +11061,7 @@ async def edit_task_impl(
             "edit_task was given nothing to change. Nothing was written.", "invalid_argument"))
     if settings.tasks_always_id and clear and "id" in clear:
         return _task_failed(TaskWriteResult, _body_refusal(
-            "every task in this vault carries an id, so it cannot be cleared; give new_id to change it. "
+            "every task in this vault carries an id, so it cannot be cleared, but new_id changes it. "
             "Nothing was written.", "invalid_argument"))
     uid = current_user_id.get()
     by_line = id is None
@@ -11132,8 +11132,8 @@ async def edit_task_impl(
                                      task_settings=task_settings, registry=registry, changed=True)
         if recurrence is None and old.recurrence not in (None, updated.recurrence) and updated.recurrence:
             result.notes = (result.notes or []) + [
-                f"The 🔁 rule was rewritten in the Tasks plugin's own wording ({old.recurrence!r} → "
-                f"{updated.recurrence!r}), as the plugin does whenever it saves the line; it means the same."]
+                f"The 🔁 rule was rewritten in the Tasks plugin's own wording (from {old.recurrence!r} to "
+                f"{updated.recurrence!r}), as the plugin does whenever it saves the line, and it means the same."]
         return _private_by_id(_with_notes(result, link_notes), by_line, named_path)
 
 
@@ -11219,8 +11219,8 @@ async def set_task_status_impl(
                 if located.task.recurrence is not None and located.task.status.type == "DONE":
                     unchanged.notes = [
                         "This is a recurring task's occurrence that is already done, so nothing changed. When it "
-                        "was ticked, its next occurrence was written as a separate task with its own id: "
-                        "list_tasks finds it (by its text), and that is the one to tick now."]
+                        "was ticked, its next occurrence was written as a separate task with its own id, which "
+                        "list_tasks finds (by its text), and that is the one to tick now."]
                 return _private_by_id(unchanged, by_line, named_path)
             result = list(change.tasks)
             if settings.tasks_always_id and result:
@@ -11287,17 +11287,17 @@ async def set_task_status_impl(
             else:
                 where, tail = "in its place", " 🏁 delete removed the task you ticked."
             written.notes = (written.notes or []) + [
-                f"This task repeats: its next occurrence was written at line {next_line} ({where}), as the "
+                f"This task repeats, so its next occurrence was written at line {next_line} ({where}), as the "
                 f"Tasks plugin writes it.{tail}"]
             upcoming = result[change.next_index]
             ticked = located.task
             if settings.tasks_always_id:
                 done_id = next((t.id for i, t in enumerate(result) if i != change.next_index), None)
                 moved = (f"The id {upcoming.id} moved to the next occurrence, so it still names the task to do"
-                         + (f"; the done line now has 🆔 {done_id}." if done_id else "."))
+                         + (f", and the done line now has 🆔 {done_id}." if done_id else "."))
                 if ticked.depends_on:
                     moved += (f" As the Tasks plugin does, the next occurrence does not carry ⛔ "
-                              f"{','.join(ticked.depends_on)} (it waits for nothing); to keep it, give it its "
+                              f"{','.join(ticked.depends_on)} (it waits for nothing), so to keep it, give it its "
                               f"depends_on again (edit_task(id=\"{upcoming.id}\", depends_on=…)).")
                 written.notes = (written.notes or []) + [moved]
             elif ticked.id or ticked.depends_on:
@@ -11310,10 +11310,10 @@ async def set_task_status_impl(
                     lost.append(f"⛔ {','.join(ticked.depends_on)} (the new occurrence waits for nothing)")
                 if ticked.id and settings.tasks_always_id:
                     how = (f" To keep the chain, first give the done line another id (edit_task(id=\"{ticked.id}\", "
-                           f"new_id=…): a done task's id blocks no one), then give {ticked.id} to the new occurrence "
+                           f"new_id=…), since a done task's id blocks no one), then give {ticked.id} to the new occurrence "
                            f"(edit_task(id=\"{upcoming.id}\", new_id=\"{ticked.id}\"))")
                 elif ticked.id:
-                    how = (" To keep the chain, first clear the id on the done line (edit_task(…, clear=[\"id\"]): a "
+                    how = (" To keep the chain, first clear the id on the done line (edit_task(…, clear=[\"id\"]), since a "
                            "done task's id blocks no one), then give it to the new occurrence (edit_task(…, "
                            f"new_id=\"{ticked.id}\"))")
                 else:
@@ -11324,13 +11324,13 @@ async def set_task_status_impl(
             first = next((d for d in (upcoming.due, upcoming.scheduled, upcoming.start) if d is not None), None)
             if first is not None and first.value is not None and first.value < today:
                 written.notes.append(
-                    f"Its next occurrence's date, {first.text}, is already past: the Tasks plugin counts it from "
+                    f"Its next occurrence's date, {first.text}, is already past, because the Tasks plugin counts it from "
                     "the task's old date, not from today (a rule ending in `when done` would). Tell the owner "
                     "rather than ticking it again to catch up.")
         elif located.task.recurrence is not None and located.task.status.type == "DONE" and new_status.type != "DONE":
             written.notes = (written.notes or []) + [
-                "This task repeats: if its next occurrence was written when it was ticked done, that line is still "
-                "in the note. If the tick was a mistake, it may need removing: ask the owner."]
+                "This task repeats, so if its next occurrence was written when it was ticked done, that line is "
+                "still in the note. If the tick was a mistake, it may need removing, so ask the owner."]
         return _private_by_id(written, by_line, named_path)
 
 
@@ -11393,7 +11393,7 @@ def _ledger_integrity(result_cls, exc: _LedgerIntegrityError):
     constraint = getattr(getattr(exc, "orig", None), "__cause__", None)
     name = getattr(constraint, "constraint_name", None) or "a ledger constraint"
     return _ledger_failed(result_cls, _body_refusal(
-        f"The database refused this change ({name}); the ledger's structure does not allow it. Nothing was "
+        f"The database refused this change ({name}), because the ledger's structure does not allow it. Nothing was "
         "written.", "validation_failed"))
 
 
@@ -11596,8 +11596,8 @@ async def ledger_search_impl(
                     # is still worth seeing (ledger F34's agent test).
                     ranked = await by_words_query(any_word=True)
                     if ranked:
-                        notes.append("No entry holds every word of the query; by_words lists entries sharing any of "
-                                     "them, best first: a weaker sign of a duplicate.")
+                        notes.append("No entry holds every word of the query, so by_words lists entries sharing any "
+                                     "of them, best first, which is a weaker sign of a duplicate.")
                 words = ([exact] if exact is not None else []) + [
                     r for r in ranked if exact is None or r.id != exact.id]
             meaning = None
@@ -11622,7 +11622,7 @@ async def ledger_search_impl(
             if meaning.not_embedded:
                 notes.append(f"{meaning.not_embedded} entr{'y' if meaning.not_embedded == 1 else 'ies'} within the "
                              f"filters {'has' if meaning.not_embedded == 1 else 'have'} no vector yet (new or just "
-                             "changed): they can only turn up in by_words.")
+                             "changed), so they can only turn up in by_words.")
         result.notes = notes or None
         return result
 
@@ -11648,7 +11648,7 @@ async def _ledger_get_body(uid, refs: list[str], *, history: bool, include_priva
     try:
         refs = _ledger.bounded_list(refs, "refs")
         if not refs:
-            raise _ledger.invalid("refs is empty: give one or more refs such as Q14 or F3.")
+            raise _ledger.invalid("refs is empty, so give one or more refs, such as Q14 or F3.")
         async with async_session() as session:
             found, missing = await _ledger.find_entries(session, uid, refs)
             entries = list({e.id: e for e in found.values()}.values())
@@ -11673,7 +11673,7 @@ async def _ledger_get_body(uid, refs: list[str], *, history: bool, include_priva
         if entry.kind != "feedback" and tasks_state == "open":
             open_count = sum(1 for t in citing if t.status_type not in ("DONE", "CANCELLED", "NON_TASK"))
             notes.append(f"{_ledger_tasks.canonical(entry.ref)}: {open_count} open vault task{'s' if open_count != 1 else ''} cite"
-                         f"{'' if open_count != 1 else 's'} it (tasks): something is pending on this "
+                         f"{'' if open_count != 1 else 's'} it (tasks), so something is pending on this "
                          f"{entry.kind}, such as a decision postponed until some event. Read "
                          f"{'them' if open_count != 1 else 'it'} before relying on the entry.")
         item = LedgerEntryFull(
@@ -11703,13 +11703,13 @@ async def _ledger_get_body(uid, refs: list[str], *, history: bool, include_priva
                 kept.pop(0)
             if len(kept) < len(versions):
                 notes.append(f"{entry.ref}: the {len(versions) - len(kept)} oldest version(s) of its history were "
-                             "left out to stay within the response cap; read it alone to see more.")
+                             "left out to stay within the response cap, so read it alone to see more.")
             item.history = kept
             size += _ledger.json_size(kept)
         out.append(item)
         used += size
     if not_returned:
-        notes.append("Some entries were left out to stay within the response cap: read them in another call.")
+        notes.append("Some entries were left out to stay within the response cap, so read them in another call.")
     if any("text" not in task for item in out for task in (item.tasks or ())):
         notes.append(_LEDGER_PRIVATE_NOTE)
     return LedgerGetResult(entries=out, not_found=missing or None, not_returned=not_returned or None,
@@ -11765,9 +11765,9 @@ async def ledger_add_impl(
     if entry.status == "to_triage":
         notes.append(f"{entry.ref} has no area, so it is to_triage until one is set (ledger_update area=…).")
     elif entry.area_tag is None:
-        notes.append(f"{entry.ref} has no area: set one if it concerns an area (ledger_update area=…).")
+        notes.append(f"{entry.ref} has no area, so set one if it concerns an area (ledger_update area=…).")
     if added.similar == []:
-        notes.append("No active entry shares words with the title: no duplicate found by words.")
+        notes.append("No active entry shares words with the title, so no duplicate was found by words.")
     if not added.topics:
         counts: dict[str, int] = {}
         for item in added.similar or ():
@@ -11777,11 +11777,11 @@ async def ledger_add_impl(
         notes.append(
             f"{entry.ref} has no topics. "
             + (f"Similar entries carry: {', '.join(suggested)}. " if suggested else "")
-            + "If one in areas_and_topics fits, add it now: "
+            + "If one in areas_and_topics fits, add it now with "
             f"ledger_update(ref=\"{entry.ref}\", expected_revision={entry.revision}, reason=\"add topics\", "
-            "topics_add=[…]); if none fits, nothing to do.")
+            "topics_add=[…]), and if none fits, nothing to do.")
     if added.flagged:
-        notes.append("Check each flagged summary-view line now: replace it, or resolve it if it still holds "
+        notes.append("Check each flagged summary-view line now, and replace it, or resolve it if it still holds "
                      "(ledger_digest_edit).")
     return LedgerWriteResult(
         ref=entry.ref, revision=entry.revision, status=entry.status, similar=added.similar or None,
@@ -11806,8 +11806,8 @@ async def _ledger_superseded_note(uid, entry_id: int) -> list[str]:
     except Exception as exc:  # noqa: BLE001 — the write stands; the note says the check failed
         # debug, not warning: a caller drives this path (the D18 permit rule); the note tells the caller.
         logger.debug("ledger write: the superseded proposal's cases could not be checked", exc_info=True)
-        return [f"The change was written, but the rule cases around it could not be checked ({type(exc).__name__}): "
-                "ledger_get the proposals involved to see them."]
+        return [f"The change was written, but the rule cases around it could not be checked ({type(exc).__name__}), "
+                "so ledger_get the proposals involved to see them."]
 
 
 @_tracked(
@@ -11858,13 +11858,13 @@ async def ledger_update_impl(
                 if refs is not None and ref is not None:
                     raise _ledger.invalid("give ref (one entry) or refs (marking feedback seen), not both.")
                 if seen is not True or not only_seen:
-                    raise _ledger.invalid("refs is only for marking feedback seen: refs plus seen=true, nothing else.")
+                    raise _ledger.invalid("refs is only for marking feedback seen, so give refs plus seen=true and nothing else.")
                 if refs is not None and (not isinstance(refs, list) or not all(isinstance(r, str) for r in refs)):
                     raise _ledger.invalid("refs must be a list of refs such as F3.")
                 marked = await _ledger.mark_seen(session, uid, refs if refs is not None else [ref])
                 return LedgerWriteResult(seen=marked)
             if ref is None:
-                raise _ledger.invalid("ref is required: the entry to change (or refs plus seen=true).")
+                raise _ledger.invalid("ref, the entry to change, is required (or refs plus seen=true).")
             updated = await _ledger.update_entry(
                 session, uid, ref=ref, expected_revision=expected_revision, reason=reason, author=author, seen=seen,
                 **changes)
@@ -11879,7 +11879,7 @@ async def ledger_update_impl(
         _ledger_embed.enqueue(entry.id)
     notes = list(updated.notes)
     if updated.flagged:
-        notes.append("This change flagged summary-view lines that cite the entry: check each one now, and "
+        notes.append("This change flagged summary-view lines that cite the entry, so check each one now, and "
                      "replace it or resolve it if it still holds (ledger_digest_edit).")
     changed = updated.changed or []
     written = [title if "title" in changed else None, append if append is not None else body,
@@ -11921,12 +11921,12 @@ async def _ledger_cites(uid, own_ref: str, texts, notes: list[str]) -> list[dict
     except Exception as exc:  # noqa: BLE001 — the write stands; the note says the check failed
         # debug, not warning: a caller drives this path (the D18 permit rule); the note tells the caller.
         logger.debug("ledger write: the entries its text cites could not be read", exc_info=True)
-        notes.append(f"The entries your text cites could not be read ({type(exc).__name__}): read them with "
+        notes.append(f"The entries your text cites could not be read ({type(exc).__name__}), so read them with "
                      "ledger_get and check your wording against them.")
         return None
     if not cites:
         return None
-    notes.insert(0, "Entries your text cites, as they stand now (cites): check your wording matches them."
+    notes.insert(0, "Entries your text cites, as they stand now, are in cites, so check your wording matches them."
                  + (" An unknown ref names no entry." if any(c["status"] == "unknown" for c in cites) else ""))
     return cites
 
@@ -11939,7 +11939,7 @@ NOTE_REFS_MAX = 30
 
 
 #: After `changed_lines_cite`, when a listed proposal has current cases.
-NOTE_CASES_LINE = ("Read those cases now (ledger_get): if your change turns a case's expected behaviour around, "
+NOTE_CASES_LINE = ("Read those cases now (ledger_get), and if your change turns a case's expected behaviour around, "
                    "put the line back and take the change to the owner.")
 
 
@@ -12052,18 +12052,18 @@ async def _note_refs_report(uid, old: str | None, new: str | None, *, old_unread
         logger.debug("note write: the ledger entries its lines cite could not be read", exc_info=True)
         refs = ", ".join(str(r) for r in (*changed, *added))
         return (f"\n\nThe ledger entries this write's lines cite ({refs}) could not be read "
-                f"({type(exc).__name__}): read them with ledger_get before relying on the change." + unread)
+                f"({type(exc).__name__}), so read them with ledger_get before relying on the change." + unread)
     parts = []
     if changed_states:
         parts.append(f"{NOTE_CHANGED_REFS_LABEL}: the lines you changed or removed carry these refs, the entries "
                      "that shaped them. If you haven't read them, read them now with ledger_get and check your "
-                     "change doesn't undo what they decided: for an accepted or adjusted proposal, what went in; "
-                     "for a rejected or withdrawn one, what was turned down.\n"
+                     "change doesn't undo what they decided, which for an accepted or adjusted proposal is what went "
+                     "in, and for a rejected or withdrawn one, what was turned down.\n"
                      + "\n".join(map(_ledger_state_line, changed_states))
                      + (f"\n- and {more['changed']} more" if more["changed"] else "")
                      + (f"\n{NOTE_CASES_LINE}" if any(s.get("cases") for s in changed_states) else ""))
     if added_states:
-        parts.append(f"{NOTE_CITES_LABEL}: refs your new text adds, as they stand now; check that what your text "
+        parts.append(f"{NOTE_CITES_LABEL}: refs your new text adds, as they stand now, so check that what your text "
                      "says matches what they say.\n" + "\n".join(map(_ledger_state_line, added_states))
                      + (f"\n- and {more['added']} more" if more["added"] else ""))
     return "\n\n" + "\n\n".join(parts) + unread
@@ -12125,7 +12125,7 @@ def _ledger_task_dict(task, include_private: bool = False) -> dict:
 
 
 #: The note a ledger result carries when it listed a citing line without its text.
-_LEDGER_PRIVATE_NOTE = ("A task or note line listed without its text is in a private folder: mention it to the "
+_LEDGER_PRIVATE_NOTE = ("A task or note line listed without its text is in a private folder, so mention it to the "
                         "owner only as being in a private folder. If the owner asked for it, or a protocol the owner "
                         "set up does, call again with include_private=true.")
 
@@ -12184,19 +12184,19 @@ async def _ledger_dependants(uid, entry, notes: list[str], include_private: bool
                 out["notes_total"] = len(found)
         if unread:
             notes.append(f"{unread} more note(s) may cite {ref_str} but were not read (the limit is "
-                         f"{LEDGER_DEPENDANT_NOTES_READ_MAX}): keyword_search \"{ref_str}\" finds them.")
+                         f"{LEDGER_DEPENDANT_NOTES_READ_MAX}), but keyword_search \"{ref_str}\" finds them.")
     except Exception as exc:  # noqa: BLE001 — the write stands; the note says the check failed
         # debug, not warning: a caller drives this path (the D18 permit rule); the note tells the caller.
         logger.debug("ledger_update: what cites %s could not be read", ref_str, exc_info=True)
-        notes.append(f"What cites {ref_str} could not be read ({type(exc).__name__}): search for it before "
+        notes.append(f"What cites {ref_str} could not be read ({type(exc).__name__}), so search for it before "
                      "relying on your change being the whole story.")
         return out or None
     if not out:
         return None
     truncated = any(k.endswith("_total") for k in out)
     private = any("text" not in item for key in ("tasks", "notes") for item in out.get(key, ()))
-    notes.insert(0, f"These cite {ref_str} (cited_by): check each still holds after your change."
-                 + (f" Each list shows at most {LEDGER_DEPENDANTS_MAX}; its _total says how many there are."
+    notes.insert(0, f"These cite {ref_str} (cited_by), so check each still holds after your change."
+                 + (f" Each list shows at most {LEDGER_DEPENDANTS_MAX}, and its _total says how many there are."
                     if truncated else "")
                  + (" " + _LEDGER_PRIVATE_NOTE if private else ""))
     return out
@@ -12339,7 +12339,7 @@ def _duration_words(minutes: int) -> str:
 def _index_status_summary(vault: _ISNoteCounts, ledger_: _ISLedgerCounts, progress: _ISProgress,
                           health: _ISHealth | None = None) -> str:
     never = vault.excluded + vault.no_text
-    parts = [f"{vault.notes:,} notes indexed: {vault.embedded:,} embedded, {vault.pending:,} pending"]
+    parts = [f"{vault.notes:,} notes indexed, of which {vault.embedded:,} are embedded, {vault.pending:,} pending"]
     if never:
         parts.append(f", {never:,} never embedded (excluded or empty)")
     text_ = "".join(parts) + "."
@@ -12349,14 +12349,14 @@ def _index_status_summary(vault: _ISNoteCounts, ledger_: _ISLedgerCounts, progre
         elif progress.estimated_minutes_left is None:
             text_ += " Nothing was embedded in the last hour."
         else:
-            text_ += (f" {progress.embedded_last_hour:,} embedded in the last hour; about "
+            text_ += (f" {progress.embedded_last_hour:,} embedded in the last hour, so about "
                       f"{_duration_words(progress.estimated_minutes_left)} to go at that rate.")
     else:
         text_ += " Every note that can be embedded is up to date."
     if ledger_.pending:
-        text_ += f" Agent ledger: {ledger_.pending:,} of {ledger_.entries:,} entries pending."
+        text_ += f" {ledger_.pending:,} of {ledger_.entries:,} agent-ledger entries are pending."
     if health is not None and (health.embedding_failing or health.embedding_stuck):
-        text_ += " Embedding is failing: tell the owner."
+        text_ += " Embedding is failing, so tell the owner."
     return text_
 
 
@@ -12364,33 +12364,33 @@ def _index_status_notes(vault: _ISNoteCounts, progress: _ISProgress, health: _IS
                         stuck_minutes: int = 0) -> list[str]:
     notes: list[str] = []
     if progress.paused:
-        notes.append("Indexing is paused from the control panel: nothing is indexed or embedded until someone with "
+        notes.append("Indexing is paused from the control panel, so nothing is indexed or embedded until someone with "
                      "access to the panel resumes it. Tell the owner.")
     if not health.task_running and health.status != "disabled":
-        notes.append("The indexer's background task is not running: nothing is indexed or embedded until the "
+        notes.append("The indexer's background task is not running, so nothing is indexed or embedded until the "
                      "server restarts. Tell the owner.")
     if health.embedding_failing:
-        notes.append("Embedding is failing: the embedding server has failed repeatedly (for this vault or another "
-                     "on this server), so it may be down. Tell the owner.")
+        notes.append("Embedding is failing, because the embedding server has failed repeatedly (for this vault or "
+                     "another on this server) and may be down. Tell the owner.")
     if health.embedding_stuck:
-        notes.append(f"Embedding is failing: notes have been pending for {_duration_words(max(1, stuck_minutes))} "
+        notes.append(f"Embedding is failing, since notes have been pending for {_duration_words(max(1, stuck_minutes))} "
                      "and no embedding stage has embedded one (for this vault or another on this server). "
                      "Tell the owner.")
     if (not health.embedding_failing and not health.embedding_stuck and vault.pending
             and progress.estimated_minutes_left is None and not progress.paused):
-        notes.append("Notes are pending but none was embedded in the last hour: the embedding server may be down "
-                     "or very slow, or the embedding stage has not run yet. Call again in a few minutes; if it "
+        notes.append("Notes are pending but none was embedded in the last hour, so the embedding server may be down "
+                     "or very slow, or the embedding stage has not run yet. Call again in a few minutes, and if it "
                      "still doesn't move, tell the owner.")
     if health.embedding_stalled:
         notes.append("No embedding stage has finished for a long time (embedding_stalled). Tell the owner.")
     if health.index_stalled:
-        notes.append("No indexing stage has finished for a long time (index_stalled): new and edited notes are "
+        notes.append("No indexing stage has finished for a long time (index_stalled), so new and edited notes are "
                      "not picked up. Tell the owner.")
     if health.quarantined_notes:
         notes.append(f"{health.quarantined_notes} note(s) are left out of the index because the database refused "
-                     "them; the control panel's health page names them (an administrator's view).")
+                     "them, and the control panel's health page names them (an administrator's view).")
     if vault.pending:
-        notes.append("Pending notes are found by keyword_search and read_note as usual; only semantic_search and "
+        notes.append("Pending notes are found by keyword_search and read_note as usual, but only semantic_search and "
                      "find_related miss them, or match them on what they said before their last change.")
     return notes
 
@@ -12429,7 +12429,7 @@ async def index_status_impl(folder: str | None = None) -> IndexStatusResult:
     ledger_counts = _ISLedgerCounts(**_asdict(ledger_))
     notes = _index_status_notes(vault_counts, progress, health, snap["seconds_embedding_stuck"] // 60)
     if under is not None and under.notes == 0:
-        notes.insert(0, f"No indexed note under {prefix}/: check the folder's path (vault-relative, as list_notes "
+        notes.insert(0, f"No indexed note is under {prefix}/, so check the folder's path (vault-relative, as list_notes "
                         "shows it).")
     return IndexStatusResult(
         summary=_index_status_summary(vault_counts, ledger_counts, progress, health),

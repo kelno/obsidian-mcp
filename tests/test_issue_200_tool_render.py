@@ -562,7 +562,7 @@ async def test_a_certified_source_outside_the_patterns_has_no_text_to_embed(
     out = await tools.find_related_impl("people/Empty.md", limit=5)
 
     assert out.prose == (
-        "`people/Empty.md` has no embeddings: the indexer processed its "
+        "`people/Empty.md` has no embeddings, because the indexer processed its "
         "current content and found no text to embed. For its neighbours, use "
         "get_links, get_backlinks or get_neighborhood."
     )
