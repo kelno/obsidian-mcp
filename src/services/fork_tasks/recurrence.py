@@ -40,7 +40,7 @@ SUPPORTED = (
     "every day / every N days / every weekday / every week / every N weeks / "
     "every week on Monday[, Friday…] / every Monday[, Friday…] / every month / every N months / "
     "every month on the 1st…31st / every month on the last / every year / every N years / "
-    "every January…December on the 1st…31st; each optionally followed by `when done`"
+    "every January…December on the 1st…31st, and each may be followed by `when done`"
 )
 
 

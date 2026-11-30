@@ -105,12 +105,12 @@ def problems(cfg: CalDavSettings) -> list[str]:
     if cfg.url.strip():
         parts = urlsplit(cfg.url.strip())
         if parts.scheme == "http" and not _loopback(parts.hostname or ""):
-            found.append("CALDAV_URL must use https (http only to this machine): the password travels with "
+            found.append("CALDAV_URL must use https (http only to this machine), because the password travels with "
                          "every request")
         elif parts.scheme not in ("http", "https") or not parts.hostname:
             found.append("CALDAV_URL is not an http(s) address")
         elif parts.query or parts.fragment or parts.username or parts.password:
-            found.append("CALDAV_URL must hold no query, fragment or login: the login goes in CALDAV_USERNAME "
+            found.append("CALDAV_URL must hold no query, fragment or login, because the login goes in CALDAV_USERNAME "
                          "and CALDAV_PASSWORD")
     try:
         zone(cfg)
@@ -118,6 +118,6 @@ def problems(cfg: CalDavSettings) -> list[str]:
         found.append(f"the time zone {zone_name(cfg)!r} is unknown (CALDAV_TIMEZONE, or TASKS_TIMEZONE when it "
                      "is empty)")
     if core_settings.multi_user_mode:
-        found.append("the calendar tools serve a single-user deployment only: with MULTI_USER_MODE on, one "
+        found.append("the calendar tools serve a single-user deployment only, because with MULTI_USER_MODE on, one "
                      "CalDAV login would show one person's calendars to every user")
     return found

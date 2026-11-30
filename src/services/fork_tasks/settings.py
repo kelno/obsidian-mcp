@@ -210,7 +210,7 @@ def read_settings(root, rel_path: str) -> TasksSettings:
     settings = TasksSettings.from_mapping(parsed, source="file")
     if settings.task_format != EMOJI_FORMAT:
         raise TasksSettingsError(
-            f"the Tasks plugin is set to the {settings.task_format!r} task format; the task "
+            f"the Tasks plugin is set to the {settings.task_format!r} task format, but the task "
             f"tools implement only the emoji format ({EMOJI_FORMAT!r})"
         )
     return settings
