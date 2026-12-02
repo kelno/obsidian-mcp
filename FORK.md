@@ -88,16 +88,20 @@ A push to `main` builds and publishes the image without running the tests (the `
 
 ### The full run
 
-Run it as CI does: Python 3.12 with a `pgvector/pgvector:pg16` server, `PGVECTOR_TEST_ADMIN_URL` and `TEST_DATABASE_URL` pointing at it, in a privileged Linux container (for `unshare -Urm`), with `/tmp` a tmpfs (overlayfs has no `O_TMPFILE`, so every no-clobber write would refuse) and `psql` installed (`record-backup.sh` calls it). `tests/Containerfile` builds that image. With Docker (Podman takes the same commands):
+Run it as CI does: Python 3.12 with a `pgvector/pgvector:pg16` server, `PGVECTOR_TEST_ADMIN_URL` and `TEST_DATABASE_URL` pointing at it, in a privileged Linux container (for `unshare -Urm`), with `/tmp` a tmpfs (overlayfs has no `O_TMPFILE`, so every no-clobber write would refuse) and `psql` installed (`record-backup.sh` calls it). `tests/Containerfile` builds that image. With Docker (Podman takes the same commands), from the checkout:
 
 ```bash
+# Git Bash on Windows rewrites arguments that look like paths (`--tmpfs /tmp` becomes a Windows folder, which podman
+# refuses as "invalid container path"); this stops it, and does nothing elsewhere. `pwd -W` gives Git Bash's checkout as
+# D:/..., which Docker and Podman on Windows take.
+export MSYS_NO_PATHCONV=1
 docker build -t omcp-test -f tests/Containerfile .
 docker network create omcp-test
 docker run -d --name omcp-test-pg --network omcp-test -e POSTGRES_PASSWORD=test pgvector/pgvector:pg16 postgres -c max_connections=300
 docker run --rm --privileged --tmpfs /tmp --network omcp-test \
   -e PGVECTOR_TEST_ADMIN_URL=postgresql+asyncpg://postgres:test@omcp-test-pg:5432/postgres \
   -e TEST_DATABASE_URL=postgresql+asyncpg://postgres:test@omcp-test-pg:5432/postgres \
-  -v "<the checkout>:/repo:ro" omcp-test sh -c \
+  -v "$(pwd -W 2>/dev/null || pwd):/repo:ro" omcp-test sh -c \
   'mkdir /tmp/r && tar -C /repo --exclude=.git -cf - . | tar -C /tmp/r -xf - && cd /tmp/r && python -m pytest -q -n 6 --dist loadgroup tests'
 ```
 
