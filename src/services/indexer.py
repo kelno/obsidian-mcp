@@ -4958,7 +4958,8 @@ async def _index_vault_attempt(
         1 for r in scan.not_indexable.values() if r == EXCLUDED_CONFLICT_COPY
     )
     if excluded:
-        logger.info(
+        # DEBUG: it repeats on every pass while the copies exist; the dashboard shows the count
+        logger.debug(
             "Excluded %d sync-conflict cop%s from the index "
             "(INDEX_EXCLUDE_CONFLICT_FILES)%s",
             excluded,
@@ -9071,7 +9072,8 @@ async def prewarm_search_caches() -> None:
     except Exception as e:  # noqa: BLE001 - pre-warm must never break the loop
         logger.warning("Pre-warm failed (non-fatal): %s", e)
     else:
-        logger.info(
+        # DEBUG: it runs after every embed pass, and only a failure or a timeout needs attention
+        logger.debug(
             "Pre-warm complete (embed_ms=%s, probe_ms=%s)",
             "skipped" if embed_ms is None else f"{embed_ms:.0f}",
             "skipped" if probe_ms is None else f"{probe_ms:.0f}",

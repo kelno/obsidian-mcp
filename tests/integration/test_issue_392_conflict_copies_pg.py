@@ -529,7 +529,7 @@ async def test_a_quarantined_note_that_becomes_excluded_is_cleared(
 
 async def test_the_removal_and_count_lines(vault, sessionmaker, monkeypatch, caplog):
     """B: one INFO removal line through `_format_skips` (20 paths, then
-    `, and N more`), one INFO count line, no WARNING naming a copy."""
+    `, and N more`), one DEBUG count line, no WARNING naming a copy."""
     write(vault, "keep.md", "k\n")
     names = [f"N{i:02d} (conflict 2026-05-29-19-45-39).md" for i in range(23)]
     for n in names:
@@ -537,7 +537,7 @@ async def test_the_removal_and_count_lines(vault, sessionmaker, monkeypatch, cap
     await indexer.index_vault()
     exclude(monkeypatch, True)
     caplog.clear()
-    with caplog.at_level(logging.INFO, logger="src.services.indexer"):
+    with caplog.at_level(logging.DEBUG, logger="src.services.indexer"):
         await indexer.index_vault()
     messages = [(r.levelno, r.getMessage()) for r in caplog.records]
     removal = [m for lvl, m in messages if m.startswith("Removed the index row(s)")]
@@ -551,13 +551,14 @@ async def test_the_removal_and_count_lines(vault, sessionmaker, monkeypatch, cap
     assert counts == [
         "Excluded 23 sync-conflict copies from the index (INDEX_EXCLUDE_CONFLICT_FILES)"
     ]
-    assert all(lvl == logging.INFO for lvl, m in messages if m in removal + counts)
+    assert all(lvl == logging.INFO for lvl, m in messages if m in removal)
+    assert all(lvl == logging.DEBUG for lvl, m in messages if m in counts)
     assert not [m for lvl, m in messages
                 if lvl >= logging.WARNING and "conflict 2026" in m]
 
     # The next pass: the count line again, no removal line.
     caplog.clear()
-    with caplog.at_level(logging.INFO, logger="src.services.indexer"):
+    with caplog.at_level(logging.DEBUG, logger="src.services.indexer"):
         await indexer.index_vault()
     msgs = [r.getMessage() for r in caplog.records]
     assert not [m for m in msgs if m.startswith("Removed the index row(s)")]
@@ -567,7 +568,7 @@ async def test_the_removal_and_count_lines(vault, sessionmaker, monkeypatch, cap
     for n in names[1:]:
         (vault / n).unlink()
     caplog.clear()
-    with caplog.at_level(logging.INFO, logger="src.services.indexer"):
+    with caplog.at_level(logging.DEBUG, logger="src.services.indexer"):
         await indexer.index_vault()
     assert [r.getMessage() for r in caplog.records
             if r.getMessage().startswith("Excluded ")] == [
@@ -575,7 +576,7 @@ async def test_the_removal_and_count_lines(vault, sessionmaker, monkeypatch, cap
     ]
     (vault / names[0]).unlink()
     caplog.clear()
-    with caplog.at_level(logging.INFO, logger="src.services.indexer"):
+    with caplog.at_level(logging.DEBUG, logger="src.services.indexer"):
         await indexer.index_vault()
     assert not [r for r in caplog.records if "sync-conflict" in r.getMessage()]
 

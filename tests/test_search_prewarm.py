@@ -104,7 +104,7 @@ async def test_prewarm_embeds_and_probes(monkeypatch, caplog):
     session = _ProbeSession()
     calls = _install(monkeypatch, session)
 
-    with caplog.at_level("INFO"):
+    with caplog.at_level("DEBUG"):
         await indexer.prewarm_search_caches()
 
     assert calls["embed"] == 1

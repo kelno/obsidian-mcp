@@ -428,9 +428,12 @@ def configure_logging(
         root.setLevel(resolved_level)
 
         # Re-applied here rather than left where `basicConfig` used to be: these
-        # two are chatty at INFO and the floors have to survive a reconfiguration.
+        # are chatty at INFO and the floors have to survive a reconfiguration.
+        # The MCP SDK logs every request and session at INFO ("Processing
+        # request of type …", "Terminating session"), with no setting of its own.
         logging.getLogger("httpx").setLevel(logging.WARNING)
         logging.getLogger("httpcore").setLevel(logging.WARNING)
+        logging.getLogger("mcp").setLevel(logging.WARNING)
         return handler
     except Exception:  # noqa: BLE001 - logging setup may not fail a process
         return None
