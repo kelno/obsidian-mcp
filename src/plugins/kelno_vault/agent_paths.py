@@ -19,8 +19,8 @@ Where each part of a path comes from:
 - `SNAPSHOT_FOLDER/<machine>.json`, written by a session-start hook on each PC (the vault's
   `_/claude-code-hooks/agent-paths-snapshot.py`), for what only the PC sees: the files Claude Code loads
   at the start in each folder, with the text of those outside the vault, the session-start hooks' messages,
-  the hooks registered at every event and what they say at events other than a session's start, the voice
-  relay's notes;
+  the hooks registered at every event and what they say at events other than a session's start, the
+  messenger's notes;
 - `STARTING_POINTS_PATH`, the only hand-written input: what each surface loads first (a fact of the product
   no file states) and the typical agents;
 - the server's own texts as served (tool descriptions, the server instructions, `get_vault_guide`'s own
@@ -1210,26 +1210,26 @@ class PathBuilder:
                                 scripts.get((event, script), script), m["text"], None, m.get("when") or "unplaced",
                                 always=False, rule=False))
 
-    def relay(self) -> bool:
-        """The voice relay: a claude.ai chat handed the relay's notes."""
+    def messenger(self) -> bool:
+        """The messenger: a claude.ai chat handed the relay notes."""
         return self.start.surface == "claude-ai" and "relay_notes" in self.start.extras
 
     def on_bridge(self) -> bool:
         """Whether this agent has the voice bridge connected: every claude.ai chat (the bridge is one of the account's
-        connectors, and memory's lines tell a chat how to use it), the Coordinator, and a Claude Code session the
-        bridge starts (for the relay or the Coordinator)."""
+        connectors, and memory's lines tell a chat how to use it), the chief, and a Claude Code session the
+        bridge starts (for the messenger or the chief)."""
         return self.start.surface == "claude-ai" or (self.start.surface == "claude-code" and (
-            self.start.started_by in ("relay", "coordinator") or (self.start.role or "").lower() == "coordinator"))
+            self.start.started_by in ("messenger", "chief") or (self.start.role or "").lower() == "chief"))
 
     def load_bridge(self) -> None:
         """The voice bridge's own texts, as the PC's snapshot has them from `claude-voice texts` (`bridge`).
 
-        The relay gets the server instructions and tool texts when the bridge's tools load and the guide with its
+        The messenger gets the server instructions and tool texts when the bridge's tools load and the guide with its
         first result from the bridge; a Claude Code session on the bridge gets the instructions and tools when they
         load (deferred) and the guide when it first calls the bridge, and the bridge's notes under the messages it
         relays to it, each at its `when`. What comes with the guide besides it (`relay`, P311): the note on the guide
-        wherever the guide is, waiting on its `when` (only a first call other than guide gets it), and for the relay
-        the opening of its notes, with them, and the line standing for one the bridge can't read, at its `when`. None
+        wherever the guide is, waiting on its `when` (only a first call other than guide gets it), and for the messenger
+        the opening of their notes, with them, and the line standing for one the bridge can't read, at its `when`. None
         of them is a rule file: their links aren't followed."""
         if not self.on_bridge() or self.snap is None or not self.snap.bridge_known:
             return
@@ -1251,30 +1251,30 @@ class PathBuilder:
             self.push(Piece(f"instructions:{BRIDGE_SERVER}", TOOLS, "handed to the client when it connects to the "
                             "bridge", where, text(b["instructions"]), rule=False))
         # What comes with the guide besides it (P311): the note on the guide, before it in the result, on every path
-        # with the guide; the opening of the relay's notes and the line for one the bridge can't read, the relay's.
+        # with the guide; the opening of the messenger's notes and the line for one the bridge can't read, the messenger's.
         relay = b.get("relay") if isinstance(b.get("relay"), dict) else {}
         guide_note = relay.get("guide_note") or {}
         if text(guide_note) and text(b.get("guide")):
-            stage = BRIDGE if self.relay() else LATER
+            stage = BRIDGE if self.messenger() else LATER
             self.push(Piece(f"bridge:{BRIDGE_SERVER}#guide_note", stage, "with the guide, before it in the result, "
                             f"from the bridge: {guide_note.get('when') or 'unplaced'}", where, text(guide_note), None,
                             guide_note.get("when") or "unplaced", always=False, rule=False))
-        if self.relay() and self.snap.relay_notes:
+        if self.messenger() and self.snap.relay_notes:
             opening, unread = relay.get("opening") or {}, relay.get("unread") or {}
             if text(opening):
-                self.push(Piece(f"bridge:{BRIDGE_SERVER}#opening", BRIDGE, "with the relay's first result from the "
-                                "bridge, before the owner's notes for relays", where, text(opening), rule=False))
+                self.push(Piece(f"bridge:{BRIDGE_SERVER}#opening", BRIDGE, "with the messenger's first result from the "
+                                "bridge, before the owner's notes for messengers", where, text(opening), rule=False))
             if text(unread):
                 self.push(Piece(f"bridge:{BRIDGE_SERVER}#unread", BRIDGE, "from the bridge: "
                                 f"{unread.get('when') or 'unplaced'}", where, text(unread), None,
                                 unread.get("when") or "unplaced", always=False, rule=False))
         if text(b.get("guide")):
-            if not self.relay():  # a chat or a session that may call the bridge: the guide waits for its first call
+            if not self.messenger():  # a chat or a session that may call the bridge: the guide waits for its first call
                 self.push(Piece(f"guide:{BRIDGE_SERVER}", LATER, "with its first result from the bridge (or its guide "
                                 "tool)", where, text(b["guide"]), None, "when it first calls the bridge", always=False,
                                 rule=False))
             else:
-                self.push(Piece(f"guide:{BRIDGE_SERVER}", BRIDGE, "with the relay's first result from the bridge",
+                self.push(Piece(f"guide:{BRIDGE_SERVER}", BRIDGE, "with the messenger's first result from the bridge",
                                 where, text(b["guide"]), rule=False))
         for t in b.get("tools") or []:
             if isinstance(t, dict) and t.get("name") and text(t):
@@ -1298,13 +1298,13 @@ class PathBuilder:
 
     def load_relay_notes(self) -> None:
         if self.snap is None:
-            self.not_followed.append("the relay's notes, because no PC has written a snapshot yet")
+            self.not_followed.append("the messenger's notes, because no PC has written a snapshot yet")
             return
         for pid in self.snap.relay_notes:
             if not pid.startswith("note:"):
                 continue
             r = self.v.lookup(pid[5:]) or pid[5:]
-            self.push(Piece(f"note:{r}", BRIDGE, f"handed to the relay with the bridge's guide (relay_notes in "
+            self.push(Piece(f"note:{r}", BRIDGE, f"handed to the messenger with the bridge's guide (relay_notes in "
                             f"{self.snap.relay_config})", self.v.where(r), self.v.text(r) or "", "relay_notes",
                             "when met"))
 
@@ -1653,7 +1653,7 @@ def run_starts(setup: Setup):
         yield f"a claude.ai chat working on {a['name']}", Start("claude-ai"), Work(a["name"])
         for f in a["folders"]:
             if snap and snap.holds(f):
-                yield f"a Claude Code worker in {f}", Start("claude-code", f, role="worker"), Work()
+                yield f"a Claude Code digger in {f}", Start("claude-code", f, role="digger"), Work()
 
 
 def iter_runs(setup: Setup):
@@ -1800,7 +1800,7 @@ def reached_by(setup: Setup, place: str, runs: list | None = None) -> dict:
     # Group by run kind, not by label: a typical agent's name may share the per-folder runs' prefix.
     typical_names = {t.name for t in setup.points.typical}
     chat_runs = {l for l, *_ in runs if l not in typical_names and l.startswith("a claude.ai chat working on")}
-    worker_runs = {l for l, *_ in runs if l not in typical_names and l.startswith("a Claude Code worker in ")}
+    digger_runs = {l for l, *_ in runs if l not in typical_names and l.startswith("a Claude Code digger in ")}
     reached = []
     #: The pieces whose text the question needs (owner, 2026-11-19, round 3): each group's chain, the place
     #: included, with every piece pointing to the place, what arrives in the same result as the place, and the start
@@ -1848,16 +1848,16 @@ def reached_by(setup: Setup, place: str, runs: list | None = None) -> dict:
         if len(concrete[key]) == 1:
             (c, first), = concrete[key]
         chats = [l for l in labels if l in chat_runs]
-        workers = [l for l in labels if l in worker_runs]
-        named = [l for l in labels if l not in chats and l not in workers]
+        diggers = [l for l in labels if l in digger_runs]
+        named = [l for l in labels if l not in chats and l not in diggers]
         if chats and set(chats) == chat_runs:
             named.append(ANY_AREA_CHAT)
         else:
             named += chats
-        if workers and set(workers) == worker_runs:
-            named.append(ANY_FOLDER_WORKER)
+        if diggers and set(diggers) == digger_runs:
+            named.append(ANY_FOLDER_DIGGER)
         else:
-            named += workers
+            named += diggers
         # The place, for this group: every time, and what brings it; or when (round 5: `always`, the place's, and
         # `first_arrives`, the chain's first piece's, gave way to these; `via` shows the chain).
         here = ms[0][0].pieces[ms[0][1]]
@@ -1928,9 +1928,9 @@ def reached_by(setup: Setup, place: str, runs: list | None = None) -> dict:
             "structure": structure}
 
 
-#: The names standing for every per-area chat or per-folder worker run, as their labels read.
+#: The names standing for every per-area chat or per-folder digger run, as their labels read.
 ANY_AREA_CHAT = "a claude.ai chat working on any area"
-ANY_FOLDER_WORKER = "a Claude Code worker in any related folder"
+ANY_FOLDER_DIGGER = "a Claude Code digger in any related folder"
 
 
 def heading_section(text: str, heading: str) -> str | None:

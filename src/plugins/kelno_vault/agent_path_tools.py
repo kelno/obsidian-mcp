@@ -70,8 +70,8 @@ _PART_SHELL = 1_000
 _VIA_MAX = 240
 #: The PC hook that writes the snapshots; `run` refreshes one at once (named in the stale-snapshot notice).
 _SNAPSHOT_SCRIPT = "_/claude-code-hooks/agent-paths-snapshot.py"
-#: Roles whose start adds more than a role note: the relay is handed its notes by the bridge.
-_ROLE_EXTRAS = {"relay": ["relay_notes"]}
+#: Roles whose start adds more than a role note: the messenger is handed their notes by the bridge.
+_ROLE_EXTRAS = {"messenger": ["relay_notes"]}
 
 logger = logging.getLogger(__name__)
 
@@ -1502,9 +1502,9 @@ def _other_pieces(r: dict, pieces: list[ap.Piece]) -> list[str]:
 
 
 def _who(labels: list[str]) -> str:
-    """Agents' labels, short: the per-folder workers and per-area chats each as one phrase listing the folders or
+    """Agents' labels, short: the per-folder diggers and per-area chats each as one phrase listing the folders or
     areas."""
-    kinds = (("a Claude Code worker in ", "Claude Code workers in "), ("a claude.ai chat working on ",
+    kinds = (("a Claude Code digger in ", "Claude Code diggers in "), ("a claude.ai chat working on ",
                                                                        "claude.ai chats working on "))
     out, lists = [], {}
     for label in labels:

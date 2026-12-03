@@ -39,9 +39,9 @@ SNAPSHOT = {
             {"id": "file:D:/work/repo/CLAUDE.md", "exists": True,
              "arrives": "loaded at the start by Claude Code (D:/work/repo)"}],
             "session_start": [{"id": "hook:SessionStart/area-start.py", "matcher": "startup", "hash": "x", "text": (
-                "You work in the owner's setup. Read the vault note D:\\vault\\_\\agent\\roles\\Worker.md and "
-                "follow it, unless you are the Coordinator: then read your own role note, "
-                "D:\\vault\\_\\agent\\roles\\Coordinator.md, instead.")},
+                "You work in the owner's setup. Read the vault note D:\\vault\\_\\agent\\roles\\Digger.md and "
+                "follow it, unless you are the chief: then read your own role note, "
+                "D:\\vault\\_\\agent\\roles\\Chief.md, instead.")},
                 {"id": "hook:SessionStart/quiet.py", "matcher": "startup", "hash": "y", "text": ""}]},
     },
     "files": {
@@ -53,7 +53,7 @@ SNAPSHOT = {
          "args": ["D:/vault/_/claude-code-hooks/area-start.py"]},
         {"event": "PreToolUse", "matcher": "Bash", "command": "python", "args": ["D:/vault/_/claude-code-hooks/guard.py"]},
     ],
-    "relay_notes": ["note:_/agent/roles/Relay.md"],
+    "relay_notes": ["note:_/agent/roles/Messenger.md"],
     "relay_config": "C:/Users/me/.config/claude-voice/config.toml",
 }
 
@@ -71,10 +71,10 @@ name = "a claude.ai chat"
 surface = "claude-ai"
 
 [[typical]]
-name = "a Claude Code worker in a repo"
+name = "a Claude Code digger in a repo"
 surface = "claude-code"
 folder = "D:/work/repo"
-role = "worker"
+role = "digger"
 """
 
 NOTES = {
@@ -91,13 +91,13 @@ NOTES = {
     "_/agent/Notes kept.md": "Kept.\n",
     "_/agent/Memory reference.md": (
         "Mirror.\n\n## Lines\n\n- At the start of every chat, read [[_/agent/Common-rules|Common-rules]].\n"),
-    "_/agent/roles/Worker.md": "Worker rules.\n",
-    "_/agent/roles/Coordinator.md": "Coordinator rules.\n",
-    "_/agent/roles/Relay.md": "Relay rules.\n",
+    "_/agent/roles/Digger.md": "Digger rules.\n",
+    "_/agent/roles/Chief.md": "Chief rules.\n",
+    "_/agent/roles/Messenger.md": "Messenger rules.\n",
     "_/agent/guides/coding-practices.md": "Code rules.\n",
     "_/agent/Where agent instructions go.md": (
         "## Checking a rule against agent paths\n\n1. A chat: memory, then Common-rules.\n"
-        "3. A worker: Common-rules, the hook, Worker.\n\n"
+        "3. A digger: Common-rules, the hook, Digger.\n\n"
         "The tools don't follow, by design: in a repo, anything beyond what Claude Code loads there. When one of "
         "these matters, point to it from a rule file the tools follow. [P277]\n"),
     "Notes/Some note.md": "Just a note.\n",
@@ -172,11 +172,11 @@ def test_agent_path_draws_a_path_with_texts_hashes_and_known(vault):
     first = path(PathStart(typical=2))
     assert first.error is None and first.machine == "PC" and first.snapshot_made == SNAPSHOT["made"]
     order = ids(first)
-    # What Claude Code loads, then the hook, then the role note it names for a worker only.
+    # What Claude Code loads, then the hook, then the role note it names for a digger only.
     assert order[:3] == ["file:C:/Users/me/.claude/CLAUDE.md", "file:D:/work/repo/CLAUDE.md",
                          "note:_/agent/Common-rules.md"]
     assert order[3] == "hook:SessionStart/area-start.py" and "hook:SessionStart/quiet.py" not in order
-    assert order[4] == "note:_/agent/roles/Worker.md" and "note:_/agent/roles/Coordinator.md" not in order
+    assert order[4] == "note:_/agent/roles/Digger.md" and "note:_/agent/roles/Chief.md" not in order
     # The repo's area, as open_area serves it, then what its rules point to.
     eng = drawn(PathStart(typical=2))
     work = [i for i in order if eng[i].stage == ap.WORK]
@@ -215,11 +215,11 @@ def test_agent_path_draws_a_path_with_texts_hashes_and_known(vault):
     gone = path(PathStart(typical=2), known={**known, "note:_/agent/Old rule.md": "0123456789ab"})
     assert gone.left_path == ["note:_/agent/Old rule.md"]
 
-    (vault / "_/agent/roles/Worker.md").write_text("Worker rules, changed.\n", encoding="utf-8")
+    (vault / "_/agent/roles/Digger.md").write_text("Digger rules, changed.\n", encoding="utf-8")
     changed = path(PathStart(typical=2), known=known)
-    worker = next(p for p in changed.pieces if p.id == "note:_/agent/roles/Worker.md")
-    assert worker.status == "changed" and worker.text == "Worker rules, changed.\n"
-    assert [p.id for p in changed.pieces if p.text is not None] == ["note:_/agent/roles/Worker.md"]
+    digger = next(p for p in changed.pieces if p.id == "note:_/agent/roles/Digger.md")
+    assert digger.status == "changed" and digger.text == "Digger rules, changed.\n"
+    assert [p.id for p in changed.pieces if p.text is not None] == ["note:_/agent/roles/Digger.md"]
 
 
 def test_a_claude_ai_chat_starts_from_memory_and_reads_what_its_lines_point_to(vault):
@@ -232,8 +232,8 @@ def test_a_claude_ai_chat_starts_from_memory_and_reads_what_its_lines_point_to(v
 
 
 def test_the_relay_role_adds_the_relays_notes(vault):
-    result = path(PathStart(surface="claude-ai", role="relay"))
-    assert "note:_/agent/roles/Relay.md" in ids(result)
+    result = path(PathStart(surface="claude-ai", role="messenger"))
+    assert "note:_/agent/roles/Messenger.md" in ids(result)
     assert not any("changed nothing" in n for n in result.notes or [])
 
 
@@ -243,9 +243,9 @@ def test_held_pieces_come_short(vault):
     again = path(PathStart(typical=2), known={p.id: p.hash for p in first.pieces})
     assert not again.pieces and again.waiting == 0 and again.left_path is None
     assert again.structure is None and any("comes only with a call without known" in n for n in again.notes)
-    reached = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Worker.md", None, None))
+    reached = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", None, None))
     held = {p.id: p.hash for p in reached.pieces}
-    again = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Worker.md", held, None))
+    again = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", held, None))
     assert reached.reached_by and again.reached_by is None and again.structure is None and not again.pieces
 
 
@@ -300,7 +300,7 @@ def test_a_hook_script_changed_since_the_snapshot_is_said(vault):
     changed = path(PathStart(typical=2))
     assert any(n.startswith(f"{script} changed since the snapshot") and "hook:SessionStart/area-start.py" in n
                and "agent-paths-snapshot.py run" in n and "ask the owner" in n for n in changed.notes)
-    reached = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Worker.md", None, None))
+    reached = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", None, None))
     assert any("changed since the snapshot" in n for n in reached.notes)
 
 
@@ -315,13 +315,13 @@ def test_user_rules_load_at_the_start_and_a_skipped_import_is_a_structural_fact(
         {"id": "file:D:/work/repo/CLAUDE.md", "exists": True,
          "arrives": "loaded at the start by Claude Code (D:/work/repo)"},
         {"id": "file:D:/work/repo/CLAUDE.fork.md", "exists": True, "arrives": "imported by file:D:/work/repo/CLAUDE.md"}]
-    skipped = [{"id": "note:_/agent/roles/Coordinator.md", "import": "@D:/vault/_/agent/roles/Coordinator.md",
+    skipped = [{"id": "note:_/agent/roles/Chief.md", "import": "@D:/vault/_/agent/roles/Chief.md",
                 "in": "file:D:/work/repo/CLAUDE.md", "why": "outside the session's folder"}]
     snap = {**SNAPSHOT, "format": 2, "folders": {
         "C:/Users/me": {"loads": loads[:2], "skipped_imports": [], "session_start": []},
         "D:/work/repo": {**SNAPSHOT["folders"]["D:/work/repo"], "loads": loads, "skipped_imports": skipped}},
         "files": {"file:D:/work/repo/CLAUDE.md": {"text": (
-            "Repo rules.\n@CLAUDE.fork.md\n@D:/vault/_/agent/roles/Coordinator.md\n")},
+            "Repo rules.\n@CLAUDE.fork.md\n@D:/vault/_/agent/roles/Chief.md\n")},
             "file:D:/work/repo/CLAUDE.fork.md": {"text": "Fork rules.\n"},
             "file:C:/Users/me/.claude/rules/mine.md": {"text": "My rules.\n"}}}
     (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps(snap), encoding="utf-8")
@@ -340,16 +340,16 @@ def test_user_rules_load_at_the_start_and_a_skipped_import_is_a_structural_fact(
     # The import in the folder loads; the one outside it is a fact, and the role note it names isn't loaded by it.
     assert by_id["file:D:/work/repo/CLAUDE.fork.md"].every_time == "imported by file:D:/work/repo/CLAUDE.md"
     assert first.structure.skipped_imports == [{
-        "from": "file:D:/work/repo/CLAUDE.md", "import": "@D:/vault/_/agent/roles/Coordinator.md",
-        "target": "note:_/agent/roles/Coordinator.md", "why": "outside the session's folder"}]
-    assert "note:_/agent/roles/Coordinator.md" not in by_id
+        "from": "file:D:/work/repo/CLAUDE.md", "import": "@D:/vault/_/agent/roles/Chief.md",
+        "target": "note:_/agent/roles/Chief.md", "why": "outside the session's folder"}]
+    assert "note:_/agent/roles/Chief.md" not in by_id
     # The home folder (a Claude Code start with no folder) gets the rules file too.
     home = path(PathStart(surface="claude-code"))
     assert ids(home)[0] == "file:C:/Users/me/.claude/rules/mine.md" and not home.structure.skipped_imports
     # A backward question carries the skipped import too.
-    reached = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Worker.md", None, None))
+    reached = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", None, None))
     assert reached.structure.skipped_imports and reached.structure.skipped_imports[0]["import"].endswith(
-        "Coordinator.md")
+        "Chief.md")
 
 
 def test_an_import_the_snapshot_warns_about_stays_on_the_path_and_its_warning_is_a_structural_fact(vault):
@@ -360,28 +360,28 @@ def test_an_import_the_snapshot_warns_about_stays_on_the_path_and_its_warning_is
     loads = [
         {"id": user, "exists": True, "arrives": "loaded at the start by Claude Code (user CLAUDE.md)"},
         {"id": "note:_/agent/Common-rules.md", "exists": True, "arrives": f"imported by {user}", "warning": warn},
-        {"id": "note:_/agent/roles/Worker.md", "exists": True, "arrives": f"imported by {user}", "warning": warn}]
+        {"id": "note:_/agent/roles/Digger.md", "exists": True, "arrives": f"imported by {user}", "warning": warn}]
     snap = {**SNAPSHOT, "format": 2, "folders": {
         "C:/Users/me": {"loads": loads, "skipped_imports": [], "session_start": []},
         "D:/work/repo": {**SNAPSHOT["folders"]["D:/work/repo"], "loads": loads, "skipped_imports": []}},
-        "files": {user: {"text": "@D:/vault/_/agent/Common-rules.md\n@D:/vault/_/agent/roles/Worker.md\n"}}}
+        "files": {user: {"text": "@D:/vault/_/agent/Common-rules.md\n@D:/vault/_/agent/roles/Digger.md\n"}}}
     (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps(snap), encoding="utf-8")
 
     home = path(PathStart(surface="claude-code"))
     assert home.error is None
-    assert ids(home)[:2] == [user, "note:_/agent/Common-rules.md"] and "note:_/agent/roles/Worker.md" in ids(home)
+    assert ids(home)[:2] == [user, "note:_/agent/Common-rules.md"] and "note:_/agent/roles/Digger.md" in ids(home)
     # The piece itself says it may not load, not only the structure.
     assert {p.id: p.every_time for p in home.pieces}["note:_/agent/Common-rules.md"] == (
         f"imported by {user} (may not load: {warn})")
     assert home.structure.import_warnings == [
         {"from": user, "import": "@D:/vault/_/agent/Common-rules.md", "target": "note:_/agent/Common-rules.md",
          "warning": warn},
-        {"from": user, "import": "@D:/vault/_/agent/roles/Worker.md", "target": "note:_/agent/roles/Worker.md",
+        {"from": user, "import": "@D:/vault/_/agent/roles/Digger.md", "target": "note:_/agent/roles/Digger.md",
          "warning": warn}]
     reached = asyncio.run(apt.agent_path_reached_by_impl("_/agent/Common-rules.md", None, None))
     # Each warned import once, however many of the paths reaching the place hold it.
     assert [w["target"] for w in reached.structure.import_warnings] == [
-        "note:_/agent/Common-rules.md", "note:_/agent/roles/Worker.md"]
+        "note:_/agent/Common-rules.md", "note:_/agent/roles/Digger.md"]
 
 
 def test_a_snapshot_in_an_unknown_format_is_left_out_with_a_note(vault):
@@ -391,11 +391,11 @@ def test_a_snapshot_in_an_unknown_format_is_left_out_with_a_note(vault):
 
 
 def test_a_role_that_picks_nothing_on_the_path_is_said(vault):
-    chat = path(PathStart(surface="claude-ai", role="coordinator"))
+    chat = path(PathStart(surface="claude-ai", role="chief"))
     assert ids(chat) == ids(path(PathStart(surface="claude-ai")))
-    assert "role: coordinator changed nothing, because no line on this path picks a role note." in chat.notes
-    worker = path(PathStart(surface="claude-code", folder="D:/work/repo", role="worker"))
-    assert not any("changed nothing" in n for n in worker.notes or [])
+    assert "role: chief changed nothing, because no line on this path picks a role note." in chat.notes
+    digger = path(PathStart(surface="claude-code", folder="D:/work/repo", role="digger"))
+    assert not any("changed nothing" in n for n in digger.notes or [])
 
 
 def test_a_folder_the_snapshot_does_not_hold_uses_the_one_above_and_says_so(vault):
@@ -418,35 +418,35 @@ def test_texts_past_the_budget_are_withheld_and_come_with_the_next_call(vault, m
 
 def test_a_text_no_result_can_carry_comes_in_parts_with_read_from(vault, monkeypatch):
     monkeypatch.setattr(apt, "PAGE_CHARS", 25_000)
-    long_text = "Worker rules, é. " * 2_000
-    (vault / "_/agent/roles/Worker.md").write_text(long_text, encoding="utf-8")
+    long_text = "Digger rules, é. " * 2_000
+    (vault / "_/agent/roles/Digger.md").write_text(long_text, encoding="utf-8")
     first = path(PathStart(typical=2))
-    worker = next(p for p in first.pieces if p.id == "note:_/agent/roles/Worker.md")
-    assert worker.text_in_parts is True and worker.text is None and not worker.text_withheld
+    digger = next(p for p in first.pieces if p.id == "note:_/agent/roles/Digger.md")
+    assert digger.text_in_parts is True and digger.text is None and not digger.text_withheld
     assert any("text_in_parts" in n and "read_from" in n for n in first.notes)
     # Holding every other text, the next call still doesn't promise it.
-    held = {p.id: p.hash for p in first.pieces if p.id != worker.id}
+    held = {p.id: p.hash for p in first.pieces if p.id != digger.id}
     again = path(PathStart(typical=2), known=held)
-    assert [p.id for p in again.pieces if p.status == "new"] == [worker.id]
+    assert [p.id for p in again.pieces if p.status == "new"] == [digger.id]
     assert not any("not in this result" in n for n in again.notes)
     # Part by part, each within the budget, until the whole text, whose hash is the piece's.
     got, offset, calls = "", 0, 0
     while offset is not None:
         part = asyncio.run(apt.agent_path_impl(PathStart(typical=2), None, None,
-                                               ReadFrom(id=worker.id, offset=offset)))
+                                               ReadFrom(id=digger.id, offset=offset)))
         assert part.error is None and len(part.model_dump_json()) <= 25_000
-        assert [p.id for p in part.pieces] == [worker.id] and part.structure is None
+        assert [p.id for p in part.pieces] == [digger.id] and part.structure is None
         (p,) = part.pieces
         assert p.text_offset == offset == len(got)
         got += p.text
         offset, calls = p.next_offset, calls + 1
-    assert got == long_text and ap.digest(got) == worker.hash and calls > 1
+    assert got == long_text and ap.digest(got) == digger.hash and calls > 1
     assert "last part" in part.notes[-1]
     # A piece not on the path, or an offset past the end, is refused.
     off = asyncio.run(apt.agent_path_impl(PathStart(typical=2), None, None, ReadFrom(id="note:Nope.md")))
     assert "not on this path" in off.error
     past = asyncio.run(apt.agent_path_impl(PathStart(typical=2), None, None,
-                                           ReadFrom(id=worker.id, offset=len(long_text) + 1)))
+                                           ReadFrom(id=digger.id, offset=len(long_text) + 1)))
     assert "past the end" in past.error
 
 
@@ -472,42 +472,42 @@ def test_agent_path_without_start_gives_the_overview(vault):
     assert [t.number for t in result.typical] == [1, 2]
     assert all(" pieces every time, plus up to " in t.every_time and t.every_time.endswith(" tool texts as tools are "
                "loaded") for t in result.typical)
-    worker = result.typical[1]
-    assert worker.pieces[0].startswith("1. file:C:/Users/me/.claude/CLAUDE.md")
+    digger = result.typical[1]
+    assert digger.pieces[0].startswith("1. file:C:/Users/me/.claude/CLAUDE.md")
     # The tool texts as one line, where they load: before the pieces waiting on a moment.
-    tools_at = next(i for i, line in enumerate(worker.pieces) if line.startswith(f"{i + 1}. tool:obsidian-mcp:*"))
-    assert "when: " not in worker.pieces[tools_at - 1] and "when: " in worker.pieces[-1]
-    assert any("when: Before working on one of the owner's areas" in line for line in worker.pieces)
+    tools_at = next(i for i, line in enumerate(digger.pieces) if line.startswith(f"{i + 1}. tool:obsidian-mcp:*"))
+    assert "when: " not in digger.pieces[tools_at - 1] and "when: " in digger.pieces[-1]
+    assert any("when: Before working on one of the owner's areas" in line for line in digger.pieces)
     # Nothing points to these on this vault (memory is read through its mirror's lines, not the note; Notes
     # kept is only mentioned).
     assert result.rule_files_no_path_reaches == [
         "note:_/agent/Memory reference.md", "note:_/agent/Notes kept.md",
-        "note:_/agent/Where agent instructions go.md", "note:_/agent/roles/Coordinator.md",
-        "note:_/agent/roles/Relay.md"]
+        "note:_/agent/Where agent instructions go.md", "note:_/agent/roles/Chief.md",
+        "note:_/agent/roles/Messenger.md"]
     assert result.pieces is None
     # What "no path reaches" means, against not_followed, is said in the result itself.
     assert any(n.startswith("No path reaches") and "`not_followed` is different" in n for n in result.notes)
     nowhere = asyncio.run(apt.agent_path_reached_by_impl("Notes/Nowhere.md", None, None))
     assert nowhere.matched_by.startswith("nothing") and any(n.startswith("No path reaches") for n in nowhere.notes)
-    reached = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Worker.md", None, None))
+    reached = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", None, None))
     assert not any(n.startswith("No path reaches") for n in reached.notes or [])
 
 
 def test_reached_by_names_the_agents_and_chains_reaching_a_place(vault):
-    result = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Worker.md", None, None))
+    result = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", None, None))
     assert result.error is None and result.matched_by == "the place itself"
     (hit,) = result.reached_by
-    # Grouped by run kind: the typical worker keeps its own name beside the per-folder runs.
-    assert hit["agents"] == ["a Claude Code worker in a repo", "a Claude Code worker in any related folder"]
-    assert hit["via"] == ["hook:SessionStart/area-start.py", "note:_/agent/roles/Worker.md"]
-    assert "note:_/agent/roles/Worker.md" in {p.id for p in result.pieces}
+    # Grouped by run kind: the typical digger keeps its own name beside the per-folder runs.
+    assert hit["agents"] == ["a Claude Code digger in a repo", "a Claude Code digger in any related folder"]
+    assert hit["via"] == ["hook:SessionStart/area-start.py", "note:_/agent/roles/Digger.md"]
+    assert "note:_/agent/roles/Digger.md" in {p.id for p in result.pieces}
 
     future = asyncio.run(apt.agent_path_reached_by_impl("Areas/Repo/Not yet.md", None, None))
     assert future.matched_by == "its area (Repo)" and future.reached_by
 
 
 def test_reached_by_refuses_an_unknown_machine(vault):
-    result = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Worker.md", None, "NOPE"))
+    result = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", None, "NOPE"))
     assert "No snapshot from the machine 'NOPE'" in result.error and "PC" in result.error
 
 
@@ -524,14 +524,14 @@ def test_between_rule_notes_only_the_conventions_pointer_shapes_are_followed(vau
     (vault / "_/agent/Common-rules.md").write_text(
         "Rules every agent follows.\n\n"
         "- When working on one of the owner's areas, read [[_/agent/Vault conventions|Vault conventions]].\n"
-        "> **While** the setup is on trial, read [[_/agent/roles/Coordinator]].\n"
+        "> **While** the setup is on trial, read [[_/agent/roles/Chief]].\n"
         "- [[_/agent/guides/coding-practices|coding-practices]]: any code work | see [[_/agent/Memory reference]].\n"
         "- **Landing.** When you merge, read [[_/agent/Where agent instructions go]].\n"
-        "- **Roles**: when in doubt, read [[_/agent/roles/Worker]].\n"
+        "- **Roles**: when in doubt, read [[_/agent/roles/Digger]].\n"
         "- Read [[_/agent/Notes kept]] first.\n"
-        "- Whenever stuck, read [[_/agent/roles/Relay]].\n"
+        "- Whenever stuck, read [[_/agent/roles/Messenger]].\n"
         "- See [[Areas/Repo/Repo#For agents|Repo's rules]].\n"
-        "- [[#Tasks]]: see [[_/agent/roles/Relay]].\n"
+        "- [[#Tasks]]: see [[_/agent/roles/Messenger]].\n"
         "- The index's shape, as code: `[[_/agent/Memory reference]]: when`.\n"
         "```\n[[_/agent/Memory reference]]\n```\n"
         "- Old copies sit beside it, such as `Reference/Old/KDO~20261022-153000.md`.\n"
@@ -541,22 +541,22 @@ def test_between_rule_notes_only_the_conventions_pointer_shapes_are_followed(vau
     result = path(PathStart(surface="claude-ai"))
     by_id = {p.id: p for p in result.pieces}
     assert moments(by_id["note:_/agent/Vault conventions.md"])[0] == "When working on one of the owner's areas"
-    coordinator = by_id["note:_/agent/roles/Coordinator.md"]
-    assert moments(coordinator)[0] == "While the setup is on trial" and always(coordinator)
+    chief = by_id["note:_/agent/roles/Chief.md"]
+    assert moments(chief)[0] == "While the setup is on trial" and always(chief)
     # The index's moment, cut at a table cell, for its leading link only.
     assert moments(by_id["note:_/agent/guides/coding-practices.md"])[0] == "any code work"
     # A bold title that is a sentence of its own: the next sentence opens the pointer.
     assert moments(by_id["note:_/agent/Where agent instructions go.md"])[0] == "When you merge"
     # A bold label in front, a bare "read", another opening word, a second link on an index line, a rule section's
     # link in no shape: mentions, not on the path (round 5: no longer listed). A link written as code isn't a link.
-    for gone in ("note:_/agent/roles/Worker.md", "note:_/agent/Notes kept.md", "note:_/agent/roles/Relay.md",
+    for gone in ("note:_/agent/roles/Digger.md", "note:_/agent/Notes kept.md", "note:_/agent/roles/Messenger.md",
                  "note:_/agent/Memory reference.md", "section:Areas/Repo/Repo.md#For agents"):
         assert gone not in by_id
     # A path to nothing is reported, but for a Syncthing version's name (outside the vault).
     assert {b["target"] for b in result.structure.broken_pointers} == {
         "_/agent/Renamed.md", "_/agent/Gone.md", "_/agent/Missing"}
     # A hook's message isn't written under the convention: its plain "Read the vault note …" still points.
-    assert "note:_/agent/roles/Worker.md" in ids(path(PathStart(typical=2)))
+    assert "note:_/agent/roles/Digger.md" in ids(path(PathStart(typical=2)))
 
 
 def test_a_backticked_path_naming_a_kind_of_note_reaches_every_match(vault):
@@ -603,7 +603,7 @@ def test_a_backticked_path_naming_a_kind_of_note_reaches_every_match(vault):
     assert reached.matched_by == "its rule sections (the note itself is on no path)"
     assert all(hit["via"][-1] == "section:Inbox/Inbox.md#For agents" for hit in reached.reached_by)
     assert {a for hit in reached.reached_by for a in hit["agents"]} >= {"a claude.ai chat",
-                                                                       "a Claude Code worker in a repo"}
+                                                                       "a Claude Code digger in a repo"}
     machine = asyncio.run(apt.agent_path_reached_by_impl("Reference/Servers/pi/pi.md", None, None))
     assert machine.reached_by and all(hit["via"][-1] == "note:Reference/Servers/pi/pi.md"
                                       for hit in machine.reached_by)
@@ -625,7 +625,7 @@ def test_what_hooks_say_at_other_events_is_on_claude_codes_paths(vault):
     when = "before a Bash command naming a rule note (refuses it)"
     snap = {**SNAPSHOT, "format": 2, "hook_messages": {
         "hook:PreToolUse/guard.py": {"event": "PreToolUse", "matcher": "Bash", "messages": [
-            {"when": when, "text": "Refused: use edit_note. Read the vault note D:\\vault\\_\\agent\\roles\\Relay.md.",
+            {"when": when, "text": "Refused: use edit_note. Read the vault note D:\\vault\\_\\agent\\roles\\Messenger.md.",
              "hash": "aaaaaaaaaaaa"},
             {"when": "before a direct edit (refuses it)", "text": "Refused, again.", "hash": "bbbbbbbbbbbb"}]},
         "hook:UserPromptSubmit/keep.py": {"event": "UserPromptSubmit", "matcher": "", "messages": None,
@@ -643,7 +643,7 @@ def test_what_hooks_say_at_other_events_is_on_claude_codes_paths(vault):
     assert guard.hash == ap.digest(guard.text) and "hook:PreToolUse/guard.py#2" in by_id
     assert not any(i.startswith(("hook:PostToolUse/", "hook:UserPromptSubmit/")) for i in by_id)
     # Not a rule file: what a message points to isn't followed from it.
-    assert "note:_/agent/roles/Relay.md" not in by_id
+    assert "note:_/agent/roles/Messenger.md" not in by_id
     nf = result.structure.not_followed
     assert not any(line.startswith("hook messages at other events") for line in nf)
     assert "what hook:UserPromptSubmit/keep.py says, because the script has no messages role" in nf
@@ -664,27 +664,27 @@ def test_the_voice_bridges_texts_reach_the_relay_and_the_sessions_on_the_bridge(
                                                                {"name": "guide", **entry("The guide tool.")}],
               "notes": [{"when": "under a message the relay sends into a session", **entry("[From the bridge]")},
                         {"when": "about once an hour", **entry("[Name check: <session name>]")}]}
-    started = STARTING_POINTS.replace('role = "worker"\n', 'started_by = "relay"\nrole = "worker"\n')
+    started = STARTING_POINTS.replace('role = "digger"\n', 'started_by = "messenger"\nrole = "digger"\n')
     (vault / ap.STARTING_POINTS_PATH).write_text(started + (
-        '\n[[typical]]\nname = "the voice relay"\nsurface = "claude-ai"\nextras = ["relay_notes"]\n'
+        '\n[[typical]]\nname = "the messenger"\nsurface = "claude-ai"\nextras = ["relay_notes"]\n'
         '\n[[typical]]\nname = "a session changing the rules"\nsurface = "claude-code"\nfolder = "D:/work/repo"\n'
-        'role = "worker"\n'), encoding="utf-8")
+        'role = "digger"\n'), encoding="utf-8")
     snap = {**SNAPSHOT, "format": 2, "bridge": bridge}
     (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps(snap), encoding="utf-8")
 
-    # The relay: the guide with its first bridge result, the rest when the tools load; no notes.
-    relay = {p.id: p for p in path(PathStart(typical=3)).pieces}
-    assert relay["guide:claude-voice"].every_time == "with the relay's first result from the bridge"
-    assert relay["tool:claude-voice:health"].every_time == ap.STAGE_NAMES[ap.TOOLS]
-    assert "instructions:claude-voice" in relay and not any(i.startswith("bridge:") for i in relay)
-    # A session the relay started: the guide when it first calls the bridge, the notes at their moments.
-    worker = path(PathStart(typical=2))
-    by_id = {p.id: p for p in worker.pieces}
+    # The messenger: the guide with its first bridge result, the rest when the tools load; no notes.
+    messenger = {p.id: p for p in path(PathStart(typical=3)).pieces}
+    assert messenger["guide:claude-voice"].every_time == "with the messenger's first result from the bridge"
+    assert messenger["tool:claude-voice:health"].every_time == ap.STAGE_NAMES[ap.TOOLS]
+    assert "instructions:claude-voice" in messenger and not any(i.startswith("bridge:") for i in messenger)
+    # A session the messenger started: the guide when it first calls the bridge, the notes at their moments.
+    digger = path(PathStart(typical=2))
+    by_id = {p.id: p for p in digger.pieces}
     assert moments(by_id["guide:claude-voice"]) == ["when it first calls the bridge"] and not always(by_id["guide:claude-voice"])
     note = by_id["bridge:claude-voice#2"]
     assert moments(note) == ["about once an hour"] and not always(note)
     assert drawn(PathStart(typical=2))[note.id].stage == ap.LATER
-    assert not any("voice bridge" in line for line in worker.structure.not_followed)
+    assert not any("voice bridge" in line for line in digger.structure.not_followed)
     # A session the bridge didn't start: no bridge. A claude.ai chat has it among its connectors: the guide when
     # it first calls the bridge, the tools when they load, no notes (those come under relayed messages).
     assert not any("claude-voice" in i for i in ids(path(PathStart(typical=4))))
@@ -693,10 +693,10 @@ def test_the_voice_bridges_texts_reach_the_relay_and_the_sessions_on_the_bridge(
     assert "tool:claude-voice:health" in chat and not any(i.startswith("bridge:") for i in chat)
     # The overview folds each server's tool texts into one line.
     over = path()
-    relay_lines = next(t for t in over.typical if t.number == 3).pieces
-    assert any(line.split(". ", 1)[1].startswith("tool:claude-voice:* (3 texts") for line in relay_lines)
+    messenger_lines = next(t for t in over.typical if t.number == 3).pieces
+    assert any(line.split(". ", 1)[1].startswith("tool:claude-voice:* (3 texts") for line in messenger_lines)
     reached = asyncio.run(apt.agent_path_reached_by_impl("bridge:claude-voice", None, None))
-    assert {a for hit in reached.reached_by for a in hit["agents"]} == {"a Claude Code worker in a repo"}
+    assert {a for hit in reached.reached_by for a in hit["agents"]} == {"a Claude Code digger in a repo"}
 
     # The command failed on the PC, or the bridge isn't there: said, never guessed.
     for value, said in (({"command": "claude-voice texts", "error": "exit 1"}, "`claude-voice texts` failed on PC (exit 1)"),
@@ -721,25 +721,25 @@ def test_what_comes_with_the_bridges_guide_besides_it_is_placed_where_it_arrives
               "relay": {"guide_note": entry("No need to call guide.", note_when),
                         "opening": entry("The owner's notes for you as the relay.", "before the owner's notes"),
                         "unread": entry("The bridge couldn't read this note (<path>).", unread_when)}}
-    started = STARTING_POINTS.replace('role = "worker"\n', 'started_by = "relay"\nrole = "worker"\n')
+    started = STARTING_POINTS.replace('role = "digger"\n', 'started_by = "messenger"\nrole = "digger"\n')
     (vault / ap.STARTING_POINTS_PATH).write_text(started + (
-        '\n[[typical]]\nname = "the voice relay"\nsurface = "claude-ai"\nextras = ["relay_notes"]\n'), encoding="utf-8")
+        '\n[[typical]]\nname = "the messenger"\nsurface = "claude-ai"\nextras = ["relay_notes"]\n'), encoding="utf-8")
     snap = {**SNAPSHOT, "format": 2, "bridge": bridge}
     (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps(snap), encoding="utf-8")
 
-    # The relay: the opening before its notes, always; the note on the guide and the unread line at their moments.
-    relay = path(PathStart(typical=3))
-    by_id = {p.id: p for p in relay.pieces}
-    order = [p.id for p in relay.pieces]
+    # The messenger: the opening before its notes, always; the note on the guide and the unread line at their moments.
+    messenger = path(PathStart(typical=3))
+    by_id = {p.id: p for p in messenger.pieces}
+    order = [p.id for p in messenger.pieces]
     opening = by_id["bridge:claude-voice#opening"]
     eng = drawn(PathStart(typical=3))
     assert eng[opening.id].stage == ap.BRIDGE and always(opening)
-    assert order.index("bridge:claude-voice#opening") < order.index("note:_/agent/roles/Relay.md")
+    assert order.index("bridge:claude-voice#opening") < order.index("note:_/agent/roles/Messenger.md")
     for pid, when in (("bridge:claude-voice#guide_note", note_when), ("bridge:claude-voice#unread", unread_when)):
         assert eng[pid].stage == ap.BRIDGE and not always(by_id[pid])
         assert moments(by_id[pid]) == [when]
     # A session on the bridge and a claude.ai chat: the note on the guide waits on its moment, as the guide does;
-    # the relay's own texts aren't theirs.
+    # the messenger's own texts aren't theirs.
     for n in (2, 1):
         mine = {p.id: p for p in path(PathStart(typical=n)).pieces}
         assert moments(mine["bridge:claude-voice#guide_note"]) == [note_when]
@@ -748,8 +748,8 @@ def test_what_comes_with_the_bridges_guide_besides_it_is_placed_where_it_arrives
         assert "bridge:claude-voice#opening" not in mine and "bridge:claude-voice#unread" not in mine
     # The backward question finds each one by its id.
     reached = asyncio.run(apt.agent_path_reached_by_impl("bridge:claude-voice#opening", None, None))
-    assert {a for hit in reached.reached_by for a in hit["agents"]} == {"the voice relay"}
-    # Without relay notes, no opening and no unread line; a snapshot without `relay` gives none of the three.
+    assert {a for hit in reached.reached_by for a in hit["agents"]} == {"the messenger"}
+    # Without relay notes, no opening and no unread line; a snapshot without `messenger` gives none of the three.
     (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps({**snap, "relay_notes": []}), encoding="utf-8")
     assert not {"bridge:claude-voice#opening", "bridge:claude-voice#unread"} & set(ids(path(PathStart(typical=3))))
     old = {**snap, "bridge": {k: v for k, v in bridge.items() if k != "relay"}}
@@ -904,7 +904,7 @@ def test_a_change_since_the_map_is_weighed_by_what_it_could_reach(drawing):
     common = drawing / "_/agent/Common-rules.md"
     common.write_text(common.read_text(encoding="utf-8") + "- When alone, read [[_/agent/Orphan]].\n",
                       encoding="utf-8")
-    assert reached("_/agent/roles/Worker.md", ["note:_/agent/roles/Worker.md"]) == {"note:_/agent/roles/Worker.md"}
+    assert reached("_/agent/roles/Digger.md", ["note:_/agent/roles/Digger.md"]) == {"note:_/agent/roles/Digger.md"}
     with pytest.raises(apt.ReachUnknown, match="being drawn again"):
         reached("_/agent/Orphan.md", ["note:_/agent/Orphan.md"])
     # Drawn again, the map has it.
@@ -1197,7 +1197,7 @@ def test_work_area_takes_the_slug_or_tag_open_area_takes(vault):
 
 
 def test_a_folder_the_snapshot_holds_nothing_of_still_loads_what_every_folder_loads(vault):
-    result = path(PathStart(surface="claude-code", folder="Z:/elsewhere", role="worker"))
+    result = path(PathStart(surface="claude-code", folder="Z:/elsewhere", role="digger"))
     order = ids(result)
     assert order[:2] == ["file:C:/Users/me/.claude/CLAUDE.md", "note:_/agent/Common-rules.md"]
     # The hooks are the user's: they run there too (`test_a_start_in_a_folder_the_snapshot_doesnt_hold_...`).
@@ -1206,7 +1206,7 @@ def test_a_folder_the_snapshot_holds_nothing_of_still_loads_what_every_folder_lo
 
 
 def test_known_is_kept_by_piece_id_not_by_text(vault):
-    # Two pieces with the same text, both on the worker's path: holding one doesn't hold the other.
+    # Two pieces with the same text, both on the digger's path: holding one doesn't hold the other.
     _write(vault, "_/agent/guides/coding-practices.md", NOTES["_/agent/Vault conventions.md"])
     first = path(PathStart(typical=2))
     by_id = {p.id: p for p in first.pieces}
@@ -1222,38 +1222,38 @@ def test_known_is_kept_by_piece_id_not_by_text(vault):
 def test_without_a_role_each_role_note_waits_on_its_role(vault):
     result = path(PathStart(surface="claude-code", folder="D:/work/repo"))
     by_id = {p.id: p for p in result.pieces}
-    worker, coordinator = by_id["note:_/agent/roles/Worker.md"], by_id["note:_/agent/roles/Coordinator.md"]
-    assert not always(worker) and moments(worker) == ["if its role is Worker"]
-    assert not always(coordinator) and moments(coordinator) == ["if its role is Coordinator"]
+    digger, chief = by_id["note:_/agent/roles/Digger.md"], by_id["note:_/agent/roles/Chief.md"]
+    assert not always(digger) and moments(digger) == ["if its role is Digger"]
+    assert not always(chief) and moments(chief) == ["if its role is Chief"]
     assert any(n.startswith("No role was given") for n in result.notes)
-    picked = path(PathStart(surface="claude-code", folder="D:/work/repo", role="worker"))
-    assert always({p.id: p for p in picked.pieces}["note:_/agent/roles/Worker.md"])
+    picked = path(PathStart(surface="claude-code", folder="D:/work/repo", role="digger"))
+    assert always({p.id: p for p in picked.pieces}["note:_/agent/roles/Digger.md"])
     assert not any(n.startswith("No role was given") for n in picked.notes or [])
 
 
 def test_the_arborist_role_picks_its_own_note_from_the_hooks_line(vault):
-    # The hook's line since 2026-11-21 names three role notes (P328): the Arborist picks its own, like the Coordinator.
-    _write(vault, "_/agent/roles/Arborist.md", "Arborist rules.\n")
+    # The hook's line since 2026-11-21 names three role notes (P328): the shaman picks its own, like the chief.
+    _write(vault, "_/agent/roles/Shaman.md", "Shaman rules.\n")
     folders = json.loads(json.dumps(SNAPSHOT["folders"]))
     folders["D:/work/repo"]["session_start"][0]["text"] = (
-        "You work in the owner's setup. Read the vault note D:\\vault\\_\\agent\\roles\\Worker.md and follow it; if "
-        "you are the Coordinator, read your own role note, D:\\vault\\_\\agent\\roles\\Coordinator.md, instead; if you "
-        "are the Arborist, read yours, D:\\vault\\_\\agent\\roles\\Arborist.md, instead.")
+        "You work in the owner's setup. Read the vault note D:\\vault\\_\\agent\\roles\\Digger.md and follow it; if "
+        "you are the chief, read your own role note, D:\\vault\\_\\agent\\roles\\Chief.md, instead; if you "
+        "are the shaman, read yours, D:\\vault\\_\\agent\\roles\\Shaman.md, instead.")
     _snapshot(vault, folders=folders)
     (vault / ap.STARTING_POINTS_PATH).write_text(STARTING_POINTS + (
-        '\n[[typical]]\nname = "the Arborist"\nsurface = "claude-code"\nfolder = "D:/work/repo"\n'
-        'started_by = "coordinator"\nrole = "arborist"\n'), encoding="utf-8")
-    arborist = {p.id: p for p in path(PathStart(typical=3)).pieces}
-    assert always(arborist["note:_/agent/roles/Arborist.md"])
-    assert "note:_/agent/roles/Worker.md" not in arborist and "note:_/agent/roles/Coordinator.md" not in arborist
-    assert ids(path(PathStart(surface="claude-code", folder="D:/work/repo", role="arborist"))).count(
-        "note:_/agent/roles/Arborist.md") == 1
-    worker = {p.id: p for p in path(PathStart(typical=2)).pieces}
-    assert always(worker["note:_/agent/roles/Worker.md"]) and "note:_/agent/roles/Arborist.md" not in worker
+        '\n[[typical]]\nname = "the shaman"\nsurface = "claude-code"\nfolder = "D:/work/repo"\n'
+        'started_by = "chief"\nrole = "shaman"\n'), encoding="utf-8")
+    shaman = {p.id: p for p in path(PathStart(typical=3)).pieces}
+    assert always(shaman["note:_/agent/roles/Shaman.md"])
+    assert "note:_/agent/roles/Digger.md" not in shaman and "note:_/agent/roles/Chief.md" not in shaman
+    assert ids(path(PathStart(surface="claude-code", folder="D:/work/repo", role="shaman"))).count(
+        "note:_/agent/roles/Shaman.md") == 1
+    digger = {p.id: p for p in path(PathStart(typical=2)).pieces}
+    assert always(digger["note:_/agent/roles/Digger.md"]) and "note:_/agent/roles/Shaman.md" not in digger
     unpicked = {p.id: p for p in path(PathStart(surface="claude-code", folder="D:/work/repo")).pieces}
-    assert moments(unpicked["note:_/agent/roles/Arborist.md"]) == ["if its role is Arborist"]
-    (hit,) = reached_by("_/agent/roles/Arborist.md").reached_by
-    assert "the Arborist" in hit["agents"]
+    assert moments(unpicked["note:_/agent/roles/Shaman.md"]) == ["if its role is Shaman"]
+    (hit,) = reached_by("_/agent/roles/Shaman.md").reached_by
+    assert "the shaman" in hit["agents"]
 
 
 def test_a_note_read_as_soon_as_a_waiting_piece_points_to_it_waits_on_that_moment(vault):
@@ -1290,7 +1290,7 @@ def test_a_hook_message_holding_a_rule_sections_lines_brings_that_section_at_the
 
 
 def test_a_backward_question_with_known_says_how_to_get_who_reaches_the_place(vault):
-    again = reached_by("_/agent/roles/Worker.md", known={"note:_/agent/roles/Worker.md": "0123456789ab"})
+    again = reached_by("_/agent/roles/Digger.md", known={"note:_/agent/roles/Digger.md": "0123456789ab"})
     assert again.reached_by is None
     assert any("call once without it if you haven't had them" in n for n in again.notes)
 
@@ -1311,8 +1311,8 @@ def test_memorys_mirrored_lines_are_followed_only_where_memory_loads(vault):
     _write(vault, "_/agent/Memory reference.md", NOTES["_/agent/Memory reference.md"]
            + "- At the start of every chat, read [[_/agent/Chat only]].\n")
     _write(vault, "_/agent/Chat only.md", "For chats.\n")
-    worker = ids(path(PathStart(typical=2)))
-    assert "note:_/agent/Memory reference.md" in worker and "note:_/agent/Chat only.md" not in worker
+    digger = ids(path(PathStart(typical=2)))
+    assert "note:_/agent/Memory reference.md" in digger and "note:_/agent/Chat only.md" not in digger
     assert "note:_/agent/Chat only.md" in ids(path(PathStart(surface="claude-ai")))
 
 
@@ -1439,16 +1439,16 @@ def test_whether_a_moment_stands_alone():
 
 def test_a_pointer_in_a_waiting_note_leads_with_that_notes_moment(vault):
     # "At the start" in a note read only "When in voice" holds from when the note is read: its moment is the
-    # voice line's, through the Relay note (test bench, 2026-11-19: it showed "At the start" alone).
+    # voice line's, through the Messenger note (test bench, 2026-11-19: it showed "At the start" alone).
     _write(vault, "_/agent/Common-rules.md", NOTES["_/agent/Common-rules.md"]
-           + "- When in voice, read [[_/agent/roles/Relay]].\n")
-    _write(vault, "_/agent/roles/Relay.md", "Relay rules.\n\n- At the start, read [[_/agent/Notes kept]].\n")
+           + "- When in voice, read [[_/agent/roles/Messenger]].\n")
+    _write(vault, "_/agent/roles/Messenger.md", "Messenger rules.\n\n- At the start, read [[_/agent/Notes kept]].\n")
     kept = {p.id: p for p in path(PathStart(surface="claude-ai")).pieces}["note:_/agent/Notes kept.md"]
     assert not always(kept) and moments(kept) == ["When in voice"]
-    assert [x.piece for x in kept.lines] == ["note:_/agent/roles/Relay.md"]
+    assert [x.piece for x in kept.lines] == ["note:_/agent/roles/Messenger.md"]
     eng = drawn(PathStart(surface="claude-ai"))["note:_/agent/Notes kept.md"]
     assert eng.moments[0]["piece"] == "note:_/agent/Common-rules.md"
-    assert eng.moments[0]["through"] == ["note:_/agent/roles/Relay.md"]
+    assert eng.moments[0]["through"] == ["note:_/agent/roles/Messenger.md"]
     over = path()
     assert any("note:_/agent/Notes kept.md" in line and "when: When in voice" in line for line in over.typical[0].pieces)
 
@@ -1495,13 +1495,13 @@ def test_a_start_in_a_folder_the_snapshot_doesnt_hold_still_gets_the_session_sta
     folders["D:/work/repo"]["session_start"][0]["text"] = (
         everywhere + "\n\nThis session runs in D:\\work\\repo, outside the vault: open_area on D:\\work\\repo.")
     _snapshot(vault, folders=folders)
-    result = path(PathStart(surface="claude-code", folder="D:/work/elsewhere", role="worker"))
+    result = path(PathStart(surface="claude-code", folder="D:/work/elsewhere", role="digger"))
     by_id = {p.id: p for p in result.pieces}
     hook = by_id["hook:SessionStart/area-start.py"]
     # The hooks are the user's, so they run in every folder; the folder's own part, with this folder's path.
     assert hook.text == everywhere + "\n\nThis session runs in D:\\work\\elsewhere, outside the vault: open_area on D:\\work\\elsewhere."
     assert "in D:/work/repo, with this folder's path" in hook.every_time
-    assert always(by_id["note:_/agent/roles/Worker.md"])
+    assert always(by_id["note:_/agent/roles/Digger.md"])
     # A start folder no area lists is said as the start's, not as a work.area naming nothing.
     assert {"from": ["start.folder"], "target": "D:/work/elsewhere",
             "via": f"no area in {ap.AREAS_NOTE} lists it"} in result.structure.broken_pointers
@@ -1514,7 +1514,7 @@ def test_a_worktree_start_loads_its_repos_own_claude_md_not_those_above_it(vault
                                                 "arrives": "loaded at the start by Claude Code (D:/work)"})
     _snapshot(vault, folders=folders, files={**SNAPSHOT["files"], "file:D:/work/CLAUDE.md": {"text": "Work.\n"}})
     assert "file:D:/work/CLAUDE.md" in ids(path(PathStart(typical=2)))
-    tree = path(PathStart(surface="claude-code", folder="D:/work/repo/.claude/worktrees/fix", role="worker"))
+    tree = path(PathStart(surface="claude-code", folder="D:/work/repo/.claude/worktrees/fix", role="digger"))
     order = ids(tree)
     assert "file:D:/work/repo/CLAUDE.md" in order and "file:D:/work/CLAUDE.md" not in order
     assert "hook:SessionStart/area-start.py" in order
@@ -1525,15 +1525,15 @@ def test_a_worktree_start_loads_its_repos_own_claude_md_not_those_above_it(vault
 
 
 def test_reached_by_gives_texts_up_to_the_place_and_every_other_piece_as_a_line(vault):
-    result = reached_by("_/agent/roles/Worker.md")
+    result = reached_by("_/agent/roles/Digger.md")
     (hit,) = result.reached_by
-    assert hit["via"] == ["hook:SessionStart/area-start.py", "note:_/agent/roles/Worker.md"]
+    assert hit["via"] == ["hook:SessionStart/area-start.py", "note:_/agent/roles/Digger.md"]
     assert hit["pointed_to_by"] == ["hook:SessionStart/area-start.py"]
     with_text = ids(result)
     # The chain, the place included, and the start pieces its agents share, in arrival order, with their texts.
     assert with_text[:3] == ["file:C:/Users/me/.claude/CLAUDE.md", "file:D:/work/repo/CLAUDE.md",
                              "note:_/agent/Common-rules.md"]
-    assert {"hook:SessionStart/area-start.py", "note:_/agent/roles/Worker.md"} <= set(with_text)
+    assert {"hook:SessionStart/area-start.py", "note:_/agent/roles/Digger.md"} <= set(with_text)
     assert all(p.text is not None for p in result.pieces)
     # Every other piece on the path, one line each; the tool texts as one line per server.
     assert "note:_/agent/Vault conventions.md" not in with_text
@@ -1544,19 +1544,19 @@ def test_reached_by_gives_texts_up_to_the_place_and_every_other_piece_as_a_line(
     assert any(n.startswith("other_pieces: every other piece on those paths") and "read_from={id, offset: 0}" in n
                for n in result.notes)
     # Any piece on those paths can be read, not only those listed with their text.
-    part = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Worker.md", None, None,
+    part = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", None, None,
                                                        ReadFrom(id="note:_/agent/Vault conventions.md")))
     assert [p.id for p in part.pieces] == ["note:_/agent/Vault conventions.md"]
     assert part.pieces[0].text == NOTES["_/agent/Vault conventions.md"]
     # With known, the lines came with the first call, as the structure did.
-    again = reached_by("_/agent/roles/Worker.md", known={p.id: p.hash for p in result.pieces})
+    again = reached_by("_/agent/roles/Digger.md", known={p.id: p.hash for p in result.pieces})
     assert again.other_pieces is None and again.structure is None and not again.pieces
 
 
 def test_read_from_on_a_servers_tool_line_gives_its_texts_whole_page_by_page(vault, monkeypatch):
     # Agent paths, 2026-11-20: read_from refused the `tool:<server>:*` id the line showed, and the line named none
     # of its members.
-    place = "_/agent/roles/Worker.md"
+    place = "_/agent/roles/Digger.md"
     result = reached_by(place)
     (line,) = [x for x in result.other_pieces if x.startswith("tool:obsidian-mcp:* (")]
     count = int(line.split("(")[1].split(" ")[0])
@@ -1615,7 +1615,7 @@ def test_a_whole_drawing_says_why(vault):
     (k,) = apt._KEPT.values()
     assert k.cause == "changed: Areas/Areas.md" and k.reach_map().cause == k.cause
     # An update draws only what changed, and has no cause to give.
-    _write(vault, "_/agent/roles/Worker.md", "Worker rules, again.\n")
+    _write(vault, "_/agent/roles/Digger.md", "Digger rules, again.\n")
     path(PathStart(typical=2))
     (k,) = apt._KEPT.values()
     assert k.cause == "" and k.redrawn < len(k.runs)
@@ -1663,12 +1663,12 @@ def test_a_piece_with_another_text_on_another_path_is_a_line_of_its_own(vault):
     folders["D:/work/other"] = other
     _snapshot(vault, folders=folders)
     _write(vault, "Areas/Areas.md", NOTES["Areas/Areas.md"].replace("` | [[", "`; `D:/work/other` | [["))
-    result = reached_by("_/agent/roles/Worker.md")
+    result = reached_by("_/agent/roles/Digger.md")
     hook = next(p for p in result.pieces if p.id == "hook:SessionStart/area-start.py")
     assert "another folder" not in hook.text
     lines = [line for line in result.other_pieces if line.startswith("hook:SessionStart/area-start.py  ")]
     assert lines == [("hook:SessionStart/area-start.py  1 other version of its text, on the paths of a Claude Code "
-                      "worker in D:/work/other")]
+                      "digger in D:/work/other")]
     assert any(n.startswith("Some pieces have another text on other paths") for n in result.notes)
 
 
@@ -1696,9 +1696,9 @@ def test_a_moment_is_the_pointers_whole_condition():
 
 def test_a_long_line_is_cut_around_its_pointer():
     line = ("Background on many things. " * 12 + "When relaying through the voice bridge, it also follows "
-            "[[_/agent/roles/Relay|Relay]], which the bridge hands it. " + "More words. " * 30)
-    out = apt._window(line, "When relaying through the voice bridge", "note:_/agent/roles/Relay.md")
-    assert out.startswith("…When relaying through the voice bridge") and "[[_/agent/roles/Relay|Relay]]" in out
+            "[[_/agent/roles/Messenger|Messenger]], which the bridge hands it. " + "More words. " * 30)
+    out = apt._window(line, "When relaying through the voice bridge", "note:_/agent/roles/Messenger.md")
+    assert out.startswith("…When relaying through the voice bridge") and "[[_/agent/roles/Messenger|Messenger]]" in out
     assert len(out) <= apt._VIA_MAX + 130
     far = "When it rains, " + "words " * 80 + "read [[Far note]] then."
     out = apt._window(far, "When it rains", "note:Far note.md")
@@ -1711,8 +1711,8 @@ def test_the_arrival_that_places_a_piece_comes_first(vault):
     first = rules.lines[0]
     assert (first.when, first.piece) == ("when the area is opened", "tool:obsidian-mcp:open_area")
     # A line with no moment of its own (a hook's "read …") holds whenever its piece is read: no `when`.
-    worker = by_id["note:_/agent/roles/Worker.md"]
-    assert worker.lines[0].piece == "hook:SessionStart/area-start.py" and worker.lines[0].when is None
+    digger = by_id["note:_/agent/roles/Digger.md"]
+    assert digger.lines[0].piece == "hook:SessionStart/area-start.py" and digger.lines[0].when is None
 
 
 def test_a_line_in_a_waiting_piece_says_after_which_moment(vault):
@@ -1785,23 +1785,23 @@ def test_a_backward_question_fills_its_page_from_the_place_out(vault):
 
 
 def test_a_section_place_gives_the_section_as_the_place_and_its_note_as_a_line(vault):
-    _write(vault, "_/agent/roles/Worker.md",
-           "Worker rules.\n\n## Landing\n\nAsk first.\n\n### Detail\n\nMore.\n\n## Other\n\nElse.\n")
-    result = reached_by("_/agent/roles/Worker.md#Landing")
+    _write(vault, "_/agent/roles/Digger.md",
+           "Digger rules.\n\n## Landing\n\nAsk first.\n\n### Detail\n\nMore.\n\n## Other\n\nElse.\n")
+    result = reached_by("_/agent/roles/Digger.md#Landing")
     assert result.matched_by.startswith("its note (it holds that section): the section is the place")
     by_id = {p.id: p for p in result.pieces}
-    part = by_id["section:_/agent/roles/Worker.md#Landing"]
+    part = by_id["section:_/agent/roles/Digger.md#Landing"]
     # The section, to the next heading of its level, at any level.
     assert part.text == "## Landing\n\nAsk first.\n\n### Detail\n\nMore.\n"
-    assert part.hash == ap.digest(part.text) and part.every_time.startswith("in note:_/agent/roles/Worker.md, which is ")
-    assert "note:_/agent/roles/Worker.md" not in by_id
-    (line,) = [x for x in result.other_pieces if x.startswith("note:_/agent/roles/Worker.md  ")]
+    assert part.hash == ap.digest(part.text) and part.every_time.startswith("in note:_/agent/roles/Digger.md, which is ")
+    assert "note:_/agent/roles/Digger.md" not in by_id
+    (line,) = [x for x in result.other_pieces if x.startswith("note:_/agent/roles/Digger.md  ")]
     assert line.endswith("(the place's note, whose section the place is, given in pieces)")
-    whole = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Worker.md#Landing", None, None,
-                                                        ReadFrom(id="note:_/agent/roles/Worker.md")))
-    assert whole.pieces[0].text.startswith("Worker rules.")
+    whole = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md#Landing", None, None,
+                                                        ReadFrom(id="note:_/agent/roles/Digger.md")))
+    assert whole.pieces[0].text.startswith("Digger rules.")
     # A heading not in the note yet: the whole note, as before.
-    assert "note:_/agent/roles/Worker.md" in ids(reached_by("_/agent/roles/Worker.md#Not yet"))
+    assert "note:_/agent/roles/Digger.md" in ids(reached_by("_/agent/roles/Digger.md#Not yet"))
     assert ap.heading_section("# A\n\n## B\n\nb\n\n# C\n", "B") == "## B\n\nb\n"
     assert ap.heading_section("```\n## B\n```\n", "B") is None
 
@@ -1867,9 +1867,9 @@ def test_pointers_alike_but_for_where_they_come_from_are_one_entry():
         "first", ("These areas' main notes have no `## For agents`, so open_area serves none and nothing is left out: "
                   "Dog, Mail"), "last"]
     assert ap.folded_not_followed(none[:1]) == none[:1]
-    assert apt._who(["a Claude Code worker in A", "the Coordinator", "a Claude Code worker in B",
+    assert apt._who(["a Claude Code digger in A", "the chief", "a Claude Code digger in B",
                      "a claude.ai chat working on X"]) == (
-        "Claude Code workers in A, B; the Coordinator; a claude.ai chat working on X")
+        "Claude Code diggers in A, B; the chief; a claude.ai chat working on X")
 
 
 def test_one_note_says_which_structure_lists_are_cut():

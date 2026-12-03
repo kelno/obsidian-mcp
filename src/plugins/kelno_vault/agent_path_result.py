@@ -21,14 +21,13 @@ class PathStart(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     typical: int | None = Field(default=None, description=(
-        "A typical agent by number, given alone: 1 a claude.ai chat, 2 the voice relay passing on a request, 3 a "
-        "Claude Code worker in a repo, 4 a Claude Code worker in the vault, 5 the Coordinator, 6 the "
-        "Arborist."))
+        "A typical agent by number, given alone: 1 a claude.ai chat, 2 the messenger passing on a request, 3 a "
+        "Claude Code digger in a repo, 4 a Claude Code digger in the vault, 5 the chief, 6 the shaman."))
     surface: Literal["claude-code", "claude-ai"] | None = Field(default=None, description=(
-        "claude-ai includes the voice relay."))
+        "claude-ai includes the messenger."))
     folder: str | None = Field(default=None, description="Claude Code's start folder on the PC, home by default.")
-    started_by: Literal["owner", "relay", "coordinator"] | None = None
-    role: Literal["worker", "coordinator", "arborist", "relay"] | None = Field(default=None, description=(
+    started_by: Literal["owner", "messenger", "chief"] | None = None
+    role: Literal["digger", "chief", "shaman", "messenger"] | None = Field(default=None, description=(
         "Picks its role note."))
     machine: str | None = Field(default=None, description="The PC whose snapshot to use, the latest by default.")
 
@@ -159,7 +158,7 @@ class AgentPathResult(_OmitNone):
     structure: PathStructure | None = None
     #: Without `start`: the typical agents side by side, then facts over every area.
     typical: list[TypicalPath] | None = None
-    #: Rule files no path reaches (the typical agents, a chat on each area, a worker in each related folder).
+    #: Rule files no path reaches (the typical agents, a chat on each area, a digger in each related folder).
     rule_files_no_path_reaches: list[str] | None = None
     #: Facts over every run, each pointer once.
     across_every_area: PathStructure | None = None
@@ -176,7 +175,7 @@ class ReachedByResult(_OmitNone):
     matched_by: str | None = None
     #: Each group of agents (`group`, numbered) with the chain that brings it there (`via`) and every piece on
     #: those agents' paths pointing to the place (`pointed_to_by`); "a claude.ai chat working on any area" or "a
-    #: Claude Code worker in any related folder" when every one reaches it the same way.
+    #: Claude Code digger in any related folder" when every one reaches it the same way.
     reached_by: list[dict] | None = None
     machine: str | None = None
     snapshot_made: str | None = None
