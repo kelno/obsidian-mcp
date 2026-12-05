@@ -148,7 +148,7 @@ async def test_a_note_a_plugin_marks_comes_whole_and_the_others_give_up_their_sh
     assert len(other.content) == 300 and other.truncated is True
     assert "A rule note" not in other.notice      # an unmarked note's notice is the core's own
     # It says why it was cut, naming the notes it gave its room to, ahead of how to go on.
-    assert other.notice.startswith("This note was cut to leave room for the notes this call returns whole (`rules.md`)")
+    assert other.notice.startswith("This note was cut to leave room for the notes this call is asked to return whole (`rules.md`)")
     assert "not an error" in other.notice and 'read_note(path="other.md", offset=300)' in other.notice
 
 

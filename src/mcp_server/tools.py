@@ -2824,7 +2824,7 @@ def _gave_way_line(kept_paths: list[str]) -> str:
     """Why a note `read_notes` didn't keep whole was cut: it gave its room to the ones it did."""
     names = ", ".join(f"`{_bounded(p, _NOTICE_SELECTOR_MAX)}`" for p in kept_paths)
     return (
-        f"This note was cut to leave room for the notes this call returns whole ({names}), "
+        f"This note was cut to leave room for the notes this call is asked to return whole ({names}), "
         "because the notes of one call share one response, and those come first. This is expected, "
         "not an error; read the rest with `read_note`, as below."
     )

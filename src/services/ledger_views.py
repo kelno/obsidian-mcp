@@ -368,7 +368,7 @@ async def read_digest(session: AsyncSession, uid: int | None, slug: str, *, with
     if not_shown:
         md += ["", f"{not_shown} more line(s) not shown, to keep this answer within the response cap."]
     if review:
-        md += ["", f"{len(review)} line(s) are under review, and whoever changed the entry they cite checks each one "
+        md += ["", f"{len(review)} {'line is' if len(review) == 1 else 'lines are'} under review, and whoever changed the entry they cite checks each one "
                    "(with ledger_digest_edit's replace or resolve)."]
     result = {"slug": digest.slug, "title": digest.title, "layout": digest.layout, "markdown": "\n".join(md),
               "lines_under_review": len(review), "lines_not_shown": not_shown or None}

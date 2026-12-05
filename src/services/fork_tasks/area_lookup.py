@@ -110,6 +110,6 @@ async def resolve(index: query.AreaIndex, name: str, uid: int | None, *,
         minutes = RECENT_SECONDS // 60
         raise query.UnknownArea(
             f"{unknown}. Notes changed in the last {minutes} minutes were read from disk too, so a main note "
-            "written just now would have been found, so check the name and the main note's area_tag. If the main "
+            "written just now would have been found. Check the name and the main note's area_tag. If the main "
             "note is older and the index is behind (index_status)"
             + (f", {workaround}" if workaround else ", retry once it is indexed")) from None

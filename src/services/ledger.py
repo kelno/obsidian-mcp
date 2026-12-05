@@ -431,7 +431,7 @@ async def resolve_rules(session: AsyncSession, uid: int | None, refs: list[str])
         missing = [raw for raw, n in parsed if n not in by_number]
         if missing:
             problems.add("rules", LedgerError(
-                "not_found", f"proposal{'s' if len(missing) > 1 else ''} {', '.join(missing)} not found, but a case's "
+                "not_found", f"proposal{'s' if len(missing) > 1 else ''} {', '.join(missing)} not found. A case's "
                 "rules must be existing proposals (ledger_search kinds=[\"proposal\"]). Nothing was written."))
         found = {by_number[n].id: by_number[n].ref for _r, n in parsed if n in by_number}
     problems.raise_if_any()

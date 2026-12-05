@@ -277,7 +277,7 @@ The `ledger_*` tools keep quirks (Q, what Claude can or can't do on a surface, w
 - Feedback has `seen`, which says whether the owner has heard of it, apart from its status. Once you told the owner, mark it with `ledger_update(refs=[…], seen=true)`.
 - `ledger_topics` lists the areas and topics, and `ledger_topic_edit` changes a topic.
 - Before proposing a change to an agent instruction, search the past proposals with `ledger_search(kinds=["proposal"], status="any")`. Once the owner has decided, log it in one `ledger_add` call with its outcome.
-- Cases (C) are the test battery for rules.
+- Cases (C) are the test battery for rules, so they are logged even though the owner saw the situation.
 - Before saying what you can or can't do on a surface, check the summary views, which `ledger_digest()` lists, each with when to read it.
 - Summary views (`ledger_digest`) are short pages to read instead of many entries. When your change flags a line that cites the entry, fix it or confirm it holds right away (`ledger_digest_edit`). When the tools say a view is due, extend or create one and tell the owner.
 

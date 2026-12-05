@@ -470,8 +470,8 @@ def _status_error(status: int, what: str, event_write: bool) -> CalDavError:
         return CalDavError("calendar_read_only", "The calendar server refused the change (HTTP 403), because the "
                            "login may only read this calendar. Use list_calendars to see which calendars are writable.")
     if status == 404:
-        return CalDavError("not_found", "The calendar server has no such event or calendar (HTTP 404), so it may "
-                           "have been deleted or moved. List the events again with list_events.")
+        return CalDavError("not_found", "The calendar server has no such event or calendar (HTTP 404). It may "
+                           "have been deleted or moved, so list the events again with list_events.")
     if status == 412:
         return CalDavError("calendar_conflict", "The event changed on the calendar server since it was read "
                            "(HTTP 412), so nothing was written. Read it again with list_events, then redo the "

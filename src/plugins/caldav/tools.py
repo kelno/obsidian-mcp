@@ -107,8 +107,10 @@ def _settings() -> tuple[config.CalDavSettings, dt.tzinfo]:
                        "has a value of the wrong type. Tell the owner.") from exc
     found = config.problems(cfg)
     if found:
-        raise _Refusal("calendar_not_configured", "The calendar tools are not set up on this server, because "
-                       + "; ".join(found) + ". Tell the owner; nothing was read or written.")
+        # Each problem says its own why, so they follow as sentences of their own.
+        raise _Refusal("calendar_not_configured", "The calendar tools are not set up on this server. "
+                       + " ".join(p[:1].upper() + p[1:] + "." for p in found)
+                       + " Tell the owner; nothing was read or written.")
     return cfg, config.zone(cfg)
 
 
