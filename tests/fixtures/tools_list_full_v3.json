@@ -521,7 +521,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
    },
-   "description": "Read several whole notes in one call (up to 20 paths).\n\n    Returns `notes`, one per path in the order given, each with a whole-note `read_note`'s fields (`content`,\n    `content_hash`, `truncated`, `next_offset`, `notice`, `error`).\n    ",
+   "description": "Read several notes in one call (up to 20 paths), any of which may come back cut.\n\n    Returns `notes`, one per path in the order given, each with a whole-note `read_note`'s fields (`content`,\n    `content_hash`, `truncated`, `next_offset`, `notice`, `error`). A cut note says so in `truncated` and its\n    `notice`.\n    ",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {

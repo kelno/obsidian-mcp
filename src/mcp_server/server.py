@@ -419,10 +419,11 @@ async def read_note(
 
 @mcp.tool(title="Read notes", annotations=_READ_ONLY)
 async def read_notes(paths: list[str]) -> ReadNotesResult:
-    """Read several whole notes in one call (up to 20 paths).
+    """Read several notes in one call (up to 20 paths), any of which may come back cut.
 
     Returns `notes`, one per path in the order given, each with a whole-note `read_note`'s fields (`content`,
-    `content_hash`, `truncated`, `next_offset`, `notice`, `error`).
+    `content_hash`, `truncated`, `next_offset`, `notice`, `error`). A cut note says so in `truncated` and its
+    `notice`.
     """
     return await read_notes_impl(paths)
 
