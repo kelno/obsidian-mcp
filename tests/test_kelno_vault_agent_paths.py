@@ -103,7 +103,7 @@ NOTES = {
     "Notes/Some note.md": "Just a note.\n",
     "Areas/Areas.md": ("| Area | Related folders | Vault folder |\n| --- | --- | --- |\n"
                        "| Repo | `D:\\work\\repo` | [[Areas/Repo/Repo\\|Repo]] |\n"),
-    "Areas/Repo/Repo.md": ("---\ncode_project: true\n---\nMain note.\n\n## For agents\n\n"
+    "Areas/Repo/Repo.md": ("---\narea_tag: area/repo\ncode_project: true\n---\nMain note.\n\n## For agents\n\n"
                            "- Read [[Areas/Repo/Repo notes]] before changing the build.\n\n"
                            "## Current position\n\nFine.\n"),
     "Areas/Repo/Repo notes.md": "How the build works.\n",
@@ -837,6 +837,23 @@ def test_a_repo_whose_folder_opens_no_area_still_gets_its_guides_as_open_area_se
     assert "section:Areas/Repo/Repo.md#For agents" not in order
     assert [b.get("via") for b in unset.structure.broken_pointers or [] if "start.folder" in (b.get("from") or [])] == [
         "Repo, the area Areas/Areas.md lists it under, has no main note"]
+    # open_area(area=…) refuses an area without a main note, so a chat opening it by name gets no conventions.
+    chat = path(PathStart(surface="claude-ai"), PathWork(area="Repo"))
+    assert "note:_/agent/Working on an area.md" not in ids(chat)
+    assert any("work.area" in (b.get("from") or []) and "has no main note" in b.get("via", "")
+               for b in chat.structure.broken_pointers or [])
+
+    # A main note declaring no area_tag opens no area either: open_area serves what it serves without a main note.
+    (vault / "Areas/Areas.md").write_text(head + "| Repo | `D:\\work\\repo` | [[Areas/Repo/Repo\\|Repo]] |\n",
+                                          encoding="utf-8")
+    (vault / "Areas/Repo/Repo.md").write_text(NOTES["Areas/Repo/Repo.md"].replace("area_tag: area/repo\n", ""),
+                                              encoding="utf-8")
+    untagged = path(PathStart(typical=2))
+    order = ids(untagged)
+    assert f"note:{managed_guide}" in order and "note:_/agent/Working on an area.md" in order
+    assert "section:Areas/Repo/Repo.md#For agents" not in order and "open_area:Areas/Repo/Repo.md" not in order
+    assert any("declares no area_tag" in b.get("via", "") for b in untagged.structure.broken_pointers or [])
+    (vault / "Areas/Repo/Repo.md").write_text(NOTES["Areas/Repo/Repo.md"], encoding="utf-8")
 
     (vault / "Areas/Areas.md").write_text(
         head + "| Repo | `D:\\work\\repo` | [[Areas/Repo/Repo\\|Repo]] |\n| Twin | `D:/work/repo` | |\n",
@@ -847,6 +864,9 @@ def test_a_repo_whose_folder_opens_no_area_still_gets_its_guides_as_open_area_se
     vias = [b.get("via") for b in tied.structure.broken_pointers or [] if "start.folder" in (b.get("from") or [])]
     assert vias == ["several areas list it at the same depth in Areas/Areas.md (Repo, Twin), so open_area opens "
                     "none of them"]
+    by_folder = path(PathStart(surface="claude-ai"), PathWork(area="D:/work/repo"))   # the tie, named as work.area
+    assert any("work.area" in (b.get("from") or []) and "several areas list it" in b.get("via", "")
+               for b in by_folder.structure.broken_pointers or [])
 
 
 def test_what_is_left_out_by_design_is_said_once_in_both_descriptions(vault):
@@ -1219,7 +1239,7 @@ def reached_by(place, known=None):
 
 def test_work_area_takes_the_slug_or_tag_open_area_takes(vault):
     _write(vault, "Areas/Repo/Repo.md", NOTES["Areas/Repo/Repo.md"].replace(
-        "---\ncode_project: true\n", "---\ncode_project: true\narea_tag: area/repo-work\n"))
+        "area_tag: area/repo\n", "area_tag: area/repo-work\n"))
     for name in ("repo-work", "#area/repo-work", "area/repo-work", "Repo"):
         result = path(PathStart(surface="claude-ai"), PathWork(area=name))
         assert "section:Areas/Repo/Repo.md#For agents" in ids(result), name

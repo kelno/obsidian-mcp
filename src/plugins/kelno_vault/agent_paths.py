@@ -1338,13 +1338,18 @@ class PathBuilder:
         if not name:
             return
         area = self.v.area(name)
-        if not area or not area["main"]:
+        main = area["main"] if area else None
+        # open_area opens an area only through a main note declaring its area_tag (`area_lookup`).
+        tagged = bool(main and area_tag(self.v.text(main) or ""))
+        if not tagged:
             # open_area(folder=…) still serves the repo's guides when it finds no area to open (several tie, none
-            # lists the folder, or its area has no main note), and the conventions with an area row (open_area.py).
-            tied = self.v.folder_areas(name) if asked == "start.folder" else []
+            # lists the folder, or its area has no main note declaring an area_tag), and the conventions with an area
+            # row (open_area.py); open_area(area=…) refuses such an area and serves neither.
+            tied = self.v.folder_areas(name)
             if area:
-                via = f"{area['name']}, the area {AREAS_NOTE} lists it under, has no main note"
-                conv = self.v.text(AREA_CONVENTIONS_NOTE)
+                via = (f"{area['name']}, the area {AREAS_NOTE} lists it under, has no main note" if not main
+                       else f"{area['name']}'s main note, {main}, declares no area_tag, so open_area can't open it")
+                conv = self.v.text(AREA_CONVENTIONS_NOTE) if asked == "start.folder" else None
                 if conv:
                     self.push(Piece(f"note:{AREA_CONVENTIONS_NOTE}", WORK,
                                     f"served by open_area on {area['name']} (area_conventions)",
@@ -1358,7 +1363,6 @@ class PathBuilder:
             if asked == "start.folder":
                 self.load_work_repo("served by open_area" + (f" on {area['name']}" if area else ", which found no area"))
             return
-        main = area["main"]
         text = self.v.text(main) or ""
         how = f"served by open_area on {area['name']}"
         rules = section(text, "For agents")
