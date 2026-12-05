@@ -274,16 +274,35 @@ def _guide(path: str, lead: str, uid, notes: list[str]) -> str | None:
     return f"{lead}\n\n{body}"
 
 
+def _repo_answer(folder: str, snaps: list[_agent_paths.Snapshot]) -> tuple[_agent_paths.Snapshot,
+                                                                            _agent_paths.Repo | None]:
+    """The snapshot that tells whether `folder` is in a git repo, and its answer (`Snapshot.repo`).
+
+    The snapshot holding the deepest folder answers: the folder itself before a folder above it, then the most
+    recent. One that can't tell gives way to the next, so a newer snapshot holding only the home folder doesn't hide
+    an older one holding the repo (a second PC). Raises `RepoUnknown` with the first one's reason when none can tell.
+    """
+    held = [(s, s.folder(folder)) for s in snaps]
+    # `snaps` is most recent first, and the sort keeps that order between snapshots holding the same depth.
+    held = sorted(((s, h[0]) for s, h in held if h is not None), key=lambda sh: -len(sh[1]))
+    if not held:
+        raise _agent_paths.RepoUnknown("no PC snapshot holds it or a folder above it" if snaps
+                                       else f"no PC has written a snapshot to {_agent_paths.SNAPSHOT_FOLDER}/")
+    first = None
+    for snap, _ in held:
+        try:
+            return snap, snap.repo(folder)
+        except _agent_paths.RepoUnknown as exc:
+            first = first or exc
+    raise first
+
+
 def _open_area_repo(folder: str, uid, notes: list[str]) -> tuple[str | None, str | None]:
     """`(repo_guide, ai_managed_repos)` for a folder outside the vault, each a line saying why, then the guide
     whole; both None when it is in no git repo."""
     snaps = _snapshots(uid, notes)
-    snap = next((s for s in snaps if s.folder(folder) is not None), None)
     try:
-        if snap is None:
-            raise _agent_paths.RepoUnknown("no PC snapshot holds it or a folder above it" if snaps
-                                           else f"no PC has written a snapshot to {_agent_paths.SNAPSHOT_FOLDER}/")
-        repo = snap.repo(folder)
+        snap, repo = _repo_answer(folder, snaps)
     except _agent_paths.RepoUnknown as exc:
         notes.append(f"Whether {folder} is in a git repo is unknown ({exc}). If it is, read {_CODING} before working "
                      f"on its files, and {_AI_MANAGED} too when the repo's agent rules say "
@@ -466,15 +485,19 @@ async def open_area_impl(area: str | None = None, folder: str | None = None) -> 
                                      "not_found")
         hits = _areas_index.rows_for_folder(rows, folder)
         if not hits:
-            return OpenAreaResult(found=False, notes=[
-                f"No area lists {folder} (or a folder above it) among its related folders in "
-                f"{AREAS_INDEX_PATH}. Ask the owner which area it belongs to."])
+            notes = [f"No area lists {folder} (or a folder above it) among its related folders in "
+                     f"{AREAS_INDEX_PATH}. Ask the owner which area it belongs to."]
+            # A repo no area lists still gets its guides (owner, 2026-12-05).
+            repo_guide, ai_managed = await asyncio.to_thread(_open_area_repo, folder, uid, notes)
+            return OpenAreaResult(found=False, repo_guide=repo_guide, ai_managed_repos=ai_managed, notes=notes)
         deepest = len(_areas_index.normalise_folder(hits[0][1]))
         tied = {h[0].name for h in hits if len(_areas_index.normalise_folder(h[1])) == deepest}
         if len(tied) > 1:
-            return OpenAreaResult(found=False, notes=[
-                f"{folder} is listed under several areas ({', '.join(sorted(tied))}) in "
-                f"{AREAS_INDEX_PATH}, so ask the owner which one it belongs to, then call open_area(area=…)."])
+            notes = [f"{folder} is listed under several areas ({', '.join(sorted(tied))}) in "
+                     f"{AREAS_INDEX_PATH}, so ask the owner which one it belongs to, then call open_area(area=…)."]
+            # open_area(area=…) takes no folder, so the repo's guides come here or nowhere.
+            repo_guide, ai_managed = await asyncio.to_thread(_open_area_repo, folder, uid, notes)
+            return OpenAreaResult(found=False, repo_guide=repo_guide, ai_managed_repos=ai_managed, notes=notes)
         row, matched_folder = hits[0]
         if row.main_note is not None and row.main_note.casefold() not in declared:
             # The list of areas is read from disk, the declarations from the lagging index (ledger F50).

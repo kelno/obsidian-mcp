@@ -69,6 +69,9 @@ def test_a_snapshot_tells_a_repo_its_root_and_whether_it_is_ai_managed():
         snap.repo("D:/work/old")
     with pytest.raises(ap.RepoUnknown, match="holds neither"):
         snap.repo("E:/games")
+    # A folder above it in no repo says nothing about it: a repo made under the home folder isn't "in no repo".
+    with pytest.raises(ap.RepoUnknown, match="holds only D:/work/notes above it, which is in no git repo"):
+        snap.repo("D:/work/notes/new-repo")
 
 
 
@@ -138,6 +141,15 @@ def test_the_newest_snapshot_holding_the_folder_answers(vault):
     assert oa._open_area_repo("D:\\work\\managed", None, []) == (None, None)   # LAPTOP's is newer
     coding, _ = oa._open_area_repo("D:\\work\\plain", None, [])                 # only PC holds it
     assert "as PC saw it" in coding
+    # A newer snapshot holding only a folder above it gives way to one holding the folder itself (a second PC).
+    write_snapshot(vault, machine="LAPTOP", made="2026-11-30T10:00:00+01:00",
+                   folders={"D:/work": entry("D:/work", None), "D:/work/managed": entry("D:/work/managed", None)})
+    coding, _ = oa._open_area_repo("D:\\work\\plain", None, [])
+    assert "as PC saw it" in coding
+    # When only folders above it are held, by no repo, nothing can tell: a note, never a silent "no repo".
+    notes = []
+    assert oa._open_area_repo("D:\\work\\new-repo", None, notes) == (None, None)
+    assert "Whether D:\\work\\new-repo is in a git repo is unknown" in notes[0] and "holds only D:/work" in notes[0]
     (vault / "_" / "agent-paths" / "BROKEN.json").write_text("{", encoding="utf-8")
     notes = []
     oa._open_area_repo("D:\\work\\plain", None, notes)

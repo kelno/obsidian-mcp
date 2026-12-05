@@ -817,6 +817,38 @@ def test_open_area_in_a_git_repo_serves_coding_practices_and_for_an_ai_managed_o
     assert not any("git repo" in x for x in plain.structure.not_followed or [])
 
 
+def test_a_repo_whose_folder_opens_no_area_still_gets_its_guides_as_open_area_serves_them(vault):
+    """open_area(folder=…) serves the repo's guides when its area has no main note and when several areas tie;
+    the path follows it, and names the fault rather than saying no area lists the folder."""
+    managed_guide = "_/agent/guides/ai-managed-repos.md"
+    (vault / managed_guide).write_text("- Commit without asking.\n", encoding="utf-8")
+    folders = {**SNAPSHOT["folders"]}
+    folders["D:/work/repo"] = {**folders["D:/work/repo"], "repo": {"root": "D:/work/repo", "agents_md": []}}
+    snap = {**SNAPSHOT, "folders": folders, "files": {**SNAPSHOT["files"], "file:D:/work/repo/CLAUDE.md": {
+        "text": "Repo rules.\n\nThis repository is AI-managed.\n"}}}
+    (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps(snap), encoding="utf-8")
+    head = "| Area | Related folders | Vault folder |\n| --- | --- | --- |\n"
+
+    (vault / "Areas/Areas.md").write_text(head + "| Repo | `D:\\work\\repo` | |\n", encoding="utf-8")
+    unset = path(PathStart(typical=2))
+    order = ids(unset)
+    assert f"note:{managed_guide}" in order and "note:_/agent/guides/coding-practices.md" in order
+    assert "note:_/agent/Working on an area.md" in order      # open_area serves the conventions with an area row
+    assert "section:Areas/Repo/Repo.md#For agents" not in order
+    assert [b.get("via") for b in unset.structure.broken_pointers or [] if "start.folder" in (b.get("from") or [])] == [
+        "Repo, the area Areas/Areas.md lists it under, has no main note"]
+
+    (vault / "Areas/Areas.md").write_text(
+        head + "| Repo | `D:\\work\\repo` | [[Areas/Repo/Repo\\|Repo]] |\n| Twin | `D:/work/repo` | |\n",
+        encoding="utf-8")
+    tied = path(PathStart(typical=2))
+    order = ids(tied)
+    assert f"note:{managed_guide}" in order and "section:Areas/Repo/Repo.md#For agents" not in order
+    vias = [b.get("via") for b in tied.structure.broken_pointers or [] if "start.folder" in (b.get("from") or [])]
+    assert vias == ["several areas list it at the same depth in Areas/Areas.md (Repo, Twin), so open_area opens "
+                    "none of them"]
+
+
 def test_what_is_left_out_by_design_is_said_once_in_both_descriptions(vault):
     # Round 5: it was a line of every path's not_followed, read from the vault's Where agent instructions go.
     assert apt.BY_DESIGN.startswith("What the path tools don't follow, by design:")
@@ -1231,7 +1263,7 @@ def test_without_a_role_each_role_note_waits_on_its_role(vault):
     assert not any(n.startswith("No role was given") for n in picked.notes or [])
 
 
-def test_the_arborist_role_picks_its_own_note_from_the_hooks_line(vault):
+def test_the_shaman_role_picks_its_own_note_from_the_hooks_line(vault):
     # The hook's line since 2026-11-21 names three role notes (P328): the shaman picks its own, like the chief.
     _write(vault, "_/agent/roles/Shaman.md", "Shaman rules.\n")
     folders = json.loads(json.dumps(SNAPSHOT["folders"]))

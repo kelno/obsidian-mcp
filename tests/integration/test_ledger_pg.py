@@ -1394,14 +1394,19 @@ async def test_open_area_on_a_git_repo_serves_coding_practices_and_on_an_ai_mana
     snap = ctx / "_" / "agent-paths" / "PC.json"
     snap.parent.mkdir(parents=True)
 
+    def repo(folder):
+        return {"loads": [{"id": f"file:{folder}/CLAUDE.md", "exists": True,
+                           "arrives": "loaded at the start by Claude Code (x)"}],
+                "repo": {"root": folder, "agents_md": []}}
+
     def write(claude_md):
         snap.write_text(json.dumps({
             "format": 2, "machine": "PC", "made": "2026-11-29T10:00:00+01:00", "vault": "D:/vault",
             "home": "C:/Users/me", "hooks": [],
-            "folders": {"D:/work/home-repo": {"loads": [{"id": "file:D:/work/home-repo/CLAUDE.md", "exists": True,
-                                                         "arrives": "loaded at the start by Claude Code (x)"}],
-                                              "repo": {"root": "D:/work/home-repo", "agents_md": []}}},
-            "files": {"file:D:/work/home-repo/CLAUDE.md": {"text": claude_md}}}), encoding="utf-8")
+            # unknown: no area lists it; shared: two areas do, at the same depth (`_open_area_vault`).
+            "folders": {f: repo(f) for f in ("D:/work/home-repo", "D:/work/unknown", "D:/work/shared")},
+            "files": {f"file:{f}/CLAUDE.md": {"text": claude_md}
+                      for f in ("D:/work/home-repo", "D:/work/unknown", "D:/work/shared")}}), encoding="utf-8")
 
     write("This repository is AI-managed.\n")
     managed = await open_area_impl(folder="D:\\work\\home-repo")
@@ -1410,6 +1415,13 @@ async def test_open_area_on_a_git_repo_serves_coding_practices_and_on_an_ai_mana
     fields = list(type(managed).model_fields)
     assert fields.index("area_conventions") < fields.index("repo_guide") < fields.index("ai_managed_repos") \
         < fields.index("main_note_text")
+    # Opening no area still hands a repo its guides: none lists the folder (owner, 2026-12-05), or several tie,
+    # where the open_area(area=…) the agent is sent to takes no folder.
+    for folder, ask in (("D:\\work\\unknown", "Ask the owner which area"), ("D:\\work\\shared", "several areas")):
+        unopened = await open_area_impl(folder=folder)
+        assert unopened.found is False and ask in unopened.notes[0]
+        assert unopened.repo_guide.endswith("\n\nCode.\n")
+        assert unopened.ai_managed_repos.endswith("\n\n- Commit without asking.\n")
 
     write("Repo rules.\n")
     plain = await open_area_impl(folder="D:\\work\\home-repo")

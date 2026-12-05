@@ -273,8 +273,10 @@ class Snapshot:
     def repo(self, folder: str) -> Repo | None:
         """The git repo `folder` is in, as the PC saw it, or None when it is in none.
 
-        Raises `RepoUnknown` when this snapshot can't tell: it holds neither the folder nor one above it, or the
-        folder's entry predates the `repo` key. The repo's own agent rules are the files of the entry's `loads`
+        Raises `RepoUnknown` when this snapshot can't tell: it holds neither the folder nor one above it, the
+        folder's entry predates the `repo` key, or it holds only a folder above it that is in no repo (a repo can
+        sit inside a folder that is in none, as one made under the home folder does). The repo's own agent rules
+        are the files of the entry's `loads`
         inside the repo (its `CLAUDE.md` files and what they import from it) and its `AGENTS.md` files, which
         Claude Code doesn't load but the owner's rules count (coding-practices, "AI-managed repos")."""
         found = self.folder(folder)
@@ -285,6 +287,9 @@ class Snapshot:
             raise RepoUnknown(f"{self.machine}'s snapshot predates the record of git repos")
         facts = entry["repo"]
         if not isinstance(facts, dict) or not facts.get("root"):
+            if held.lower() != pc_norm(folder).lower():
+                raise RepoUnknown(f"{self.machine}'s snapshot holds only {self.folder_names.get(held.lower(), held)} "
+                                  "above it, which is in no git repo, and that says nothing about a folder below it")
             return None
         root = pc_norm(facts["root"])
         own = [e["id"] for e in entry.get("loads", []) if str(e.get("id", "")).startswith("file:")
@@ -490,11 +495,9 @@ class Vault:
             main_stem = posixpath.basename(a["main"])[:-3].lower() if a["main"] else ""
             if key in (a["name"].lower(), main_stem) or a["name"].lower().startswith(key + " ("):
                 return a
-        for a in self.areas:
-            for f in a["folders"]:
-                f = f.rstrip("/").lower()
-                if key == f or key.startswith(f + "/"):
-                    return a
+        listing = self.folder_areas(key)
+        if listing:
+            return listing[0] if len(listing) == 1 else None
         tag = AREA_TAG_KEY.fullmatch(key)
         if tag:  # only a slug or a tag reads the main notes, so a folder's path doesn't tie it to every one
             wanted = AREA_PREFIX + tag.group(1)
@@ -502,6 +505,20 @@ class Vault:
                 if a["main"] and area_tag(self.text(a["main"]) or "") == wanted:
                     return a
         return None
+
+    def folder_areas(self, folder: str) -> list[dict]:
+        """The areas listing `folder` or a folder above it at the deepest depth any does, as `open_area` matches
+        them (`areas_index.rows_for_folder`): one area, several when they tie (open_area then opens none), or none."""
+        key = folder.replace("\\", "/").rstrip("/").lower()
+        best, out = -1, []
+        for a in self.areas:
+            depth = max((len(f) for f in (f.rstrip("/").lower() for f in a["folders"])
+                         if f and (key == f or key.startswith(f + "/"))), default=-1)
+            if depth > best:
+                best, out = depth, [a]
+            elif depth == best and depth >= 0:
+                out.append(a)
+        return out
 
     def area_of_note(self, r: str) -> dict | None:
         """The area whose folder holds this note (Areas/<Name>/...)."""
@@ -1322,7 +1339,24 @@ class PathBuilder:
             return
         area = self.v.area(name)
         if not area or not area["main"]:
-            self.broken.append({"from": asked, "target": name, "via": f"no area in {AREAS_NOTE} lists it"})
+            # open_area(folder=…) still serves the repo's guides when it finds no area to open (several tie, none
+            # lists the folder, or its area has no main note), and the conventions with an area row (open_area.py).
+            tied = self.v.folder_areas(name) if asked == "start.folder" else []
+            if area:
+                via = f"{area['name']}, the area {AREAS_NOTE} lists it under, has no main note"
+                conv = self.v.text(AREA_CONVENTIONS_NOTE)
+                if conv:
+                    self.push(Piece(f"note:{AREA_CONVENTIONS_NOTE}", WORK,
+                                    f"served by open_area on {area['name']} (area_conventions)",
+                                    self.v.where(AREA_CONVENTIONS_NOTE), conv))
+            elif len(tied) > 1:
+                via = (f"several areas list it at the same depth in {AREAS_NOTE} "
+                       f"({', '.join(sorted(a['name'] for a in tied))}), so open_area opens none of them")
+            else:
+                via = f"no area in {AREAS_NOTE} lists it"
+            self.broken.append({"from": asked, "target": name, "via": via})
+            if asked == "start.folder":
+                self.load_work_repo("served by open_area" + (f" on {area['name']}" if area else ", which found no area"))
             return
         main = area["main"]
         text = self.v.text(main) or ""
