@@ -506,6 +506,15 @@ def test_reached_by_names_the_agents_and_chains_reaching_a_place(vault):
     assert future.matched_by == "its area (Repo)" and future.reached_by
 
 
+def test_reached_by_takes_no_area_whose_main_note_declares_no_area_tag(vault):
+    # F355: open_area can't open such an area, so no run reaches a note in it through that area.
+    _write(vault, "Areas/Repo/Repo.md", NOTES["Areas/Repo/Repo.md"].replace("area_tag: area/repo\n", ""))
+    future = reached_by("Areas/Repo/Not yet.md")
+    assert not future.reached_by
+    assert future.matched_by == ("nothing: it doesn't exist yet, and no path reaches it or its area (Repo's main "
+                                 "note, Areas/Repo/Repo.md, declares no area_tag, so open_area can't open it)")
+
+
 def test_reached_by_refuses_an_unknown_machine(vault):
     result = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", None, "NOPE"))
     assert "No snapshot from the machine 'NOPE'" in result.error and "PC" in result.error

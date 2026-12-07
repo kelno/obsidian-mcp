@@ -1812,11 +1812,18 @@ def reached_by(setup: Setup, place: str, runs: list | None = None) -> dict:
                             else " (the section isn't in it yet)" if v.lookup(note) else "")
         if not hits:
             area = v.area_of_note(note)
+            # open_area opens an area only through a main note declaring its area_tag, so no run opens this one
+            # (F355; load_work does the same).
+            shut = area if area and not area_tag(v.text(area["main"]) or "") else None
+            area = None if shut else area
             told = "it exists" if exists else "it doesn't exist yet" if exists is False else None
             reach = "it, its note or its area" if "#" in place else "it or its area"
             how = (f"its area ({area['name']})" if area else
                    f"nothing: {told}, and no path reaches {reach}" if told
                    else "nothing: no path reaches its note or its area")
+            if shut:
+                how += (f" ({shut['name']}'s main note, {shut['main']}, declares no area_tag, so open_area can't "
+                        f"open it)")
             if area:
                 for label, s, w, b in runs:
                     if w.area == area["name"] or (s.folder and v.area(s.folder) == area):
