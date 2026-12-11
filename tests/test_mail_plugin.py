@@ -682,6 +682,16 @@ async def test_usage_rows_keep_no_sender_subject_or_text(inbox, usage_log):
 # ── Parsing, pure ────────────────────────────────────────────────────────
 
 
+def test_a_draft_keeps_a_long_message_id_whole_and_its_body_in_short_lines():
+    long_id = "<" + "x" * 120 + "@outlook.example>"
+    draft = mail_message.Draft(sender=OWNER, to=["a@example.com"], cc=[], bcc=[], subject="Re: x",
+                               body="word " * 400 + "\n", in_reply_to=long_id, references=long_id)
+    raw = mail_message.build(draft)
+    head, body = raw.split(b"\r\n\r\n", 1)
+    assert f"In-Reply-To: {long_id}".encode() in head.split(b"\r\n")
+    assert max(len(line) for line in body.split(b"\r\n")) <= 78
+
+
 def test_mailbox_names_round_trip_through_modified_utf7():
     for name in ("INBOX", "Factures été", "A&B", "日本語", "Folders/Ünïcode & co"):
         assert mail_imap.decode_mailbox(mail_imap.encode_mailbox(name)) == name

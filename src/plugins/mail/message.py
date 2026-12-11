@@ -250,7 +250,9 @@ def build(draft: Draft) -> bytes:
     Raises:
         ValueError: an address that is not one.
     """
-    msg = EmailMessage(policy=DRAFT_POLICY)
+    # Built under the usual 78 so the body is encoded in lines RFC 2045 allows (76); only the headers are written
+    # with DRAFT_POLICY's 998, below.
+    msg = EmailMessage(policy=email.policy.SMTP)
     msg["From"] = draft.sender
     for name, values in (("To", draft.to), ("Cc", draft.cc), ("Bcc", draft.bcc)):
         if values:
@@ -263,7 +265,7 @@ def build(draft: Draft) -> bytes:
     if draft.references:
         msg["References"] = draft.references
     msg.set_content(draft.body, charset="utf-8")
-    return msg.as_bytes()
+    return msg.as_bytes(policy=DRAFT_POLICY)
 
 
 def has_line_break(value: str) -> bool:
