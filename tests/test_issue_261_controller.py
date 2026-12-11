@@ -211,8 +211,8 @@ async def test_shutdown_wakes_queued_without_grants_and_off_exemption():
     assert (await make().tool("internal", None, None, resource_class="light")).admitted
     with pytest.raises(ValueError): await make().tool("unregistered", 1, 1)
     with pytest.raises(ValueError): await make().tool("internal", 1, 1, resource_class="other")
-    # Upstream's 33 (with `list_tasks` registered as `upstream_list_tasks`), the fork's 20 and the `caldav` plugin's 5.
-    assert len(TOOL_CLASSES) == 58
+    # Upstream's 33 (with `list_tasks` registered as `upstream_list_tasks`), the fork's 20, the `caldav` plugin's 5 and the `mail` plugin's 9.
+    assert len(TOOL_CLASSES) == 67
     assert set(TOOL_CLASSES.values()) == CLASSES == {"embedding", "vector", "write", "scan", "light"}
     assert shadow_metadata(()) is None
 
@@ -236,7 +236,9 @@ def test_class_mapping_is_the_design_table():
         "light": {"read_note", "read_notes", "read_file", "get_recent", "get_vault_guide", "get_backlinks",
                   "get_links", "request_upload", "check_upload", "request_download", "fetch_page",
                   "ledger_get", "ledger_digest", "ledger_topics", "list_calendars", "list_events",
-                  "create_event", "update_event", "delete_event"},
+                  "create_event", "update_event", "delete_event",
+                  "list_mail_folders", "list_mail", "read_mail", "read_mail_attachment", "save_mail_draft",
+                  "send_mail_draft", "mark_mail", "move_mail", "delete_mail"},
     }
 
 

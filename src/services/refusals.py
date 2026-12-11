@@ -181,6 +181,10 @@ BODY_CODES = frozenset({
     # also left to the owner.
     "calendar_not_configured", "calendar_unavailable", "calendar_read_only", "calendar_conflict",
     "occurrence_required", "duplicate_event", "event_has_attendees", "event_not_editable",
+    # The `mail` plugin's mail tools: a setting missing or wrong, or the login
+    # refused (the owner's to fix); the mail server unreachable, timing out or
+    # answering with an error (try later).
+    "mail_not_configured", "mail_unavailable",
 } | TASK_CODES)
 
 CODES = frozenset(

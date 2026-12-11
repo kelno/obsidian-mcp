@@ -1,0 +1,70 @@
+"""Sending one email over SMTP (the standard library's `smtplib`), off the event loop.
+
+Only `send_mail_draft` sends, and only a draft read back from the account's
+Drafts, so what leaves is what the owner could see there.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import smtplib
+import ssl
+import time
+from email.message import EmailMessage
+
+from src.plugins.mail import config
+from src.plugins.mail.imap import MailError
+
+
+def _send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage, deadline: float) -> None:
+    host, port = cfg.smtp(), cfg.smtp_port
+    timeout = max(deadline - time.monotonic(), 1.0)
+    try:
+        if cfg.security == "tls":
+            client = smtplib.SMTP_SSL(host, port, timeout=timeout, context=ssl.create_default_context())
+        else:
+            client = smtplib.SMTP(host, port, timeout=timeout)
+    except OSError as exc:
+        raise MailError("mail_unavailable", f"The mail server's sending side ({host}:{port}) could not be reached: "
+                        f"{type(exc).__name__}. Nothing was sent; try again later.") from exc
+    try:
+        if cfg.security == "starttls":
+            client.starttls(context=ssl.create_default_context())
+        try:
+            client.login(account.login, account.password.get_secret_value())
+        except smtplib.SMTPAuthenticationError as exc:
+            raise MailError("mail_not_configured", f"The mail server refused the sending login of the account "
+                            f"{account.login!r}, so its password in MAIL_ACCOUNTS is wrong or no longer valid. Tell "
+                            "the owner; nothing was sent.") from exc
+        # `send_message` takes the recipients from To, Cc and Bcc, and leaves Bcc out of what it transmits.
+        client.send_message(msg)
+    except smtplib.SMTPRecipientsRefused as exc:
+        raise MailError("mail_unavailable", f"The mail server refused every recipient ({', '.join(exc.recipients)}), "
+                        "so nothing was sent.") from exc
+    except smtplib.SMTPResponseException as exc:
+        raise MailError("mail_unavailable", f"The mail server refused to send it ({exc.smtp_code}: "
+                        f"{exc.smtp_error.decode('utf-8', errors='replace')}). Nothing was sent, as far as the server "
+                        "said; check Sent before trying again.") from exc
+    except (smtplib.SMTPException, OSError) as exc:
+        raise MailError("mail_unavailable", f"The connection to the mail server broke while sending "
+                        f"({type(exc).__name__}). It may or may not have been sent: check Sent before trying "
+                        "again.") from exc
+    finally:
+        try:
+            client.quit()
+        except (smtplib.SMTPException, OSError):
+            client.close()
+
+
+async def send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage) -> None:
+    """Send `msg` from `account`, within the call's deadline.
+
+    Raises:
+        MailError: the server could not be reached, refused the login or the email, or took too long.
+    """
+    deadline = time.monotonic() + cfg.timeout_seconds
+    try:
+        await asyncio.wait_for(asyncio.to_thread(_send, cfg, account, msg, deadline), cfg.timeout_seconds + 5)
+    except TimeoutError as exc:
+        raise MailError("mail_unavailable", f"The mail server took longer than {cfg.timeout_seconds:g} s to send, so "
+                        "the call stopped. It may or may not have been sent: check Sent before trying again.") from exc

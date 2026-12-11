@@ -44,7 +44,8 @@ from src.services.pool_budget import CLASS_CONNECTIONS, budget_terms
 # 9: `agent_path`, `agent_path_reached_by` added to `scan` (fork, kelno_vault, 2026-11-18).
 # 10: upstream's `move_task` added to `write` (#430, resync 2026-11-18).
 # 11: the `caldav` plugin's five calendar tools added to `light` (fork, 2026-11-18).
-CLASS_MAPPING_VERSION = 11
+# 12: the `mail` plugin's nine mail tools added to `light` (fork, 2026-12-11).
+CLASS_MAPPING_VERSION = 12
 
 TOOL_CLASSES = {
     # `hybrid_search` makes the same provider round trip as `semantic_search`,
@@ -86,7 +87,12 @@ TOOL_CLASSES = {
                      # writers' `write` slot meanwhile; they still draw on the
                      # write budget (`write_class`), like the ledger's writers.
                      "list_calendars", "list_events",
-                     "create_event", "update_event", "delete_event"), "light"),
+                     "create_event", "update_event", "delete_event",
+                     # The `mail` plugin's tools, for the same reason: each waits on
+                     # the mail server (IMAP, SMTP) for up to MAIL_TIMEOUT_SECONDS.
+                     "list_mail_folders", "list_mail", "read_mail", "read_mail_attachment",
+                     "save_mail_draft", "send_mail_draft", "mark_mail", "move_mail",
+                     "delete_mail"), "light"),
 }
 CLASSES = frozenset(("embedding", "vector", "write", "scan", "light"))
 assert CLASSES == frozenset(CLASS_CONNECTIONS)

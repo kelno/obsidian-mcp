@@ -384,7 +384,7 @@ def test_no_description_exceeds_the_cap(tool):
 
 
 def test_no_description_exceeds_the_cap_with_the_fork_owners_plugins():
-    """Fork: the cap holds for the description as served with `PLUGINS=["kelno_vault", "caldav"]`,
+    """Fork: the cap holds for the description as served with `PLUGINS=["kelno_vault", "caldav", "mail"]`,
     the plugins' paragraphs and tools included (owner's decision, ledger F110). The docstrings take
     the plugins' text when the server module is imported, so a fresh interpreter imports it with
     the setting."""
@@ -402,7 +402,7 @@ def test_no_description_exceeds_the_cap_with_the_fork_owners_plugins():
         "DATABASE_URL": "postgresql+asyncpg://test:test@localhost/test",
         "VAULT_PATH": "/tmp/test-vault",
         "OLLAMA_URL": "http://127.0.0.1:11434",
-        "PLUGINS": '["kelno_vault", "caldav"]',
+        "PLUGINS": '["kelno_vault", "caldav", "mail"]',
     }
     if "SYSTEMROOT" in os.environ:
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]

@@ -388,6 +388,47 @@ Each entry identifies every direct return branch. PROPAGATE means classify at th
 - As `update_event_impl` for the scope, the attendees, confidential events, read-only calendars and conflicts; **event_not_editable** for one occurrence of an event with times without a zone (the whole one may be deleted). An HTTP 500 on deleting one occurrence of a series that has a last occurrence (`calendar_unavailable`) says to tell the owner and delete the whole series only if they agree; other failures say nothing of the kind.
 - **SUCCESS — no outcome marker**: what was deleted (one occurrence by an `EXDATE`, or the event or series whole).
 
+### list_mail_folders_impl — src/plugins/mail/tools.py (mail plugin, fork)
+- Structured result (`MailFolderListResult`), `refusal_result` from the plugin's `PluginTool`. Every mail tool shares the refusals of this entry.
+- **REFUSE mail_not_configured** for a `MAIL_*` setting missing or wrong, mail in clear to a host off this machine's networks, or `MULTI_USER_MODE` on (before any connection), or a login the server refuses; **mail_unavailable** for a server that cannot be reached, refuses a command or takes longer than `MAIL_TIMEOUT_SECONDS` in all; **not_found** for an unknown account; **invalid_argument** for no account given where several are set up and one is needed.
+- **SUCCESS — no outcome marker**: each account with its folders, or the error of one that could not be read while others could. Every account failing is that failure's refusal.
+
+### list_mail_impl — src/plugins/mail/tools.py (mail plugin, fork)
+- As `list_mail_folders_impl`; also **REFUSE not_found** for an unknown folder; **invalid_argument** for a day that does not parse, `until` before `since`, a `limit` outside 1..100, before any connection.
+- **SUCCESS — no outcome marker**: the emails, newest first (an empty list is a success); notes for an account that could not be searched while others could, for the limit, and for `text` looked for only in sender and subject.
+
+### read_mail_impl — src/plugins/mail/tools.py (mail plugin, fork)
+- As `list_mail_folders_impl`; also **REFUSE invalid_argument** for a malformed id or a negative `offset`, or an `offset` past the text's end; **not_found** for an email no longer in its folder, or a folder renumbered since the id was given.
+- **SUCCESS — no outcome marker**: the email's headers, text window and attachments; it stays unread.
+
+### read_mail_attachment_impl — src/plugins/mail/tools.py (mail plugin, fork)
+- Returns a string or an image, like `read_file_impl`, so its refusals are plain body refusals.
+- As `read_mail_impl`; also **REFUSE not_found** for an attachment number the email does not have; **size_limit** for an attachment over `MAX_FILE_READ_BYTES`.
+- **SUCCESS — no outcome marker**: the attachment as text, an image, or a base64 block.
+
+### save_mail_draft_impl — src/plugins/mail/tools.py (mail plugin, fork)
+- **PROPAGATE** write permission (`permission_denied`), before any connection.
+- As `read_mail_impl` for the email answered (`reply_to`) and the draft replaced (`replaces`); also **REFUSE invalid_argument** for an address that is not one, ids of another account, a `replaces` outside Drafts, before anything is saved.
+- **SUCCESS — no outcome marker**: the draft as saved, with its id when the server gives it.
+
+### send_mail_draft_impl — src/plugins/mail/tools.py (mail plugin, fork)
+- **PROPAGATE** write permission (`permission_denied`), before any connection.
+- As `read_mail_impl`; also **REFUSE invalid_argument** for an empty `owner_ok`, an id outside Drafts, a draft without recipient, before anything is sent; **not_found** for a draft no longer there; **mail_unavailable** for a server that refuses or drops the email.
+- **SUCCESS — no outcome marker**: what was sent; a note when the draft could not be taken out of Drafts afterwards.
+
+### mark_mail_impl — src/plugins/mail/tools.py (mail plugin, fork)
+- **PROPAGATE** write permission (`permission_denied`), before any connection.
+- As `read_mail_impl` for the ids; also **REFUSE invalid_argument** for no ids, more than 50, or nothing to change.
+- **SUCCESS — no outcome marker**: how many changed; notes for ids no longer there.
+
+### move_mail_impl — src/plugins/mail/tools.py (mail plugin, fork)
+- As `mark_mail_impl`; also **REFUSE invalid_argument** for Trash (delete_mail's), a folder the server fills itself, the folder they are in, or a source that gathers other folders' emails; **not_found** for an unknown folder.
+- **SUCCESS — no outcome marker**: how many moved, and where.
+
+### delete_mail_impl — src/plugins/mail/tools.py (mail plugin, fork)
+- As `mark_mail_impl`; also **REFUSE invalid_argument** for emails already in Trash or in a folder that gathers other folders' emails.
+- **SUCCESS — no outcome marker**: how many went to Trash.
+
 ## Shared/nested helper inventory
 
 ### _confirmed_publication — tools.py:706

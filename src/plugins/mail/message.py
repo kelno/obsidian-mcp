@@ -1,0 +1,258 @@
+"""The email work of the mail tools, pure: headers, the parts of an email, its text, a new draft.
+
+An email is read part by part: its structure (`BODYSTRUCTURE`) says where its
+text is and which parts are attachments, so opening it fetches only its text,
+and an attachment is fetched only when asked for. hydroxide builds every email
+it serves the same way, a `multipart/mixed` of the text (part 1) and the
+attachments, but nothing here relies on that.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import email.header
+import email.policy
+import email.utils
+import quopri
+from dataclasses import dataclass
+from email.message import EmailMessage
+from email.parser import BytesHeaderParser
+
+from src.plugins.mail import imap
+from src.services import page_text
+
+_HEADERS = BytesHeaderParser(policy=email.policy.default)
+
+
+@dataclass(frozen=True)
+class Headers:
+    """The headers the tools show and use, decoded."""
+
+    sender: str
+    to: list[str]
+    cc: list[str]
+    bcc: list[str]
+    reply_to: list[str]
+    subject: str
+    date: str
+    message_id: str
+    in_reply_to: str
+    references: str
+
+
+def _addresses(parsed, name: str) -> list[str]:
+    header = parsed.get(name)
+    if header is None:
+        return []
+    try:
+        return [str(a) for a in header.addresses]
+    except (AttributeError, IndexError, ValueError):
+        return [str(header)]
+
+
+def headers(raw: bytes) -> Headers:
+    """The headers of `raw` (a header block), with encoded words decoded."""
+    parsed = _HEADERS.parsebytes(raw)
+
+    def one(name: str) -> str:
+        value = parsed.get(name)
+        return " ".join(str(value).split()) if value is not None else ""
+
+    senders = _addresses(parsed, "From")
+    return Headers(sender=senders[0] if senders else one("From"), to=_addresses(parsed, "To"),
+                   cc=_addresses(parsed, "Cc"), bcc=_addresses(parsed, "Bcc"),
+                   reply_to=_addresses(parsed, "Reply-To"), subject=one("Subject"), date=one("Date"),
+                   message_id=one("Message-ID"), in_reply_to=one("In-Reply-To"), references=one("References"))
+
+
+def bare_address(address: str) -> str:
+    """`Name <a@b>` → `a@b`, lower-cased."""
+    return email.utils.parseaddr(address)[1].casefold()
+
+
+# ── The parts of an email ───────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Part:
+    """One leaf of an email's structure: its section (`1`, `2.1`), type, transfer encoding, size, and name."""
+
+    section: str
+    mime_type: str
+    charset: str | None
+    encoding: str
+    size: int
+    filename: str | None
+    attachment: bool
+
+
+def _params(value: object) -> dict[str, str]:
+    if not isinstance(value, list):
+        return {}
+    return {imap.text(value[k]).casefold(): _decoded(imap.text(value[k + 1])) for k in range(0, len(value) - 1, 2)}
+
+
+def _decoded(value: str) -> str:
+    """A parameter value with RFC 2047 encoded words decoded (servers encode non-ASCII file names so)."""
+    if "=?" not in value:
+        return value
+    try:
+        return str(email.header.make_header(email.header.decode_header(value)))
+    except (ValueError, LookupError, UnicodeDecodeError):
+        return value
+
+
+def _disposition(fields: list) -> tuple[str | None, dict[str, str]]:
+    """The disposition among a part's extension fields: `("attachment", {"filename": ...})`, or `(None, {})`."""
+    for field in fields:
+        if isinstance(field, list) and len(field) >= 1 and isinstance(field[0], bytes) \
+                and imap.text(field[0]).casefold() in ("attachment", "inline"):
+            return imap.text(field[0]).casefold(), _params(field[1] if len(field) > 1 else None)
+    return None, {}
+
+
+def parts(structure: object) -> list[Part]:
+    """The leaves of a BODYSTRUCTURE, in order. A message attached to an email is one leaf (an attachment)."""
+    out: list[Part] = []
+
+    def walk(node: object, section: str) -> None:
+        if not isinstance(node, list) or not node:
+            return
+        if isinstance(node[0], list):   # multipart: its parts, then its subtype and extension data
+            children = []
+            for child in node:
+                if not isinstance(child, list):
+                    break
+                children.append(child)
+            for i, child in enumerate(children, start=1):
+                walk(child, f"{section}.{i}" if section else str(i))
+            return
+        kind = f"{imap.text(node[0])}/{imap.text(node[1])}".casefold() if len(node) > 1 else "application/octet-stream"
+        params = _params(node[2] if len(node) > 2 else None)
+        encoding = imap.text(node[5]).casefold() if len(node) > 5 else "7bit"
+        try:
+            size = int(imap.text(node[6])) if len(node) > 6 else 0
+        except ValueError:
+            size = 0
+        disposition, dparams = _disposition(node[7:])
+        filename = dparams.get("filename") or params.get("name")
+        attachment = disposition == "attachment" or kind == "message/rfc822" or \
+            (bool(filename) and not kind.startswith("text/"))
+        out.append(Part(section or "1", kind, params.get("charset"), encoding, size, filename, attachment))
+
+    walk(structure, "")
+    return out
+
+
+def text_part(all_parts: list[Part]) -> Part | None:
+    """The part holding an email's text: its first plain-text part, else its first HTML one."""
+    for wanted in ("text/plain", "text/html"):
+        for part in all_parts:
+            if part.mime_type == wanted and not part.attachment:
+                return part
+    return None
+
+
+def attachments(all_parts: list[Part], body: Part | None) -> list[Part]:
+    """The parts an agent may open as attachments: every leaf but the text shown and its alternatives."""
+    return [p for p in all_parts if p is not body and (p.attachment or not p.mime_type.startswith("text/")
+                                                        and not p.mime_type.startswith("multipart/"))]
+
+
+def decode_part(data: bytes, part: Part) -> bytes:
+    """A part's bytes with its transfer encoding undone."""
+    if part.encoding == "base64":
+        try:
+            return base64.b64decode(data, validate=False)
+        except (binascii.Error, ValueError):
+            return data
+    if part.encoding == "quoted-printable":
+        return quopri.decodestring(data)
+    return data
+
+
+def part_text(data: bytes, part: Part) -> tuple[str, bool]:
+    """A text part as the server sent it, as text: see `text_of`."""
+    return text_of(decode_part(data, part), part)
+
+
+def text_of(data: bytes, part: Part) -> tuple[str, bool]:
+    """A text part's bytes, transfer encoding already undone, as text: decoded, HTML turned into Markdown. Also
+    whether bytes were invalid in its charset."""
+    content_type = part.mime_type + (f"; charset={part.charset}" if part.charset else "; charset=utf-8")
+    decoded, lossy = page_text.decode(data, content_type)
+    if part.mime_type == "text/html":
+        decoded, _title = page_text.html_to_markdown(decoded, page_url="", keep_links=False)
+    return decoded.replace("\r\n", "\n"), lossy
+
+
+# ── A new draft ──────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Draft:
+    """What `save_mail_draft` writes."""
+
+    sender: str
+    to: list[str]
+    cc: list[str]
+    bcc: list[str]
+    subject: str
+    body: str
+    in_reply_to: str = ""
+    references: str = ""
+
+
+def build(draft: Draft) -> bytes:
+    """The draft as an email: plain text in UTF-8, with the headers that keep a reply in its thread.
+
+    Raises:
+        ValueError: an address that is not one.
+    """
+    msg = EmailMessage(policy=email.policy.SMTP)
+    msg["From"] = draft.sender
+    for name, values in (("To", draft.to), ("Cc", draft.cc), ("Bcc", draft.bcc)):
+        if values:
+            msg[name] = ", ".join(values)
+    msg["Subject"] = draft.subject
+    msg["Date"] = email.utils.formatdate(localtime=False)
+    msg["Message-ID"] = email.utils.make_msgid(domain=draft.sender.rpartition("@")[2].strip("> ") or None)
+    if draft.in_reply_to:
+        msg["In-Reply-To"] = draft.in_reply_to
+    if draft.references:
+        msg["References"] = draft.references
+    msg.set_content(draft.body, charset="utf-8")
+    return msg.as_bytes()
+
+
+def check_addresses(values: list[str], what: str) -> list[str]:
+    """`values` stripped, each checked to hold one address.
+
+    Raises:
+        ValueError: one that holds no address, or several, naming `what`.
+    """
+    out = []
+    for value in values:
+        value = value.strip()
+        if not value:
+            continue
+        found = email.utils.getaddresses([value])
+        if len(found) != 1 or "@" not in found[0][1]:
+            raise ValueError(f"{what} holds {value!r}, which is not one email address; give each address apart.")
+        out.append(value)
+    return out
+
+
+def reply_subject(subject: str) -> str:
+    """`Re: <subject>`, unless it already starts so."""
+    return subject if subject[:3].casefold() == "re:" else f"Re: {subject}"
+
+
+def references_for(parent: Headers) -> str:
+    """A reply's References: the parent's, then the parent's own Message-ID (RFC 5322 §3.6.4)."""
+    chain = parent.references.split() if parent.references else (
+        [parent.in_reply_to] if parent.in_reply_to else [])
+    if parent.message_id:
+        chain.append(parent.message_id)
+    return " ".join(chain)

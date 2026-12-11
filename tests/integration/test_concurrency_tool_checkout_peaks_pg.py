@@ -221,6 +221,39 @@ def _calendar(monkeypatch):
         caldav_client.forget_server_state()
 
 
+PEAKS_OWNER = 'owner@proton.me'
+# The stand-in's UIDVALIDITY of INBOX and Drafts, and the UIDs the fixture's two emails and the draft get.
+PEAKS_EMAIL = f'{PEAKS_OWNER}/INBOX/1000/1'
+PEAKS_EMAIL_2 = f'{PEAKS_OWNER}/INBOX/1000/2'
+PEAKS_DRAFT = f'{PEAKS_OWNER}/Drafts/1003/3'
+
+
+@contextmanager
+def _mail(monkeypatch):
+    """A stand-in mail server (IMAP and SMTP) and settings for the `mail` plugin's tools, which use no database of
+    their own. Multi-user mode is waved as for the calendar tools (`_calendar`)."""
+    import datetime as dt
+
+    from src.plugins.mail import config as mail_config
+    from tests import _imap_fake
+
+    store = _imap_fake.Store()
+    for subject in ('peaks one', 'peaks two'):
+        store.add(PEAKS_OWNER, _imap_fake.Mail('INBOX', 'Shop <s@shop.example>', [PEAKS_OWNER], subject, 'quartzite',
+                                               dt.datetime(2026, 11, 18, 10, tzinfo=dt.timezone.utc),
+                                               attachments=[('a.txt', 'text/plain', b'peaks')]))
+    real_problems = mail_config.problems
+    with _imap_fake.serving(store) as (imap_port, smtp_port):
+        cfg = mail_config.MailSettings(_env_file=None, imap_host='127.0.0.1', imap_port=imap_port,
+                                       smtp_port=smtp_port, security='none', timeout_seconds=10,
+                                       accounts=[{'login': PEAKS_OWNER,
+                                                  'password': _imap_fake.PASSWORDS[PEAKS_OWNER]}])
+        monkeypatch.setattr(mail_config, 'current', lambda: cfg)
+        monkeypatch.setattr(mail_config, 'problems',
+                            lambda c: [p for p in real_problems(c) if 'MULTI_USER_MODE' not in p])
+        yield store
+
+
 def _upload_id(text_):
     match = re.search(r'upload_id\W+([A-Za-z0-9_-]{22})', text_)
     return match.group(1) if match else 'A' * 22
@@ -288,6 +321,17 @@ CALLS = [
     ('create_event', 'plugin:create_event', lambda s: (('peaks event', '2026-11-19T10:00'), {'calendar': 'Patipa'})),
     ('update_event', 'plugin:update_event', lambda s: ((PEAKS_EVENT,), {'summary': 'peaks, renamed'})),
     ('delete_event', 'plugin:delete_event', lambda s: ((PEAKS_EVENT,), {})),
+    # The `mail` plugin's mail tools, against the stand-in mail server (`_mail`): the draft saved is the one
+    # sent; the first email is moved, the second deleted.
+    ('list_mail_folders', 'plugin:list_mail_folders', lambda s: ((), {})),
+    ('list_mail', 'plugin:list_mail', lambda s: ((), {})),
+    ('read_mail', 'plugin:read_mail', lambda s: ((PEAKS_EMAIL,), {})),
+    ('read_mail_attachment', 'plugin:read_mail_attachment', lambda s: ((PEAKS_EMAIL, 1), {})),
+    ('mark_mail', 'plugin:mark_mail', lambda s: (([PEAKS_EMAIL],), {'starred': True})),
+    ('save_mail_draft', 'plugin:save_mail_draft', lambda s: (('peaks draft',), {'to': ['a@example.org']})),
+    ('send_mail_draft', 'plugin:send_mail_draft', lambda s: ((PEAKS_DRAFT, 'send it'), {})),
+    ('move_mail', 'plugin:move_mail', lambda s: (([PEAKS_EMAIL], 'Archive'), {})),
+    ('delete_mail', 'plugin:delete_mail', lambda s: (([PEAKS_EMAIL_2],), {})),
     ('index_status', 'index_status_impl', lambda s: ((), {})),
     ('create_task', 'create_task_impl', lambda s: (('peaks task',), {})),
     ('edit_task', 'edit_task_impl',
@@ -323,7 +367,7 @@ def _impl(name: str):
     """A core tool's tracked body in `tools`, or a plugin tool as the server registers it (`plugin:<tool>`)."""
     if name.startswith("plugin:"):
         tool = name.removeprefix("plugin:")
-        loaded = plugins.load(("kelno_vault", "caldav"))
+        loaded = plugins.load(("kelno_vault", "caldav", "mail"))
         (tracked,) = [fn for spec, fn in tools.plugin_tool_impls(loaded) if spec.name == tool]
         return tracked
     return getattr(tools, name)
@@ -342,7 +386,7 @@ def test_the_call_table_covers_every_registered_tool():
 
 async def test_every_registered_tool_stays_within_its_class_multiplier(env, monkeypatch):
     outputs, measured, over = {}, {}, []
-    with identity(env), _calendar(monkeypatch):
+    with identity(env), _calendar(monkeypatch), _mail(monkeypatch):
         for name, impl, args in CALLS:
             cls = concurrency.TOOL_CLASSES[name]
             positional, keywords = args(outputs)

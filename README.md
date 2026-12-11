@@ -60,6 +60,7 @@ backend of your choice (Ollama, OpenAI or Hugging Face TEI; see
   - [Tasks (fork)](#tasks-fork)
   - [Agent ledger (fork)](#agent-ledger-fork)
   - [Calendar (optional plugin)](#calendar-optional-plugin)
+  - [Mail (optional plugin)](#mail-optional-plugin)
 - [vs. other Obsidian MCP servers](#vs-other-obsidian-mcp-servers)
   - [vs. hosted memory systems](#vs-hosted-memory-systems)
   - [vs. an agent with raw file access](#vs-an-agent-with-raw-file-access)
@@ -281,20 +282,21 @@ looks the way it does.
 
 ## What's in the box
 
-The server exposes 51 MCP tools (43 in the core, `open_area`, `agent_path`
-and `agent_path_reached_by` from the `kelno_vault` plugin, and five calendar
-tools from the `caldav` plugin), plus the auth and ops layer around them. It also registers seven of upstream's tools that this
+The server exposes 60 MCP tools (43 in the core, `open_area`, `agent_path`
+and `agent_path_reached_by` from the `kelno_vault` plugin, five calendar
+tools from the `caldav` plugin and nine mail tools from the `mail` plugin), plus the auth and ops layer around them. It also registers seven of upstream's tools that this
 fork switches off ([FORK.md](FORK.md)): upstream's five task tools and
 `move_task`, for good, and `get_changes` until the owner
 decides. They stay described below where upstream describes them, each marked
 as switched off.
 
 Every tool is published with a `title` and MCP `ToolAnnotations`, all
-four hints set explicitly: `readOnlyHint` on the twenty-nine tools that only
+four hints set explicitly: `readOnlyHint` on the thirty-three tools that only
 read (search, read, list, graph, `list_tasks`, `index_status`, the four
 ledger readers, `check_upload`, `fetch_page`, `open_area`, the two path
-tools, `list_calendars` and `list_events`), `openWorldHint` on
-`import_from_url`, `fetch_page` and the five calendar tools, and
+tools, `list_calendars`, `list_events` and the four mail readers),
+`openWorldHint` on `import_from_url`, `fetch_page`, the five calendar tools
+and the nine mail tools, and
 `destructiveHint` set to false on every tool: claude.ai prompts on every call
 to a destructive tool and offers no "Always allow", so no tool is marked
 destructive here, unlike upstream. Clients that honour annotations run
@@ -925,6 +927,41 @@ tools leave it alone; a private one does not reach it at all. One login
 serves the deployment, so the tools refuse in multi-user mode. A missing setting makes each call refuse with
 `calendar_not_configured`; the server still starts. See
 [docs/architecture/calendar.md](docs/architecture/calendar.md).
+
+### Mail (optional plugin)
+
+With the `mail` plugin loaded (`PLUGINS` includes `mail`) and the `MAIL_*`
+settings below, nine tools read and handle email over IMAP and SMTP (written
+against hydroxide, a Proton Mail bridge), beside the vault:
+
+- `list_mail_folders(account?)`, the accounts and their folders, with counts;
+- `list_mail(account?, folder?, sender?, subject?, since?, until?, unread_only?, starred_only?, text?, limit=25)`,
+  emails newest first, searched by sender, subject and days, and by words in
+  their text when the other criteria leave at most 25 emails;
+- `read_mail(email, offset?)` and `read_mail_attachment(email, attachment)`,
+  which never mark an email read;
+- `save_mail_draft(text, to?, subject?, cc?, bcc?, account?, reply_to?, replaces?)`,
+  a draft in the account's Drafts, a reply kept in its thread;
+- `send_mail_draft(draft, owner_ok)`, only a draft already in Drafts;
+- `mark_mail(emails, read?, starred?)`, `move_mail(emails, folder)` and
+  `delete_mail(emails)`, which moves them to Trash and never deletes for good.
+
+To set it up:
+
+1. On the mail server or bridge: note each account's login and password (on
+   hydroxide, the bridge password `hydroxide auth` printed).
+2. In the server's settings: `MAIL_IMAP_HOST` (and the ports and
+   `MAIL_SECURITY` if not 993, 465 and TLS) and `MAIL_ACCOUNTS`, a JSON list
+   such as `[{"login": "me@proton.me", "password": "…", "addresses": ["me@proton.me"]}]`,
+   and `mail` added to `PLUGINS`; then restart.
+3. In each MCP client: refresh the server's tool list.
+
+A password opens the whole mailbox, so what agents may do with it is held by
+the tools: see
+[docs/architecture/mail.md](docs/architecture/mail.md). One set of accounts
+serves the deployment, so the tools refuse in multi-user mode. A missing
+setting makes each call refuse with `mail_not_configured`; the server still
+starts.
 
 ### Wikilink graph
 - `get_backlinks(path, limit=50)`, notes linking TO `path`
@@ -2379,12 +2416,17 @@ reason.
 | `VAULT_GUIDE_NOTE` | `CLAUDE.md` | The vault note `get_vault_guide` serves as the vault's own conventions, a vault-relative `.md` path such as `_/agent/Vault conventions.md`, for a vault whose root `CLAUDE.md` holds only Claude Code imports. A path that is absolute, holds `..`, `.` or a hidden folder, or is not `.md` stops the server at startup. A missing note gets the guide's "create one" message naming it, never the root `CLAUDE.md` in its place. With the `kelno_vault` plugin, `open_area` also returns this note's `## Working on an area` section |
 | `LIST_NOTES_DESCRIPTION_FIELD` | unset | A frontmatter field (e.g. `description`) that `list_notes` shows at the end of each note's line, before `open_url`, as ` — description: "…"`: one JSON-quoted line, a string value only, cut at 300 characters, read from the index. Not shown for a note in a private folder. Unset: listings as before |
 | `ARCHIVE_FOLDER` | unset | A folder mirroring the tree (e.g. `Archive`); `move_note` says when the folder a note left has a counterpart there |
-| `PLUGINS` | empty | Plugins loaded from `src/plugins/`, in the order they run (JSON list or comma-separated): `caldav` (the calendar tools above), `kelno_vault` (one vault's own conventions). A name that does not load stops the server at startup. See [docs/architecture/plugins.md](docs/architecture/plugins.md). |
+| `PLUGINS` | empty | Plugins loaded from `src/plugins/`, in the order they run (JSON list or comma-separated): `caldav` (the calendar tools above), `mail` (the mail tools above), `kelno_vault` (one vault's own conventions). A name that does not load stops the server at startup. See [docs/architecture/plugins.md](docs/architecture/plugins.md). |
 | `CALDAV_URL` | unset | With the `caldav` plugin: the CalDAV server's address (Nextcloud: `https://<host>/remote.php/dav`); https, or http to this machine only |
 | `CALDAV_USERNAME` / `CALDAV_PASSWORD` | unset | The CalDAV login and its app password; best a dedicated user the calendars are shared with |
 | `CALDAV_CALENDARS` | empty | The calendars agents see, by name or id, in this order; the first writable one takes new events. Empty: every calendar of the login, with a default only when exactly one is writable |
 | `CALDAV_TIMEZONE` | `TASKS_TIMEZONE` | The IANA zone event times are shown in, and times without an offset are read in |
 | `CALDAV_TIMEOUT_SECONDS` | `60` | How long one calendar tool call may wait on the CalDAV server, all its requests together (up to 120); room for a new session's logins, which take seconds each on a small Nextcloud |
+| `MAIL_IMAP_HOST` / `MAIL_IMAP_PORT` | unset / `993` | With the `mail` plugin: the IMAP server |
+| `MAIL_SMTP_HOST` / `MAIL_SMTP_PORT` | `MAIL_IMAP_HOST` / `465` | The SMTP server that sends |
+| `MAIL_SECURITY` | `tls` | `tls`, `starttls`, or `none`, allowed only to this machine, a private address or a name without a dot (another container) |
+| `MAIL_ACCOUNTS` | empty | A JSON list of accounts, each `{"login", "password", "addresses"}`: the login and password for IMAP and SMTP, and the addresses it sends from, the default first (empty: the login, when it is an address) |
+| `MAIL_TIMEOUT_SECONDS` | `60` | How long one mail tool call may wait on the mail server, all its commands together (up to 120) |
 | `TASKS_PLUGIN_SETTINGS_PATH` | `.obsidian/plugins/obsidian-tasks-plugin/data.json` | The Tasks plugin's settings file in the vault, read on every task call |
 | `VAULT_ALLOW_NAMED_STAGING_FALLBACK` | `false` | Accept named staging on filesystems without `O_TMPFILE`. One flag, both write paths. See [System requirements](#system-requirements). |
 | `WRITE_PRECONDITION_REQUIRED` | `false` | Require `expected_hash` on supported destructive calls. Creation is exempt; enable after clients adopt read hashes. A task write with a plain task id satisfies it, and `add_task` is exempt (see [Guarding edits against stale reads](#guarding-edits-against-stale-reads)). |
@@ -2925,7 +2967,7 @@ Every tool belongs to one of five classes (`src/services/concurrency.py`,
 | `vector` | `find_related` | 1 |
 | `write` | the seventeen writers: the ten that change vault files (`create_note`, `edit_note`, `move_note`, `delete_note`, `set_frontmatter`, `write_file`, `delete_file`, `move_file`, `delete_folder`, `import_from_url`), the three task writers (`create_task`, `edit_task`, `set_task_status`) and the four ledger writers | 1 |
 | `scan` | `keyword_search`, `list_notes`, `get_tags`, `get_neighborhood`, `find_orphans`, `list_files`, `list_tasks`, `index_status`, `open_area`, `agent_path`, `agent_path_reached_by` | 2 |
-| `light` | `read_note`, `read_notes`, `read_file`, `get_recent`, `get_vault_guide`, `get_backlinks`, `get_links`, `request_upload`, `check_upload`, `request_download`, `fetch_page`, `ledger_get`, `ledger_digest`, `ledger_topics`, and the five calendar tools (`caldav`), whose three writers still spend the write rate limit: they wait on an outside server and must not hold the vault writers' slot | 4 |
+| `light` | `read_note`, `read_notes`, `read_file`, `get_recent`, `get_vault_guide`, `get_backlinks`, `get_links`, `request_upload`, `check_upload`, `request_download`, `fetch_page`, `ledger_get`, `ledger_digest`, `ledger_topics`, the five calendar tools (`caldav`) and the nine mail tools (`mail`), whose writers still spend the write rate limit: they wait on an outside server and must not hold the vault writers' slot | 4 |
 
 Upstream's switched-off tools keep their classes: its task writers and
 `move_task` are `write`, and `get_changes`, `task_agenda` and its `list_tasks`

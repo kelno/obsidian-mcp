@@ -68,6 +68,16 @@ COVERAGE = {
     'create_event': [('refused', 'test_caldav_plugin.py::test_a_read_only_calendar_is_refused_before_writing'), ('success', 'test_caldav_plugin.py::test_create_a_timed_event_lasts_an_hour_by_default')],
     'update_event': [('refused', 'test_caldav_plugin.py::test_a_repeating_event_needs_an_occurrence_or_all_occurrences'), ('success', 'test_caldav_plugin.py::test_one_occurrence_moves_and_the_others_stay')],
     'delete_event': [('refused', 'test_caldav_plugin.py::test_deleting_a_repeating_event_needs_an_occurrence_or_all_occurrences'), ('success', 'test_caldav_plugin.py::test_delete_one_occurrence_leaves_the_rest')],
+    # The `mail` plugin's mail tools.
+    'list_mail_folders': [('refused', 'test_mail_plugin.py::test_a_malformed_account_list_is_refused_without_echoing_it'), ('success', 'test_mail_plugin.py::test_list_mail_folders_gives_each_account_its_folders_roles_and_counts')],
+    'list_mail': [('refused', 'test_mail_plugin.py::test_missing_settings_are_named_and_nothing_is_reached'), ('success', 'test_mail_plugin.py::test_list_mail_lists_the_inbox_newest_first_with_ids_and_the_access_line')],
+    'read_mail': [('refused', 'test_mail_plugin.py::test_an_id_from_a_renumbered_folder_is_not_found'), ('success', 'test_mail_plugin.py::test_read_mail_gives_the_text_and_attachments_and_leaves_it_unread')],
+    'read_mail_attachment': [('refused', 'test_mail_plugin.py::test_attachments_come_as_text_image_or_base64'), ('success', 'test_mail_plugin.py::test_attachments_come_as_text_image_or_base64')],
+    'save_mail_draft': [('refused', 'test_mail_plugin.py::test_a_bad_address_is_refused_before_anything_is_written'), ('success', 'test_mail_plugin.py::test_a_reply_draft_keeps_its_thread_and_answers_where_asked')],
+    'send_mail_draft': [('refused', 'test_mail_plugin.py::test_only_a_draft_can_be_sent'), ('success', 'test_mail_plugin.py::test_send_sends_the_draft_as_saved_in_its_thread_and_takes_it_out_of_drafts')],
+    'mark_mail': [('refused', 'test_mail_plugin.py::test_writers_refuse_a_read_only_credential'), ('success', 'test_mail_plugin.py::test_mark_mail_reads_and_stars_on_request')],
+    'move_mail': [('refused', 'test_mail_plugin.py::test_move_mail_archives_and_refuses_trash_and_server_folders'), ('success', 'test_mail_plugin.py::test_move_mail_archives_and_refuses_trash_and_server_folders')],
+    'delete_mail': [('refused', 'test_mail_plugin.py::test_nothing_is_moved_or_deleted_from_a_folder_that_gathers_others'), ('success', 'test_mail_plugin.py::test_delete_mail_puts_emails_in_trash_and_never_deletes_for_good')],
 }
 
 # Tools registered after the typed-tool-outcomes inventory was archived. Their
@@ -88,16 +98,16 @@ def test_every_registered_tool_has_inventory_and_live_behavioral_references():
     from src import plugins
     registered = {tool.name for tool in mcp._tool_manager.list_tools()}
     # The suite runs with PLUGINS empty: the plugins' tools are counted from the plugins.
-    plugin_tools = {tool.name for plugin in plugins.load(("kelno_vault", "caldav")) for tool in plugin.tools}
+    plugin_tools = {tool.name for plugin in plugins.load(("kelno_vault", "caldav", "mail")) for tool in plugin.tools}
     assert not registered & plugin_tools
     registered |= plugin_tools
     # Upstream's tools the fork switched off are not registered, but are covered.
     from src.mcp_server.server import SWITCHED_OFF
     registered |= SWITCHED_OFF
     assert set(COVERAGE) == registered
-    # 42 core tools, `open_area`, `agent_path` and `agent_path_reached_by` (kelno_vault), caldav's five
+    # 42 core tools, `open_area`, `agent_path` and `agent_path_reached_by` (kelno_vault), caldav's five, mail's nine
     # and upstream's eight switched off.
-    assert len(registered) == 58
+    assert len(registered) == 67
     root = Path(__file__).resolve().parents[1]
     inventory = (root / 'openspec/changes/archive/2026-09-06-typed-tool-outcomes/inventory.md').read_text()
     for tool, references in COVERAGE.items():
