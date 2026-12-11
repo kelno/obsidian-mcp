@@ -821,9 +821,9 @@ def test_the_instructions_lead_names_the_three_search_peers():
 
 def test_the_class_mapping():
     assert concurrency.TOOL_CLASSES["hybrid_search"] == "embedding"
-    # 6 since #428 (the task tools); the fork's 11 since its calendar tools;
+    # 6 since #428 (the task tools); the fork's 11 since its calendar tools, 12 since its mail tools;
     # hybrid_search's class is unchanged.
-    assert concurrency.CLASS_MAPPING_VERSION == 11
+    assert concurrency.CLASS_MAPPING_VERSION == 12
 
 
 @pytest.mark.parametrize("value", [0, 1001])

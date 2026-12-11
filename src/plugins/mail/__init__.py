@@ -22,14 +22,15 @@ from src.plugins.mail import tools
 
 GUIDE = (
     "## Mail (this server)\n\n"
-    "The mail tools reach the owner's mailboxes, separate from the vault. Listing and searching emails "
+    "The mail tools reach the owner's mailboxes, which are separate from the vault. Listing and searching emails "
     "(`list_mail`) is free. Open an email (`read_mail`) or an attachment (`read_mail_attachment`) when it looks "
-    "relevant to the work at hand: one from a service (a shop, a bank, a platform) freely, one from a person only "
-    "after asking the owner. The line is fuzzy, and holding it most of the time is enough. Opening never marks an "
-    "email read; after telling the owner about an unread one, ask whether to mark it read. To write an email, save "
-    "a draft (`save_mail_draft`): the owner checks and sends it from their mail app, which is their usual way. "
-    "Send a draft from here (`send_mail_draft`) only once the owner has seen that draft and explicitly said to send "
-    "it. Mark, star, move or delete emails (`mark_mail`, `move_mail`, `delete_mail`) only when the owner asks; "
+    "relevant to the work at hand. One from a service (a shop, an administration, a platform) can be opened freely, "
+    "while one from a person is usually personal, so ask the owner first unless they asked for it. When you can't "
+    "tell which it is, ask, but the line is fuzzy, and holding it most of the time is enough. Opening never marks an "
+    "email read, so after telling the owner about an unread one, ask whether to mark it read. To write an email, "
+    "save a draft (`save_mail_draft`), which the owner checks and sends from their mail app, their usual way. Send a "
+    "draft from here (`send_mail_draft`) only once the owner has seen that draft and explicitly said to send it. "
+    "Mark, star, move or delete emails (`mark_mail`, `move_mail`, `delete_mail`) only when the owner asks, and "
     "deleting puts them in Trash, where the owner can still get them back for a while. To follow a conversation, "
     "search by its subject or its people."
 )

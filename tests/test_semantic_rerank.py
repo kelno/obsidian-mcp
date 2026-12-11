@@ -629,9 +629,9 @@ def test_the_concurrency_class_is_unchanged():
 
     assert concurrency.TOOL_CLASSES["semantic_search"] == "embedding"
     assert concurrency.TOOL_CLASSES["hybrid_search"] == "embedding"
-    # 6 since #428 (the task tools); the fork's 11 since its calendar tools; the
+    # 6 since #428 (the task tools); the fork's 11 since its calendar tools, 12 since its mail tools; the
     # rerank change itself bumped nothing.
-    assert concurrency.CLASS_MAPPING_VERSION == 11
+    assert concurrency.CLASS_MAPPING_VERSION == 12
 
 
 # ── #355 merge: the transition line and the locator on rerank=true pages ───

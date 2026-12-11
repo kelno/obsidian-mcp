@@ -870,11 +870,11 @@ async def delete_mail_impl(emails: list[str]) -> MailChangeResult:
 # coding guide): the access line when it holds a list, the read status when it has just read an email, the send
 # rule when it has just saved a draft.
 
-ACCESS_NOTE = ("Open an email when it looks relevant to the work at hand: one from a service (a shop, a bank, a "
-               "platform) freely, one from a person only after asking the owner.")
+ACCESS_NOTE = ("An email that looks relevant to the work at hand can be opened freely when it comes from a service, "
+               "and only when the owner asked for it or says yes when it comes from a person.")
 UNREAD_NOTE = ("It is still unread, since reading it here changed nothing. Once you have told the owner about it, ask "
-               "them whether to mark it read (mark_mail).")
-DRAFT_NOTE = ("Saved in Drafts, where the owner sees it in their mail app; nothing was sent. Show it to the owner. "
+               "them whether to mark it read (mark_mail), once for all of them when there are several.")
+DRAFT_NOTE = ("Saved in Drafts, where the owner sees it in their mail app, and nothing was sent. Show it to the owner. "
               "Send it from here (send_mail_draft) only once they have seen this draft and said to send it.")
 MOVED_NOTE = "Moved emails get new ids in their new folder: list it to act on them again."
 DELETED_NOTE = ("They are in Trash, where the owner can still get them back for a while. These tools do not delete "
@@ -911,7 +911,8 @@ _A_REPLY_TO = Field(description="The id of the email this answers, so the draft 
 _A_REPLACES = Field(description="The id of an earlier draft this one replaces, which goes to Trash once this one is "
                                 "saved.")
 _A_DRAFT = Field(description="The draft's id, as save_mail_draft or list_mail in Drafts gives it.")
-_A_OWNER_OK = Field(description="The owner's own words telling you to send this draft, after seeing it.")
+_A_OWNER_OK = Field(description="The owner's words, quoted, telling you to send this draft after they saw it as it is "
+                                "now.")
 _A_EMAILS = Field(description=f"The emails' ids, as list_mail gives them (at most {MAX_CHANGE}).")
 _A_READ = Field(description="true marks them read, false unread.")
 _A_STAR = Field(description="true stars them, false removes the star.")
@@ -942,14 +943,11 @@ async def list_mail(
 ) -> MailListResult:
     """List or search the owner's emails in a folder, newest first, without opening them.
 
-    Listing is free. Each email gives its id (`email`, for the other mail
-    tools), sender, subject, date and whether it is unread; in Sent and
-    Drafts also `to`. Search by sender, subject and days; `text` also
-    reads the emails' text when the other criteria leave few enough, and
-    `text_searched_in` says where it looked. Without `account`, every
-    account is searched. Open an email with read_mail only when it looks
-    relevant to the work at hand: one from a service freely, one from a
-    person after asking the owner.
+    Each email gives its id (`email`, for the other mail tools), sender,
+    subject, date and whether it is unread; in Sent and Drafts also `to`.
+    Search by sender, subject and days; `text` also reads the emails' text
+    when the other criteria leave few enough, and `text_searched_in` says
+    where it looked. Without `account`, every account is searched.
     """
     return await list_mail_impl(account=account, folder=folder, sender=sender, subject=subject, since=since,
                                 until=until, unread_only=unread_only, starred_only=starred_only, text=text,
@@ -960,14 +958,16 @@ async def read_mail(
     email: Annotated[str, _A_EMAIL],
     offset: Annotated[int, _A_OFFSET] = 0,
 ) -> MailReadResult:
-    """Open one email: its headers, its text and its attachments' names, without marking it read.
+    """Open one email. One from a person only when the owner asked for it or agreed.
 
-    Open an email only when it looks relevant to the work at hand: one from
-    a service (a shop, a bank, a platform) freely, one from a person only
-    after asking the owner. An HTML email comes as Markdown. Attachments are
-    listed by number; read_mail_attachment opens one, under the same rule.
-    The email stays unread: after telling the owner about an unread one, ask
-    whether to mark it read (mark_mail).
+    Open an email when it looks relevant to the work at hand. One from a
+    service (a shop, an administration, a platform) can be opened freely,
+    while one from a person is usually personal, so ask the owner first
+    unless they asked for it. When you can't tell which it is, ask, but the
+    line is fuzzy and the owner accepts a mistake now and then. The result
+    gives the email's headers, its text (an HTML email comes as Markdown)
+    and its attachments by number, which read_mail_attachment opens under
+    the same rule. Opening never marks the email read.
     """
     return await read_mail_impl(email=email, offset=offset)
 
@@ -998,8 +998,8 @@ async def save_mail_draft(
     """Write an email as a draft in the account's Drafts, new or a reply. It never sends.
 
     It requires a read-write connection. This is the usual way to write
-    an email for the owner: they see the draft in their mail app, check it
-    and send it themselves. A reply (`reply_to`) goes from the address the
+    an email for the owner, who sees the draft in their mail app, checks it
+    and sends it themselves. A reply (`reply_to`) goes from the address the
     email was sent to, and keeps its thread. To change a draft, save the new
     version with `replaces`. The result shows the draft as saved, and its
     id, to show the owner.
@@ -1012,10 +1012,10 @@ async def send_mail_draft(
     draft: Annotated[str, _A_DRAFT],
     owner_ok: Annotated[str, _A_OWNER_OK],
 ) -> DraftResult:
-    """Send a draft from the account's Drafts, only once the owner has seen it and explicitly said to send it.
+    """Send a draft, only once the owner has seen it and explicitly said to send it.
 
     It requires a read-write connection. It sends exactly the draft as it
-    is in Drafts, and nothing else: to send something new, save it with
+    is in Drafts, and nothing else. To send something new, save it with
     save_mail_draft, show it to the owner, and send that draft after their
     OK. The usual way is still for the owner to send a draft themselves.
     The sent draft leaves Drafts; the email is in Sent.
@@ -1041,7 +1041,8 @@ async def move_mail(
 ) -> MailChangeResult:
     """Move or archive emails to another folder, only when the owner asks.
 
-    It requires a read-write connection. Moving into Trash is delete_mail's.
+    It requires a read-write connection. To put emails in Trash, use
+    delete_mail.
     Moved emails get new ids.
     """
     return await move_mail_impl(emails=emails, folder=folder)
@@ -1051,8 +1052,7 @@ async def delete_mail(emails: Annotated[list[str], _A_EMAILS]) -> MailChangeResu
     """Delete emails into Trash, only when the owner explicitly asks to delete them.
 
     It requires a read-write connection. The owner can get them back from
-    Trash for a while; nothing is deleted for good, and emails already in
-    Trash are left alone.
+    Trash for a while, and emails already in Trash are left alone.
     """
     return await delete_mail_impl(emails=emails)
 
