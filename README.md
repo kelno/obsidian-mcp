@@ -915,11 +915,17 @@ password reaches nothing else. With Nextcloud:
    listed, and its writes refused).
 3. In Nextcloud, logged in as that user: Settings → Security → Devices &
    sessions, create an app password.
-4. In the server's settings: `CALDAV_URL`
-   (`https://<nextcloud host>/remote.php/dav`), `CALDAV_USERNAME`,
-   `CALDAV_PASSWORD` (the app password) and `CALDAV_CALENDARS` (the shared
-   calendars, by name; without it, the user's own calendar, which no one else
-   sees, would take new events), and `caldav` added to `PLUGINS`; then restart.
+4. In the server's settings: add these, then restart.
+   ```
+   PLUGINS=caldav
+   CALDAV_URL=https://<nextcloud host>/remote.php/dav
+   CALDAV_USERNAME=agents
+   # The app password from step 3
+   CALDAV_PASSWORD=<app password>
+   # The shared calendars, by name. Without it, the user's own calendar,
+   # which no one else sees, would take new events.
+   CALDAV_CALENDARS=Personal,Work
+   ```
 5. In each MCP client: refresh the server's tool list.
 
 An event marked confidential reaches that user only as busy time, and the
@@ -950,10 +956,21 @@ To set it up:
 
 1. On the mail server or bridge: note each account's login and password (on
    hydroxide, the bridge password `hydroxide auth` printed).
-2. In the server's settings: `MAIL_IMAP_HOST` (and the ports and
-   `MAIL_SECURITY` if not 993, 465 and TLS) and `MAIL_ACCOUNTS`, a JSON list
-   such as `[{"login": "me@proton.me", "password": "…", "addresses": ["me@proton.me"]}]`,
-   and `mail` added to `PLUGINS`; then restart.
+2. In the server's settings: add these, then restart. The example is for
+   hydroxide in a container named `protonbridge`, on the same container
+   network; a server reached over TLS on 993 and 465 needs only
+   `MAIL_IMAP_HOST`.
+   ```
+   PLUGINS=mail
+   MAIL_IMAP_HOST=protonbridge
+   MAIL_IMAP_PORT=1143
+   MAIL_SMTP_PORT=1025
+   # In clear: allowed only to this machine, a private address or another container
+   MAIL_SECURITY=none
+   # A JSON list on one line. "addresses" (the default first) is needed only
+   # when the login is not the address the account sends from.
+   MAIL_ACCOUNTS=[{"login": "me@proton.me", "password": "<bridge password>"}]
+   ```
 3. In each MCP client: refresh the server's tool list.
 
 A password opens the whole mailbox, so what agents may do with it is held by
