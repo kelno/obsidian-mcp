@@ -352,6 +352,27 @@ async def test_read_mail_turns_an_html_email_into_markdown(inbox):
     assert "Gym hours change in January." in result.text and "<" not in result.text
 
 
+async def test_a_plain_email_is_read_as_plain_text_though_its_structure_says_html(inbox):
+    # The stand-in, as hydroxide, calls the text of an email without attachments text/html in BODYSTRUCTURE.
+    inbox.add(OWNER, Mail("INBOX", "Post <track@post.example>", [OWNER], "Your parcel",
+                          "Hello Senna,\n\nYour parcel:\n- item A\n\nTrack it: <https://track.example/abc?id=1>\n",
+                          when("2026-12-11 09:00")))
+    result = await call("read_mail")(email=await _id_of("Your parcel"))
+    assert result.text.startswith("Hello Senna,\n\nYour parcel:\n- item A\n\n")
+    assert "<https://track.example/abc?id=1>" in result.text
+    found = await call("list_mail")(account=OWNER, sender="post", text="track.example/abc")
+    assert [e.subject for e in found.emails] == ["Your parcel"] and found.text_searched_in == "text"
+
+
+async def test_a_line_break_in_a_search_value_never_ends_the_command(inbox):
+    for value in ("x\r\nZZ1 SELECT Archive\r\nZZ2 UID MOVE 1:* Archive", "a\nb"):
+        result = await call("list_mail")(account=OWNER, sender=value, subject=value)
+        assert result.error is None and not result.emails
+    assert len(inbox.in_folder(OWNER, "INBOX")) == 4 and inbox.in_folder(OWNER, "Archive") == []
+    with pytest.raises(ValueError):
+        mail_imap.quote("a\r\nb")
+
+
 async def test_read_mail_pages_a_long_text(inbox, monkeypatch):
     monkeypatch.setattr(mail_tools, "TEXT_MAX_CHARS", 20)
     eid = await _id_of("Your order 4471")
@@ -422,6 +443,34 @@ async def test_a_draft_replaces_an_earlier_one(inbox):
     assert [m.text.strip() for m in inbox.in_folder(OWNER, "Trash")] == ["v1"]
 
 
+async def test_a_reply_to_an_email_the_owner_sent_goes_to_its_recipients(inbox):
+    inbox.add(OWNER, Mail("Sent", "Owner <owner@protonmail.com>", ["Shop <shop@example.com>"], "Return",
+                          "Can I return item 3?", when("2026-12-10 10:00")))
+    parent = await _id_of("Return", folder="Sent")
+    result = await call("save_mail_draft")(reply_to=parent, text="Any news?")
+    assert result.to == ["Shop <shop@example.com>"] and result.sender == "owner@protonmail.com"
+
+
+async def test_a_line_break_in_the_subject_is_refused_and_nothing_is_saved(inbox):
+    result = await call("save_mail_draft")(account=OWNER, to=["a@example.com"], subject="Hi\r\nBcc: x@y.z",
+                                           text="x")
+    assert code(result) == "invalid_argument" and "line break" in result.error
+    assert inbox.in_folder(OWNER, "Drafts") == []
+
+
+async def test_a_draft_that_could_not_replace_the_earlier_one_is_still_given(inbox, monkeypatch):
+    first = await call("save_mail_draft")(account=OWNER, to=["a@example.com"], subject="Hi", text="v1")
+
+    def failing(_session, _folders, _eid):
+        raise mail_imap.MailError("mail_unavailable", "The mail server refused removing emails: busy")
+
+    monkeypatch.setattr(mail_tools, "_remove_draft", failing)
+    second = await call("save_mail_draft")(replaces=first.draft, to=["a@example.com"], subject="Hi", text="v2")
+    assert second.error is None and second.draft and second.draft != first.draft
+    assert any("both are there" in n for n in second.notes)
+    assert sorted(d.text.strip() for d in inbox.in_folder(OWNER, "Drafts")) == ["v1", "v2"]
+
+
 async def test_a_draft_needs_an_account_when_several_are_set_up(inbox):
     result = await call("save_mail_draft")(to=["a@example.com"], text="x")
     assert code(result) == "invalid_argument" and "account" in result.error
@@ -454,6 +503,7 @@ async def test_send_sends_the_draft_as_saved_in_its_thread_and_takes_it_out_of_d
     saved = await call("save_mail_draft")(reply_to=parent, text="Lovely, thanks!", bcc=["me@example.org"])
     result = await call("send_mail_draft")(draft=saved.draft, owner_ok="yes, send it")
     assert result.action == "sent" and result.subject == "Re: Holiday photos"
+    assert result.text.strip() == "Lovely, thanks!" and result.notes is None
     ((login, recipients, data),) = inbox.sent
     assert login == OWNER
     assert set(recipients) == {"helene.d@example.net", "me@example.org"}
@@ -483,6 +533,15 @@ async def test_a_draft_gone_or_changed_since_is_not_sent(inbox):
     await call("send_mail_draft")(draft=saved.draft, owner_ok="go")
     again = await call("send_mail_draft")(draft=saved.draft, owner_ok="go")
     assert code(again) == "not_found" and len(inbox.sent) == 1
+
+
+async def test_recipients_the_server_refused_are_named(inbox):
+    saved = await call("save_mail_draft")(account=OWNER, to=["a@example.com", "b@refused.example"], subject="Hi",
+                                          text="x")
+    result = await call("send_mail_draft")(draft=saved.draft, owner_ok="go")
+    assert result.action == "sent" and any("b@refused.example" in n for n in result.notes)
+    ((_login, recipients, _data),) = inbox.sent
+    assert recipients == ["a@example.com"]
 
 
 async def test_a_draft_without_recipient_is_not_sent(inbox):
@@ -528,6 +587,28 @@ async def test_delete_mail_puts_emails_in_trash_and_never_deletes_for_good(inbox
     again = await call("delete_mail")(emails=[in_trash])
     assert code(again) == "invalid_argument" and "already in Trash" in again.error
     assert [m.subject for m in inbox.in_folder(OWNER, "Trash")] == ["Newsletter"]
+
+
+async def test_an_update_another_client_sent_changes_no_email_not_named(inbox):
+    newsletter = await _id_of("Newsletter")
+    photos = next(m for m in inbox.in_folder(OWNER, "INBOX") if m.subject == "Holiday photos")
+    # Sent unasked before each FETCH answer: one with a UID (a standard server), one without (hydroxide).
+    inbox.unasked = [f"* 2 FETCH (UID {photos.uid} FLAGS (\\Seen))", "* 3 FETCH (FLAGS (\\Seen))"]
+    result = await call("delete_mail")(emails=[newsletter, newsletter])
+    assert result.changed == 1 and [n for n in result.notes if "no longer there" in n] == []
+    assert [m.subject for m in inbox.in_folder(OWNER, "Trash")] == ["Newsletter"]
+    assert photos.folder == "INBOX"
+
+
+async def test_a_change_across_folders_is_checked_whole_before_anything_changes(inbox):
+    newsletter = await _id_of("Newsletter")
+    in_all_mail = await _id_of("Statement", folder="All Mail")
+    result = await call("delete_mail")(emails=[newsletter, in_all_mail])
+    assert code(result) == "invalid_argument" and "Nothing changed" in result.error
+    assert inbox.in_folder(OWNER, "Trash") == [] and len(inbox.in_folder(OWNER, "INBOX")) == 4
+    gone = newsletter.replace("/INBOX/", "/Gone/")
+    unlisted = await call("mark_mail")(emails=[gone], read=True)
+    assert code(unlisted) == "not_found"
 
 
 async def test_nothing_is_moved_or_deleted_from_a_folder_that_gathers_others(inbox):

@@ -315,17 +315,19 @@ def _day(value: str | None, name: str) -> dt.date | None:
         raise _Refusal("invalid_argument", f"`{name}` must be a date, YYYY-MM-DD, not {value!r}.") from None
 
 
-def _ascii(value: str) -> bool:
-    return value.isascii()
+def _plain(value: str) -> bool:
+    """Whether `value` can go in a quoted string: printable ASCII only. A line break there would end the command
+    line, and the rest would be read as more commands; such a value goes as a literal, which carries its length."""
+    return all(" " <= ch <= "~" for ch in value)
 
 
 def _search(session: imap.Session, base: list[str], fields: list[tuple[str, str]]) -> set[int]:
-    """The UIDs matching `base` and every `(FIELD, value)`: ASCII values in one search, each other one apart (a
+    """The UIDs matching `base` and every `(FIELD, value)`: plain values in one search, each other one apart (a
     command carries one UTF-8 literal), the answers intersected."""
-    plain = [c for field, value in fields if _ascii(value) for c in (field, imap.quote(value))]
+    plain = [c for field, value in fields if _plain(value) for c in (field, imap.quote(value))]
     found = set(session.search(base + plain))
     for field, value in fields:
-        if not _ascii(value):
+        if not _plain(value):
             found &= set(session.search(base + [field], literal=value))
     return found
 
@@ -395,13 +397,26 @@ def _text_filter(session: imap.Session, base: list[str], uids: list[int], dated:
         part = message.text_part(message.parts(item.items.get("BODYSTRUCTURE")))
         if part is not None:
             by_section.setdefault(part.section, []).append((item.uid, part))
-    for section, members in by_section.items():
-        parts_of = dict(members)
-        for item in session.fetch([u for u, _p in members], f"(UID BODY.PEEK[{section}])"):
-            raw = item.body(f"BODY.PEEK[{section}]")
-            if raw is not None and folded in message.part_text(raw, parts_of[item.uid])[0].casefold():
-                keep.add(item.uid)
+    for members in by_section.values():
+        for uid, (part, raw) in _text_of_parts(session, members).items():
+            if folded in message.part_text(raw, part)[0].casefold():
+                keep.add(uid)
     return [(w, u) for w, u in dated if u in keep], "text", None
+
+
+def _text_of_parts(session: imap.Session, members: list[tuple[int, message.Part]]
+                   ) -> dict[int, tuple[message.Part, bytes]]:
+    """The bytes of each email's text part, all in one section, with the part as its own MIME header gives it
+    (`message.as_served`): BODYSTRUCTURE alone may call a plain-text email HTML."""
+    section = members[0][1].section
+    mime = message.mime_section(members[0][1])
+    parts_of = dict(members)
+    out = {}
+    for item in session.fetch(list(parts_of), f"(UID BODY.PEEK[{section}] BODY.PEEK[{mime}])"):
+        raw = item.body(f"BODY.PEEK[{section}]")
+        if raw is not None:
+            out[item.uid] = (message.as_served(parts_of[item.uid], item.body(f"BODY.PEEK[{mime}]")), raw)
+    return out
 
 
 async def list_mail_impl(account: str | None = None, folder: str = "INBOX", sender: str | None = None,
@@ -488,8 +503,8 @@ async def read_mail_impl(email: str, offset: int = 0) -> MailReadResult:
             part = message.text_part(opened.parts)
             raw = b""
             if part is not None:
-                got = session.fetch([eid.uid], f"(UID BODY.PEEK[{part.section}])")
-                raw = next((g.body(f"BODY.PEEK[{part.section}]") or b"" for g in got if g.uid == eid.uid), b"")
+                got = _text_of_parts(session, [(eid.uid, part)])
+                part, raw = got.get(eid.uid, (part, b""))
             return opened, part, raw
 
         opened, part, raw = await imap.run(cfg, acct, work)
@@ -581,11 +596,21 @@ def _sender_for(account: config.Account, parent: message.Headers | None) -> str:
     """A draft's From: on a reply, the account's address the email was sent to; else its default address."""
     mine = account.sends_from()
     if parent is not None:
-        reached = {message.bare_address(a) for a in parent.to + parent.cc}
+        # The address the email reached, or, for an email the owner sent, the one it left from.
+        reached = {message.bare_address(a) for a in parent.to + parent.cc + [parent.sender]}
         for address in mine:
             if message.bare_address(address) in reached:
                 return address
     return mine[0]
+
+
+def _reply_recipients(account: config.Account, parent: message.Headers) -> list[str]:
+    """Who a reply goes to by default: whom the email asks replies to go to (its Reply-To, else its sender), or,
+    for an email the owner sent, whom it went to, as a mail app follows up in a thread."""
+    mine = {message.bare_address(a) for a in account.sends_from()}
+    if message.bare_address(parent.sender) in mine and parent.to:
+        return parent.to
+    return parent.reply_to or [parent.sender]
 
 
 async def save_mail_draft_impl(text: str, to: list[str] | None = None, subject: str | None = None,
@@ -612,12 +637,14 @@ async def save_mail_draft_impl(text: str, to: list[str] | None = None, subject: 
             given_bcc = message.check_addresses(list(bcc or []), "`bcc`")
         except ValueError as exc:
             raise _Refusal("invalid_argument", str(exc)) from exc
+        if subject and ("\r" in subject or "\n" in subject):
+            raise _Refusal("invalid_argument", "`subject` holds a line break, which a subject can't. Nothing was saved.")
 
         def work(session: imap.Session):
             parent = None
             if parent_id is not None:
                 parent = _read_email(session, parent_id).head
-            recipients = given_to or ((parent.reply_to or [parent.sender]) if parent else [])
+            recipients = given_to or (_reply_recipients(acct, parent) if parent else [])
             title = subject.strip() if subject and subject.strip() else (
                 message.reply_subject(parent.subject) if parent else "")
             draft = message.Draft(
@@ -633,13 +660,17 @@ async def save_mail_draft_impl(text: str, to: list[str] | None = None, subject: 
                 _read_email(session, old_id)   # still there, under this id: refused otherwise, before saving
             where = session.append(drafts.name, "(\\Draft \\Seen)", message.build(draft))
             saved = str(EmailId(acct.login, drafts.name, where[0], where[1])) if where else None
-            replaced = False
+            replaced, kept = False, None
             if old_id is not None:
-                _remove_draft(session, folders, old_id)
-                replaced = True
-            return draft, saved, replaced
+                # The new draft is saved by now: a failure here leaves the old one, and is said, not refused.
+                try:
+                    _remove_draft(session, folders, old_id)
+                    replaced = True
+                except (_Refusal, imap.MailError) as exc:
+                    kept = exc.message
+            return draft, saved, replaced, kept
 
-        draft, saved, replaced = await imap.run(cfg, acct, work)
+        draft, saved, replaced, kept = await imap.run(cfg, acct, work)
         logger.info("mail: saved a draft in %s%s", acct.login, " (a reply)" if parent_id else "")
         notes = []
         if not draft.to and not draft.cc and not draft.bcc:
@@ -649,6 +680,9 @@ async def save_mail_draft_impl(text: str, to: list[str] | None = None, subject: 
             notes.append("The mail server did not say the draft's id: find it with list_mail in Drafts.")
         if replaced:
             notes.append(f"The earlier draft {old_id} went to Trash.")
+        if kept is not None:
+            notes.append(f"The new draft is saved, but the earlier draft {old_id} could not be taken out of Drafts "
+                         f"({kept}), so both are there: tell the owner, and don't save it again.")
         notes.append(DRAFT_NOTE)
         return DraftResult(action="saved", draft=saved, account=acct.login, sender=draft.sender, to=draft.to or None,
                            cc=draft.cc or None, bcc=draft.bcc or None, subject=draft.subject, text=draft.body,
@@ -709,10 +743,13 @@ async def send_mail_draft_impl(draft: str, owner_ok: str) -> DraftResult:
         sender = message.bare_address(str(outgoing.get("From", ""))) or acct.sends_from()[0]
         outgoing["Message-ID"] = email.utils.make_msgid(domain=sender.rpartition("@")[2] or None)
         outgoing["Date"] = email.utils.formatdate(localtime=False)
-        await smtp.send(cfg, acct, outgoing)
+        refused = await smtp.send(cfg, acct, outgoing)
         logger.info("mail: sent a draft from %s", acct.login)
         head = message.headers(raw.split(b"\r\n\r\n", 1)[0] if b"\r\n\r\n" in raw else raw.split(b"\n\n", 1)[0])
         notes = []
+        if refused:
+            notes.append(f"The mail server refused {len(refused)} of the recipients, so it did not go to them: "
+                         f"{', '.join(refused)}. It went to the others. Tell the owner.")
 
         def tidy(session: imap.Session):
             _remove_draft(session, session.folders(), did)
@@ -722,9 +759,11 @@ async def send_mail_draft_impl(draft: str, owner_ok: str) -> DraftResult:
         except (_Refusal, imap.MailError) as exc:
             notes.append(f"It was sent, but the draft could not be taken out of Drafts ({exc.message}), so it is still "
                          "there: do not send it again, and tell the owner to delete it.")
+        # What left, as it left: a draft the owner changed in a mail app that keeps its id sends the changed text.
         return DraftResult(action="sent", account=acct.login, sender=head.sender, to=head.to or None,
                            cc=head.cc or None, bcc=head.bcc or None, subject=head.subject,
-                           in_reply_to=head.in_reply_to or None, notes=notes or None)
+                           text=message.body_text(outgoing), in_reply_to=head.in_reply_to or None,
+                           notes=notes or None)
 
     return await _guarded(DraftResult, body)
 
@@ -741,41 +780,65 @@ def _grouped(emails: list[str]) -> dict[tuple[str, str, int], list[int]]:
     groups: dict[tuple[str, str, int], list[int]] = {}
     for value in emails:
         eid = _email_id(value, "emails")
-        groups.setdefault((eid.account, eid.folder, eid.uidvalidity), []).append(eid.uid)
+        uids = groups.setdefault((eid.account, eid.folder, eid.uidvalidity), [])
+        if eid.uid not in uids:
+            uids.append(eid.uid)
     return groups
 
 
-async def _change(emails: list[str], action: str,
-                  apply) -> tuple[int, list[str], str | None]:
-    """Run `apply(session, folders, eid_of_group, uids)` on each group of emails, account by account.
+async def _change(emails: list[str], action: str, check, apply) -> tuple[int, list[str], str | None]:
+    """Change the emails, group by group (one folder of one account each).
+
+    `check(folders, eid_of_group)` runs for every group before any change, and refuses (`_Refusal`) what can't be
+    done, so a refusal leaves everything as it was; it returns the group's plan (a destination folder, say).
+    `apply(session, plan, uids)` then changes each group's emails that are still there. A mail server failing
+    midway is refused with what was already done.
 
     Returns how many emails were changed, the notes, and the folder they went to (moves).
     """
     cfg = _settings()
-    groups = _grouped(emails)
-    changed, notes, destination = 0, [], None
-    for (login, folder, uidvalidity), uids in groups.items():
+    by_account: dict[str, tuple[config.Account, list[tuple[EmailId, list[int]]]]] = {}
+    for (login, folder, uidvalidity), uids in _grouped(emails).items():
         acct = _account(cfg, login)
-        eid = EmailId(acct.login, folder, uidvalidity, uids[0])
+        by_account.setdefault(acct.login, (acct, []))[1].append(
+            (EmailId(acct.login, folder, uidvalidity, uids[0]), uids))
 
-        def work(session: imap.Session, eid=eid, uids=uids):
+    plans: list[tuple[config.Account, EmailId, list[int], object]] = []
+    for acct, items in by_account.values():
+        def check_all(session: imap.Session, items=items):
             folders = session.folders()
+            return [check(folders, eid) for eid, _uids in items]
+
+        for (eid, uids), plan in zip(items, await imap.run(cfg, acct, check_all)):
+            plans.append((acct, eid, uids, plan))
+
+    changed, notes, destination = 0, [], None
+    for acct, eid, uids, plan in plans:
+        def work(session: imap.Session, eid=eid, uids=uids, plan=plan):
             _open(session, eid, writable=True)
             present = {f.uid for f in session.fetch(uids, "(UID)")}
             if not present:
                 return 0, None, len(uids)
-            return len(present), apply(session, folders, eid, sorted(present)), len(uids) - len(present)
+            return len(present), apply(session, plan, sorted(present)), len(uids) - len(present)
 
-        count, where, missing = await imap.run(cfg, acct, work)
+        try:
+            count, where, missing = await imap.run(cfg, acct, work)
+        except (_Refusal, imap.MailError) as exc:
+            if not changed:
+                raise
+            raise _Refusal(exc.code, f"{changed} email{'s' if changed > 1 else ''} {'were' if changed > 1 else 'was'} "
+                           f"already {action}{f' to {destination!r}' if destination else ''}, but then this failed "
+                           f"for the emails in {eid.folder!r}, which stayed as they were: {exc.message}") from exc
         if count == 0:
-            notes.append(f"None of the {len(uids)} email{'s' if len(uids) > 1 else ''} given in {folder!r} is there "
-                         "any more (moved or deleted since listed), so nothing changed there.")
+            notes.append(f"None of the {len(uids)} email{'s' if len(uids) > 1 else ''} given in {eid.folder!r} is "
+                         "there any more (moved or deleted since listed), so nothing changed there.")
             continue
         changed += count
         destination = where or destination
         if missing:
-            notes.append(f"{missing} email{'s' if missing > 1 else ''} given in {folder!r} {'are' if missing > 1 else 'is'} "
-                         "no longer there (moved or deleted since listed) and stayed as they were.")
+            notes.append(f"{missing} email{'s' if missing > 1 else ''} given in {eid.folder!r} "
+                         f"{'are' if missing > 1 else 'is'} no longer there (moved or deleted since listed) and stayed "
+                         "as they were.")
     logger.info("mail: %s %d email(s)", action, changed)
     return changed, notes, destination
 
@@ -789,22 +852,34 @@ async def mark_mail_impl(emails: list[str], read: bool | None = None, starred: b
         if read is None and starred is None:
             raise _Refusal("invalid_argument", "Give `read`, `starred` or both: there is nothing to change.")
 
-        def apply(session: imap.Session, _folders, _eid, uids: list[int]):
+        def check(folders: list[imap.Folder], eid: EmailId):
+            _listed(folders, eid)
+
+        def apply(session: imap.Session, _plan, uids: list[int]):
             if read is not None:
                 session.store(uids, "+FLAGS" if read else "-FLAGS", "(\\Seen)")
             if starred is not None:
                 session.store(uids, "+FLAGS" if starred else "-FLAGS", "(\\Flagged)")
             return None
 
-        changed, notes, _where = await _change(emails, "marked", apply)
+        changed, notes, _where = await _change(emails, "marked", check, apply)
         return MailChangeResult(action="marked", changed=changed, notes=notes or None)
 
     return await _guarded(MailChangeResult, body)
 
 
-def _movable(folders: list[imap.Folder], eid: EmailId) -> imap.Folder:
+def _listed(folders: list[imap.Folder], eid: EmailId) -> imap.Folder:
+    """The folder of `eid`, which the server must list under that exact name."""
     source = next((f for f in folders if f.name == eid.folder), None)
-    role = _role(source) if source else None
+    if source is None:
+        raise _Refusal("not_found", f"No folder {eid.folder!r} in the account {eid.account!r} any more, so {eid} "
+                       "can't be found: list the folders again (list_mail_folders). Nothing changed.")
+    return source
+
+
+def _movable(folders: list[imap.Folder], eid: EmailId) -> imap.Folder:
+    source = _listed(folders, eid)
+    role = _role(source)
     if role in ("all", "starred"):
         raise _Refusal("invalid_argument", f"{eid.folder!r} gathers emails kept in other folders, so an email cannot "
                        "be moved or deleted from there. Find it in its own folder with list_mail and use that id. "
@@ -818,7 +893,7 @@ async def move_mail_impl(emails: list[str], folder: str) -> MailChangeResult:
         return refusal
 
     async def body():
-        def apply(session: imap.Session, folders: list[imap.Folder], eid: EmailId, uids: list[int]):
+        def check(folders: list[imap.Folder], eid: EmailId) -> str:
             _movable(folders, eid)
             target = _find_folder(folders, folder)
             role = _role(target)
@@ -830,10 +905,13 @@ async def move_mail_impl(emails: list[str], folder: str) -> MailChangeResult:
                                "fills itself. To star an email, use mark_mail. Nothing changed.")
             if target.name == eid.folder:
                 raise _Refusal("invalid_argument", f"These emails are already in {target.name!r}. Nothing changed.")
-            session.move(uids, target.name)
             return target.name
 
-        changed, notes, where = await _change(emails, "moved", apply)
+        def apply(session: imap.Session, target: str, uids: list[int]) -> str:
+            session.move(uids, target)
+            return target
+
+        changed, notes, where = await _change(emails, "moved", check, apply)
         if changed:
             notes.append(MOVED_NOTE)
         return MailChangeResult(action="moved", changed=changed, folder=where, notes=notes or None)
@@ -847,16 +925,17 @@ async def delete_mail_impl(emails: list[str]) -> MailChangeResult:
         return refusal
 
     async def body():
-        def apply(session: imap.Session, folders: list[imap.Folder], eid: EmailId, uids: list[int]):
-            source = _movable(folders, eid)
-            if source is not None and _role(source) == "trash":
+        def check(folders: list[imap.Folder], eid: EmailId) -> str:
+            if _role(_movable(folders, eid)) == "trash":
                 raise _Refusal("invalid_argument", "These emails are already in Trash. Deleting them for good is left "
                                "to the owner, in their mail app. Nothing changed.")
-            trash = _role_folder(folders, "trash", "deleting")
-            session.move(uids, trash.name)
-            return trash.name
+            return _role_folder(folders, "trash", "deleting").name
 
-        changed, notes, where = await _change(emails, "deleted", apply)
+        def apply(session: imap.Session, trash: str, uids: list[int]) -> str:
+            session.move(uids, trash)
+            return trash
+
+        changed, notes, where = await _change(emails, "deleted", check, apply)
         if changed:
             notes.append(DELETED_NOTE)
         return MailChangeResult(action="deleted", changed=changed, folder=where, notes=notes or None)
@@ -903,7 +982,7 @@ _A_OFFSET = Field(description="Where to start in the text, for an email longer t
 _A_ATTACHMENT = Field(description="The attachment's number, as read_mail lists it.")
 _A_TEXT_BODY = Field(description="The email's text, plain text.")
 _A_TO = Field(description="Recipients, one address per item. On a reply, defaults to who the email asks replies "
-                          "to go to (its sender, or its Reply-To).")
+                          "to go to (its sender, or its Reply-To), or, for an email the owner sent, its recipients.")
 _A_DRAFT_SUBJECT = Field(description="The subject. On a reply, defaults to `Re: ` and the email's subject.")
 _A_CC = Field(description="Copy recipients, one address per item.")
 _A_BCC = Field(description="Hidden copy recipients, one address per item.")

@@ -16,7 +16,8 @@ from src.plugins.mail import config
 from src.plugins.mail.imap import MailError
 
 
-def _send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage, deadline: float) -> None:
+def _send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage, deadline: float) -> list[str]:
+    """Send `msg`; the recipients the server refused while taking the others (it went to the others)."""
     host, port = cfg.smtp(), cfg.smtp_port
     timeout = max(deadline - time.monotonic(), 1.0)
     try:
@@ -37,7 +38,13 @@ def _send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage, 
                             f"{account.login!r}, so its password in MAIL_ACCOUNTS is wrong or no longer valid. Tell "
                             "the owner; nothing was sent.") from exc
         # `send_message` takes the recipients from To, Cc and Bcc, and leaves Bcc out of what it transmits.
-        client.send_message(msg)
+        refused = client.send_message(msg)
+        return sorted(refused)
+    except smtplib.SMTPNotSupportedError as exc:
+        # Raised before any email data goes: no AUTH, no STARTTLS, or no SMTPUTF8 offered.
+        raise MailError("mail_not_configured", f"The mail server's sending side doesn't offer what sending needs "
+                        f"({exc}), so the settings don't match it (MAIL_SECURITY, MAIL_SMTP_PORT). Tell the owner; "
+                        "nothing was sent.") from exc
     except smtplib.SMTPRecipientsRefused as exc:
         raise MailError("mail_unavailable", f"The mail server refused every recipient ({', '.join(exc.recipients)}), "
                         "so nothing was sent.") from exc
@@ -56,15 +63,16 @@ def _send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage, 
             client.close()
 
 
-async def send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage) -> None:
-    """Send `msg` from `account`, within the call's deadline.
+async def send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage) -> list[str]:
+    """Send `msg` from `account`, within the call's deadline; the recipients the server refused while accepting
+    the others, so the email went to the others only.
 
     Raises:
         MailError: the server could not be reached, refused the login or the email, or took too long.
     """
     deadline = time.monotonic() + cfg.timeout_seconds
     try:
-        await asyncio.wait_for(asyncio.to_thread(_send, cfg, account, msg, deadline), cfg.timeout_seconds + 5)
+        return await asyncio.wait_for(asyncio.to_thread(_send, cfg, account, msg, deadline), cfg.timeout_seconds + 5)
     except TimeoutError as exc:
         raise MailError("mail_unavailable", f"The mail server took longer than {cfg.timeout_seconds:g} s to send, so "
                         "the call stopped. It may or may not have been sent: check Sent before trying again.") from exc

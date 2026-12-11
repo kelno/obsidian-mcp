@@ -9,7 +9,9 @@ where the plugin depends on it (read from hydroxide's `imap/` and `smtp/`):
   text (part 1, quoted-printable UTF-8) and the attachments (base64), under
   headers rebuilt from Proton's metadata (From, To, Cc, Bcc, Reply-To,
   Subject, Date, Message-Id), plus In-Reply-To and References for a draft
-  that was saved with them;
+  that was saved with them; its BODYSTRUCTURE calls the text of an email
+  without attachments `text/html`, whatever it is, while the part's own
+  header (`BODY[1.MIME]`) gives its true type;
 - SEARCH compares dates rounded to the nearest UTC midnight, and headers as
   substrings in any case, of their decoded values (hydroxide compared the
   encoded ones, so an accented name or subject matched nothing, until the
@@ -81,6 +83,7 @@ class Store:
         self.logins: list[str] = []
         self.sent: list[tuple[str, list[str], bytes]] = []   # (login, recipients, data) received over SMTP
         self.body_fetches = 0
+        self.unasked: list[str] = []   # untagged lines sent before each FETCH answer, as from another client
 
     def add(self, login: str, mail: Mail) -> Mail:
         with self.lock:
@@ -151,8 +154,20 @@ def _q(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def part_header(mail: Mail, n: int) -> bytes:
+    """Part `n`'s own MIME header (`BODY[n.MIME]`), built from the full email as hydroxide does."""
+    if n == 1:
+        return (f"Content-Type: {mail.mime}; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+                .encode())
+    name, mime, _data = mail.attachments[n - 2]
+    return (f'Content-Type: {mime}\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; '
+            f'filename="{name}"\r\n\r\n').encode()
+
+
 def bodystructure(mail: Mail) -> str:
-    kind, sub = mail.mime.split("/")
+    # hydroxide's cached copy of an email has no MIME type, so without attachments (when it doesn't fetch the full
+    # email) it calls the text `text/html` whatever it is; the part's own header (`part_header`) is right.
+    kind, sub = mail.mime.split("/") if mail.attachments else ("text", "html")
     text = _part_one(mail)
     parts = [f'({_q(kind)} {_q(sub)} NIL NIL NIL "quoted-printable" {len(text)} {text.count(b"\n") + 1} NIL '
              f'("inline" NIL) NIL NIL)']
@@ -382,6 +397,9 @@ class _Imap(socketserver.StreamRequestHandler):
             return None
         if command == "UID FETCH":
             items = args[1] if isinstance(args[1], list) else [args[1]]
+            # Updates another client caused, sent unasked before the answer (a test sets them).
+            for line in store.unasked:
+                self.send(line.encode() + b"\r\n")
             for seq, mail in enumerate(_uids(args[0], mails), start=1):
                 self.send(f"* {seq} FETCH (".encode() + self.fetch_items(mail, items) + b")\r\n")
             return None
@@ -449,6 +467,8 @@ class _Imap(socketserver.StreamRequestHandler):
                     lines = [ln for ln in header_block(mail).split(b"\r\n")
                              if ln and ln.split(b":")[0].decode().upper() in wanted]
                     data = b"\r\n".join(lines) + b"\r\n\r\n"
+                elif section.endswith(".MIME"):
+                    data = part_header(mail, int(section[:-len(".MIME")]))
                 else:
                     data = _part(mail, int(section))
                     self.store.body_fetches += 1
@@ -526,8 +546,12 @@ class _Smtp(socketserver.StreamRequestHandler):
                     recipients = []
                     self.send("250 ok")
             elif verb == "RCPT":
-                recipients.append(re.search(r"<(.*)>", text).group(1))
-                self.send("250 ok")
+                address = re.search(r"<(.*)>", text).group(1)
+                if address.endswith("@refused.example"):   # a test's recipient the server won't take
+                    self.send("550 no such recipient")
+                else:
+                    recipients.append(address)
+                    self.send("250 ok")
             elif verb == "DATA":
                 self.send("354 go ahead")
                 data = bytearray()

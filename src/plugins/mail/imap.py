@@ -231,7 +231,10 @@ def decode_mailbox(name: str) -> str:
 
 
 def quote(value: str) -> str:
-    """A quoted string for a command (`imaplib` sends its arguments as they are)."""
+    """A quoted string for a command (`imaplib` sends its arguments as they are). A control character would let the
+    value end the command line, so it is refused: callers send such a value as a literal (`search`)."""
+    if any(ch < " " or ch == "\x7f" for ch in value):
+        raise ValueError("a control character cannot go in a quoted IMAP string")
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
@@ -379,15 +382,22 @@ class Session:
         return sorted({int(n) for line in data if line for n in text(line).split()})
 
     def fetch(self, uids: list[int], items: str) -> list[Fetched]:
+        """The emails among `uids` that are there, with `items`. Only those asked for: `imaplib` also hands back the
+        FETCH lines a server sends unasked when another client changes a flag (hydroxide's carry no UID), and an
+        email in them was not named by the caller."""
         if not uids:
             return []
-        out: list[Fetched] = []
+        asked = set(uids)
+        # One entry per email, its lines merged: an unasked flag update may also name an email asked for.
+        by_uid: dict[int, Fetched] = {}
         # In groups, so a command line stays short whatever the UIDs.
         for start in range(0, len(uids), 500):
             group = ",".join(str(u) for u in uids[start:start + 500])
             data = self._call("reading emails", lambda group=group: self._imap.uid("FETCH", group, items))
-            out += fetched(data)
-        return out
+            for f in fetched(data):
+                if f.uid in asked:
+                    by_uid.setdefault(f.uid, Fetched({})).items.update(f.items)
+        return list(by_uid.values())
 
     def store(self, uids: list[int], change: str, flags: str) -> None:
         self._call("changing flags", lambda: self._imap.uid("STORE", ",".join(map(str, uids)), change, flags))

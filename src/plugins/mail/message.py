@@ -15,7 +15,7 @@ import email.header
 import email.policy
 import email.utils
 import quopri
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from email.message import EmailMessage
 from email.parser import BytesHeaderParser
 
@@ -145,6 +145,28 @@ def parts(structure: object) -> list[Part]:
     return out
 
 
+def mime_section(part: Part) -> str:
+    """The section naming `part`'s own MIME header (`1.MIME`)."""
+    return f"{part.section}.MIME"
+
+
+def as_served(part: Part, mime_header: bytes | None) -> Part:
+    """`part` with the type, charset and transfer encoding its own MIME header gives, when it gives them.
+
+    The header is what the part's bytes come with, while BODYSTRUCTURE may guess: hydroxide calls a plain-text email
+    without attachments `text/html` there, since its cached copy of an email has no MIME type, but builds the part's
+    header from the full email.
+    """
+    if not mime_header or not mime_header.strip():
+        return part
+    head = _HEADERS.parsebytes(mime_header)
+    if head.get("Content-Type") is None:
+        return part
+    charset = head.get_content_charset() or part.charset
+    encoding = (head.get("Content-Transfer-Encoding") or part.encoding).strip().casefold()
+    return replace(part, mime_type=head.get_content_type(), charset=charset, encoding=encoding)
+
+
 def text_part(all_parts: list[Part]) -> Part | None:
     """The part holding an email's text: its first plain-text part, else its first HTML one."""
     for wanted in ("text/plain", "text/html"):
@@ -185,6 +207,16 @@ def text_of(data: bytes, part: Part) -> tuple[str, bool]:
     if part.mime_type == "text/html":
         decoded, _title = page_text.html_to_markdown(decoded, page_url="", keep_links=False)
     return decoded.replace("\r\n", "\n"), lossy
+
+
+def body_text(msg: EmailMessage) -> str | None:
+    """The text of a whole email (its plain-text part, else its HTML one as Markdown), or None without one."""
+    body = msg.get_body(preferencelist=("plain", "html"))
+    if body is None:
+        return None
+    data = body.get_payload(decode=True) or b""
+    part = Part("1", body.get_content_type(), body.get_content_charset(), "8bit", len(data), None, False)
+    return text_of(data, part)[0]
 
 
 # ── A new draft ──────────────────────────────────────────────────────────
