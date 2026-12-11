@@ -598,7 +598,7 @@ def test_registration_order_titles_and_annotations():
     # Fork: upstream's seven switched-off tools keep their relative order;
     # #430 registers `move_task` after `add_task`.
     upstream = ["upstream_list_tasks", "get_changes", "task_agenda",
-                "complete_task", "update_task", "add_task", "move_task"]
+                "complete_task", "update_task", "add_task", "upstream_move_task"]
     assert [n for n in names if n in upstream] == upstream
     listed = {t.name: t for t in server.mcp._tool_manager.list_tools()}
     assert listed["task_agenda"].title == "Task agenda"

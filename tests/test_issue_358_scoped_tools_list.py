@@ -62,15 +62,15 @@ THIRTEEN = {
     "create_note", "edit_note", "move_note", "delete_note", "set_frontmatter",
     "write_file", "delete_file", "import_from_url", "request_upload",
     "complete_task", "update_task", "add_task",  # #428
-    "move_task",  # #430
-    # Fork: its own write tools (the name stays upstream's; 22 in this fork).
-    "move_file", "delete_folder", "create_task", "edit_task", "set_task_status",
+    "upstream_move_task",  # #430
+    # Fork: its own write tools (the name stays upstream's; 23 in this fork).
+    "move_file", "delete_folder", "create_task", "edit_task", "set_task_status", "move_task",
     "ledger_add", "ledger_update", "ledger_digest_edit", "ledger_topic_edit",
 }
-#: Fork: the full list is the fork's 43 core tools and upstream's seven it
+#: Fork: the full list is the fork's 44 core tools and upstream's seven it
 #: switches off (switched on for the tests); a read-only grant lists 28. The
 #: fork's oracle is v3, regenerated for its surface; v2 and v1 stay upstream's.
-FULL = 50
+FULL = 51
 READ_ONLY_COUNT = 28
 #: The four tools the task-tools change (#428) appended, in order.
 TASK_TOOLS = ("task_agenda", "complete_task", "update_task", "add_task")
@@ -127,7 +127,7 @@ def test_the_oracle_is_the_complete_33_tool_result():
     result = oracle()
     names = [t["name"] for t in result["tools"]]
     assert len(names) == FULL and len(set(names)) == FULL
-    assert tuple(names[-5:-1]) == TASK_TOOLS and names[-1] == "move_task"
+    assert tuple(names[-5:-1]) == TASK_TOOLS and names[-1] == "upstream_move_task"
     assert "nextCursor" not in result
     for tool in result["tools"]:
         assert {"name", "title", "description", "inputSchema", "annotations"} <= tool.keys()
@@ -154,7 +154,7 @@ def test_v2_derives_from_v3():
     serialisation, so no existing tool's entry changed."""
     v2 = json.loads(V2.read_text(encoding="utf-8"))
     v3 = oracle()
-    kept = [t for t in v3["tools"] if t["name"] != "move_task"]
+    kept = [t for t in v3["tools"] if t["name"] != "upstream_move_task"]
     assert len(kept) == len(v3["tools"]) - 1 == 32
     assert h.canonical({**v3, "tools": kept}) == h.canonical(v2)
 

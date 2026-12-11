@@ -1538,3 +1538,264 @@ async def test_an_inbox_inside_an_area_folder_still_takes_tasks_without_a_path(k
     result = await tools.create_task_impl("do")
     assert not result.error, result
     assert read(vault, "projects/Area X/Inbox.md") == "- [ ] do #area/area-x\n"
+
+
+# ── The Tasks inbox: refusals and reminders (kelno_vault, ledger F383) ──────────────
+
+from src.plugins.kelno_vault import task_place  # noqa: E402
+
+INBOX = "Tasks inbox.md"
+AREA_X_MAIN = "projects/Area X/Area X.md"
+AREA_X_IN_INBOX = task_place.INBOX_AREA_MESSAGE.format(area="Area X", main=AREA_X_MAIN)
+OPEN_AREA_X = task_place.OPEN_AREA_NOTE.format(area="Area X", main=AREA_X_MAIN)
+
+
+async def inbox_edit(vault, text, line, expected, **kw):
+    h = note(vault, INBOX, text)
+    return await tools.edit_task_impl(INBOX, line, expected, h, **kw)
+
+
+async def test_a_task_written_to_the_inbox_gets_the_reminder(kelno_vault, vault):
+    result = await tools.create_task_impl("do")
+    assert not result.error, result
+    assert task_place.OPEN_NOTE in result.notes
+
+
+async def test_a_task_written_elsewhere_gets_no_reminder(kelno_vault, vault):
+    note(vault, "n.md", "")
+    result = await tools.create_task_impl("do", path="n.md")
+    assert not result.error, result
+    assert not any("Tasks inbox" in n for n in result.notes or [])
+
+
+async def test_an_area_given_with_the_inbox_as_path_is_refused(kelno_vault, vault):
+    note(vault, INBOX, "- [ ] other\n")
+    result = await tools.create_task_impl("do", path=INBOX, areas=["area-x"])
+    assert code(result) == "task_area_in_inbox"
+    assert result.error.rsplit("\n", 1)[0] == AREA_X_IN_INBOX
+    assert read(vault, INBOX) == "- [ ] other\n"
+
+
+async def test_an_area_tag_in_the_description_counts_as_an_area(kelno_vault, vault):
+    result = await tools.create_task_impl("do #area/area-x")
+    assert code(result) == "task_area_without_path"
+    note(vault, INBOX, "")
+    result = await tools.create_task_impl("do #area/area-x", path=INBOX)
+    assert code(result) == "task_area_in_inbox"
+    assert read(vault, INBOX) == ""
+
+
+async def test_giving_an_inbox_task_an_area_is_refused_with_the_move_tail(kelno_vault, vault):
+    text = "- [ ] do 🆔 abc123"
+    result = await inbox_edit(vault, text + "\n", 1, text, areas=["area-x"])
+    assert code(result) == "task_area_in_inbox"
+    assert result.error.rsplit("\n", 1)[0] == AREA_X_IN_INBOX + task_place.INBOX_AREA_EDIT_TAIL
+    assert read(vault, INBOX) == text + "\n"
+    result = await inbox_edit(vault, text + "\n", 1, text, description="do it #area/area-x")
+    assert code(result) == "task_area_in_inbox"
+    assert read(vault, INBOX) == text + "\n"
+
+
+async def test_editing_an_inbox_task_that_has_its_area_is_written_with_the_reminder(kelno_vault, vault):
+    # The owner's go refuses giving an area; an area already there gets reminder 2 (shaman, F383).
+    text = "- [ ] do #area/area-x 🆔 abc123"
+    result = await inbox_edit(vault, text + "\n", 1, text, description="do it")
+    assert not result.error, result
+    assert read(vault, INBOX) == "- [ ] do it #area/area-x 🆔 abc123\n"
+    assert OPEN_AREA_X in result.notes
+
+
+async def test_giving_an_area_outside_the_inbox_is_written_without_a_reminder(kelno_vault, vault):
+    text = "- [ ] do"
+    result = await edit(vault, text + "\n", 1, text, areas=["area-x"])
+    assert not result.error, result
+    assert read(vault, "n.md") == "- [ ] do #area/area-x\n"
+    assert not any("Tasks inbox" in n for n in result.notes or [])
+
+
+async def test_a_task_ticked_in_the_inbox_gets_the_finished_reminder(kelno_vault, vault):
+    h = note(vault, INBOX, "- [ ] do\n")
+    result = await tools.set_task_status_impl(INBOX, 1, "- [ ] do", h, status="done")
+    assert not result.error, result
+    assert task_place.FINISHED_NOTE in result.notes
+
+
+async def test_a_recurring_task_ticked_in_the_inbox_gets_one_reminder_per_line(kelno_vault, vault):
+    text = "- [ ] water 🔁 every day 📅 2026-10-31"
+    h = note(vault, INBOX, text + "\n")
+    result = await tools.set_task_status_impl(INBOX, 1, text, h, status="done")
+    assert not result.error, result
+    assert result.next_occurrence
+    assert task_place.FINISHED_NOTE in result.notes and task_place.OPEN_NOTE in result.notes
+
+
+async def test_without_the_vault_plugin_the_inbox_gets_no_reminder(vault):
+    result = await tools.create_task_impl("do")
+    assert not result.error, result
+    assert not any("Tasks inbox" in n for n in result.notes or [])
+
+
+async def test_a_failing_task_note_says_so_and_the_write_stands(vault, monkeypatch):
+    async def broken(written):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(plugins, "active", lambda: (plugins.Plugin(name="broken", task_note=broken),))
+    result = await tools.create_task_impl("do")
+    assert not result.error, result
+    assert read(vault, INBOX) == "- [ ] do\n"
+    assert any(n.startswith("plugin_error:") and "task note" in n for n in result.notes)
+
+
+# ── move_task (the fork's, ledger F6 and F383) ──────────────────────────────────────
+
+
+@pytest.fixture
+def ids_on_disk(vault, monkeypatch):
+    """The index's notes holding an id, read from the tmp vault (what the index pass would store)."""
+
+    async def paths_with_id(uid, task_id, task_settings, registry):
+        return sorted(p.relative_to(vault).as_posix() for p in vault.rglob("*.md")
+                      if f"🆔 {task_id}" in p.read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(tools, "_task_paths_with_id", paths_with_id)
+    return vault
+
+
+async def test_a_move_keeps_the_line_its_id_and_block_id(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "# A\n- [ ] keep\n- [ ] go 📅 2026-11-05 🆔 abc123 ^abc123\n- [ ] stay\n")
+    note(vault, "b.md", "# B\n## Tasks\n- [ ] there\n\n## Done\n")
+    result = await tools.fork_move_task_impl("abc123", "b", heading="Tasks")
+    assert not result.error, result
+    assert read(vault, "a.md") == "# A\n- [ ] keep\n- [ ] stay\n"
+    assert read(vault, "b.md") == (
+        "# B\n## Tasks\n- [ ] there\n- [ ] go 📅 2026-11-05 🆔 abc123 ^abc123\n\n## Done\n")
+    assert (result.id, result.path, result.line, result.moved_from) == ("abc123", "b.md", 4, "a.md:3")
+    assert result.text == "- [ ] go 📅 2026-11-05 🆔 abc123 ^abc123"
+    assert {rel for rel, _ in REINDEXED} == {"a.md", "b.md"}
+
+
+async def test_a_move_into_an_area_folder_gives_the_area_tag(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, INBOX, "- [ ] go 🆔 abc123\n")
+    note(vault, AREA_X_MAIN, "## Tasks\n")
+    result = await tools.fork_move_task_impl("abc123", AREA_X_MAIN, heading="Tasks")
+    assert not result.error, result
+    assert read(vault, AREA_X_MAIN) == "## Tasks\n- [ ] go #area/area-x 🆔 abc123\n"
+    assert read(vault, INBOX) == ""
+    assert any("#area/area-x" in n for n in result.notes)
+
+
+async def test_a_move_keeps_an_area_tag_the_task_has(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go #area/other 🆔 abc123\n")
+    note(vault, AREA_X_MAIN, "")
+    result = await tools.fork_move_task_impl("abc123", AREA_X_MAIN)
+    assert not result.error, result
+    assert read(vault, AREA_X_MAIN) == "- [ ] go #area/other 🆔 abc123\n"
+
+
+async def test_a_move_within_a_note_goes_under_the_heading(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "## Later\n- [ ] go 🆔 abc123\n- [ ] wait\n## Now\n- [ ] first\n")
+    result = await tools.fork_move_task_impl("abc123", "a.md", heading="Now")
+    assert not result.error, result
+    assert read(vault, "a.md") == "## Later\n- [ ] wait\n## Now\n- [ ] first\n- [ ] go 🆔 abc123\n"
+    assert (result.line, result.moved_from) == (5, "a.md:2")
+    result = await tools.fork_move_task_impl("abc123", "a.md", heading="Now")
+    assert result.changed is False
+
+
+async def test_an_area_task_moved_into_the_inbox_is_refused(kelno_vault, ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go #area/area-x 🆔 abc123\n")
+    note(vault, INBOX, "")
+    result = await tools.fork_move_task_impl("abc123", INBOX)
+    assert code(result) == "task_area_in_inbox"
+    assert result.error.rsplit("\n", 1)[0] == AREA_X_IN_INBOX
+    assert read(vault, INBOX) == "" and read(vault, "a.md") == "- [ ] go #area/area-x 🆔 abc123\n"
+
+
+async def test_a_task_moved_into_the_inbox_gets_the_reminder(kelno_vault, ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    note(vault, INBOX, "")
+    result = await tools.fork_move_task_impl("abc123", INBOX)
+    assert not result.error, result
+    assert task_place.OPEN_NOTE in result.notes
+
+
+async def test_moving_out_of_the_inbox_gives_no_reminder(kelno_vault, ids_on_disk):
+    vault = ids_on_disk
+    note(vault, INBOX, "- [ ] go 🆔 abc123\n")
+    note(vault, AREA_X_MAIN, "## Tasks\n")
+    result = await tools.fork_move_task_impl("abc123", AREA_X_MAIN, heading="Tasks")
+    assert not result.error, result
+    assert not any("Tasks inbox" in n for n in result.notes)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("- [ ] parent\n  - [ ] go 🆔 abc123\n", tools._MOVE_NESTED),
+    ("- [ ] go 🆔 abc123\n  - [ ] child\n", tools._MOVE_CHILDREN),
+    ("- [ ] go 🆔 abc123\n\tsome note\n", tools._MOVE_CHILDREN),
+])
+async def test_only_a_lone_top_level_task_moves(ids_on_disk, text, expected):
+    vault = ids_on_disk
+    note(vault, "a.md", text)
+    note(vault, "b.md", "")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert code(result) == "invalid_argument"
+    assert expected in result.error
+    assert read(vault, "a.md") == text and read(vault, "b.md") == ""
+
+
+async def test_a_second_call_finishes_a_move_stopped_between_its_writes(ids_on_disk, monkeypatch):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n- [ ] stay\n")
+    note(vault, "b.md", "")
+    real = tools._publish_task_text
+    calls = []
+
+    async def second_fails(uid, target, path, new_text, existing):
+        calls.append(path)
+        if len(calls) == 2:
+            return tools._body_refusal("the disk was full.", "io_failure"), new_text, 0
+        return await real(uid, target, path, new_text, existing)
+
+    monkeypatch.setattr(tools, "_publish_task_text", second_fails)
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert code(result) == "partial_completion"
+    assert "the disk was full." in result.error and "same arguments" in result.error
+    assert read(vault, "b.md") == "- [ ] go 🆔 abc123\n" and read(vault, "a.md").startswith("- [ ] go")
+    monkeypatch.setattr(tools, "_publish_task_text", real)
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert not result.error, result
+    assert read(vault, "a.md") == "- [ ] stay\n" and read(vault, "b.md") == "- [ ] go 🆔 abc123\n"
+    assert any("earlier move" in n for n in result.notes)
+
+
+async def test_a_different_copy_at_the_destination_is_ambiguous(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    note(vault, "b.md", "- [ ] other 🆔 abc123\n")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert code(result) == "task_id_ambiguous"
+    assert read(vault, "a.md") == "- [ ] go 🆔 abc123\n"
+
+
+async def test_a_move_to_a_missing_note_or_with_an_unknown_id_writes_nothing(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    assert code(await tools.fork_move_task_impl("abc123", "nowhere.md")) == "not_found"
+    note(vault, "b.md", "")
+    assert code(await tools.fork_move_task_impl("zzz999", "b.md")) == "task_id_not_found"
+    assert read(vault, "a.md") == "- [ ] go 🆔 abc123\n" and read(vault, "b.md") == ""
+
+
+async def test_a_move_refuses_a_block_id_the_destination_has(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123 ^abc123\n")
+    note(vault, "b.md", "A paragraph ^abc123\n")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert code(result) == "content_unsafe"
+    assert read(vault, "b.md") == "A paragraph ^abc123\n"

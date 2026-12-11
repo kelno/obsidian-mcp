@@ -45,7 +45,8 @@ from src.services.pool_budget import CLASS_CONNECTIONS, budget_terms
 # 10: upstream's `move_task` added to `write` (#430, resync 2026-11-18).
 # 11: the `caldav` plugin's five calendar tools added to `light` (fork, 2026-11-18).
 # 12: the `mail` plugin's nine mail tools added to `light` (fork, 2026-12-11).
-CLASS_MAPPING_VERSION = 12
+# 13: the fork's `move_task` added to `write`, upstream's renamed `upstream_move_task` (fork, 2026-12-11).
+CLASS_MAPPING_VERSION = 13
 
 TOOL_CLASSES = {
     # `hybrid_search` makes the same provider round trip as `semantic_search`,
@@ -61,9 +62,9 @@ TOOL_CLASSES = {
                      "complete_task", "update_task", "add_task",
                      # #430: two publications, one write slot held through
                      # both (mapping version 10 in the fork).
-                     "move_task",
+                     "upstream_move_task",
                      # The fork's task and ledger writers.
-                     "create_task", "edit_task", "set_task_status", "ledger_add",
+                     "create_task", "edit_task", "set_task_status", "move_task", "ledger_add",
                      "ledger_update", "ledger_digest_edit", "ledger_topic_edit"), "write"),
     **dict.fromkeys(("keyword_search", "list_notes", "get_tags",
                      "get_neighborhood", "find_orphans", "list_files",

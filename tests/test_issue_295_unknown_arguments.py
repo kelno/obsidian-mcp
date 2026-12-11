@@ -51,9 +51,9 @@ def test_setting_defaults_on():
 
 def test_every_tool_is_covered():
     # The registry the rest of this module iterates is the real one, not empty.
-    # The core's 42 and upstream's eight the fork switches off, which the suite
+    # The core's 43 and upstream's eight the fork switches off, which the suite
     # runs switched on; PLUGINS is empty (open_area is kelno_vault's).
-    assert len(TOOLS) == 50
+    assert len(TOOLS) == 51
 
 
 class _Sentinel:
@@ -197,7 +197,7 @@ _ROLLBACK_SCRIPT = textwrap.dedent(
     async def main():
         tools = mcp._tool_manager.list_tools()
         # Fork: no conftest here, so upstream's switched-off tools stay off.
-        assert len(tools) == 43
+        assert len(tools) == 44
         for tool in tools:
             assert "additionalProperties" not in tool.parameters, tool.name
             assert tool.fn_metadata.arg_model.model_config.get("extra") is None, tool.name

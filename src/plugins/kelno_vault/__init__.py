@@ -206,6 +206,7 @@ plugin = plugins.Plugin(
     rewrite=_rewrite,
     check_name=_check_name,
     check_task=task_place.check,
+    task_note=task_place.note,
     tools=(open_area.TOOL, *agent_path_tools.TOOLS),
     tool_text={
         "create_note": f"{_WRITER_TEXT} {_CREATE_NOTE_NAME_TEXT}",

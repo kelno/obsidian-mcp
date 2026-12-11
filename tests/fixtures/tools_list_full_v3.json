@@ -3654,6 +3654,18 @@
       "default": null,
       "title": "Line"
      },
+     "moved_from": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Moved From"
+     },
      "next_occurrence": {
       "anyOf": [
        {
@@ -4150,6 +4162,18 @@
       "default": null,
       "title": "Line"
      },
+     "moved_from": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Moved From"
+     },
      "next_occurrence": {
       "anyOf": [
        {
@@ -4517,6 +4541,18 @@
       "default": null,
       "title": "Line"
      },
+     "moved_from": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Moved From"
+     },
      "next_occurrence": {
       "anyOf": [
        {
@@ -4669,6 +4705,337 @@
     "type": "object"
    },
    "title": "Set task status"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false
+   },
+   "description": "Move a task to another note or heading in one call, keeping its id.\n\n    Requires write permission.\n    The task's line moves as it is, its 🆔 and block id included, so whatever\n    names the task still finds it. A task with no area tag that moves into an\n    area's folder gets that area's tag, as `create_task` gives one there, and\n    the result says so. The result's `moved_from` says where the task was.\n\n    Only a top-level task moves, and alone, so an indented task, or one with\n    lines indented under it, is refused (`invalid_argument`). The destination\n    is written before the line leaves its old note. If the call stops between\n    the two (`partial_completion`), the task is in both notes, and calling\n    again with the same arguments removes the copy left behind.\n\n    Refused, writing nothing, when no task or several carry the id\n    (`task_id_not_found`, `task_id_ambiguous`), when the note `path` doesn't\n    exist (`not_found`) or changed since `expected_hash`\n    (`stale_precondition`), or when it has no such heading\n    (`selector_unresolved`).\n\n    Args:\n        id: the task's 🆔, from `list_tasks` or an earlier result, and the\n            task is found wherever it now is.\n        path: the note to move it to, which must exist. It may be the task's\n            own note, to move it under another heading there.\n        heading: put it under this heading (with the same selectors as\n            `edit_note(section=…)`, which are text, `Parent/Child` or `#N`),\n            after the section's last non-blank line. Without it, the task goes\n            at the end of the note.\n        expected_hash: optional, the `content_hash` of the note `path`, to\n            refuse if it changed since you read it.\n    ",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "expected_hash": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Expected Hash"
+     },
+     "heading": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Heading"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "path"
+    ],
+    "title": "move_taskArguments",
+    "type": "object"
+   },
+   "name": "move_task",
+   "outputSchema": {
+    "properties": {
+     "changed": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Changed"
+     },
+     "content_hash": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Content Hash"
+     },
+     "created_note": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Created Note"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Error"
+     },
+     "id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Id"
+     },
+     "index_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Index Note"
+     },
+     "indexed": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Indexed"
+     },
+     "ledger_refs": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Ledger Refs"
+     },
+     "line": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Line"
+     },
+     "moved_from": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Moved From"
+     },
+     "next_occurrence": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Next Occurrence"
+     },
+     "next_occurrence_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Next Occurrence Id"
+     },
+     "next_occurrence_line": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Next Occurrence Line"
+     },
+     "next_occurrence_open_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Next Occurrence Open Url"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Notes"
+     },
+     "open_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Open Url"
+     },
+     "path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Path"
+     },
+     "previous_text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Previous Text"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Ref"
+     },
+     "removed": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Removed"
+     },
+     "text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Text"
+     },
+     "today": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Today"
+     }
+    },
+    "title": "TaskWriteResult",
+    "type": "object"
+   },
+   "title": "Move task"
   },
   {
    "annotations": {
@@ -9127,10 +9494,10 @@
      "id",
      "to_path"
     ],
-    "title": "move_taskArguments",
+    "title": "upstream_move_taskArguments",
     "type": "object"
    },
-   "name": "move_task",
+   "name": "upstream_move_task",
    "outputSchema": {
     "properties": {
      "result": {
@@ -9141,10 +9508,10 @@
     "required": [
      "result"
     ],
-    "title": "move_taskOutput",
+    "title": "upstream_move_taskOutput",
     "type": "object"
    },
-   "title": "Move task"
+   "title": "Move task (upstream)"
   }
  ]
 }

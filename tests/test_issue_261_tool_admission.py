@@ -263,8 +263,8 @@ def test_registry_covers_exactly_the_five_classes():
     assert concurrency.CLASSES == {'embedding', 'vector', 'write', 'scan', 'light'}
     assert set(concurrency.TOOL_CLASSES.values()) == concurrency.CLASSES
     assert 'other' not in concurrency.TOOL_CLASSES.values()
-    # Upstream's 33 (`list_tasks` as `upstream_list_tasks`), the fork's 20, the `caldav` plugin's 5 and the `mail` plugin's 9.
-    assert len(concurrency.TOOL_CLASSES) == 67
+    # Upstream's 33 (`list_tasks` as `upstream_list_tasks`), the fork's 21, the `caldav` plugin's 5 and the `mail` plugin's 9.
+    assert len(concurrency.TOOL_CLASSES) == 68
 
 
 @tools._tracked('read_note', [])

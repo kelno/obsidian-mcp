@@ -118,6 +118,8 @@ class TaskWriteResult(_OmitNone):
     next_occurrence_id: str | None = None
     next_occurrence_open_url: str | None = None
     changed: bool | None = None
+    #: `move_task`: where the task was before the move (`path:line`).
+    moved_from: str | None = None
     created_note: bool | None = None
     content_hash: str | None = None
     indexed: bool | None = None

@@ -286,7 +286,7 @@ CALLS = [
     ('update_task', 'update_task_impl',
      lambda s: (('new.md', _task_id(s['complete_task'])), {'priority': 'high'})),
     # #430: move the task just updated into `a.md` (two publications).
-    ('move_task', 'move_task_impl',
+    ('upstream_move_task', 'move_task_impl',
      lambda s: (('new.md', _task_id(s['update_task']), 'a.md'), {})),
     ('task_agenda', 'task_agenda_impl', lambda s: ((), {})),
     ('edit_note', 'edit_note_impl', lambda s: (('new.md', 'second\n'), {})),
@@ -333,13 +333,15 @@ CALLS = [
     ('move_mail', 'plugin:move_mail', lambda s: (([PEAKS_EMAIL], 'Archive'), {})),
     ('delete_mail', 'plugin:delete_mail', lambda s: (([PEAKS_EMAIL_2],), {})),
     ('index_status', 'index_status_impl', lambda s: ((), {})),
-    ('create_task', 'create_task_impl', lambda s: (('peaks task',), {})),
+    ('create_task', 'create_task_impl', lambda s: (('peaks task',), {'id': 'peaks-task'})),
     ('edit_task', 'edit_task_impl',
-     lambda s: (('Tasks inbox.md', 1, '- [ ] peaks task', _hash('- [ ] peaks task\n')),
+     lambda s: (('Tasks inbox.md', 1, '- [ ] peaks task 🆔 peaks-task', _hash('- [ ] peaks task 🆔 peaks-task\n')),
                 {'due': '2026-11-01'})),
     ('set_task_status', 'set_task_status_impl',
-     lambda s: (('Tasks inbox.md', 1, '- [ ] peaks task 📅 2026-11-01',
-                 _hash('- [ ] peaks task 📅 2026-11-01\n')), {'status': 'done'})),
+     lambda s: (('Tasks inbox.md', 1, '- [ ] peaks task 🆔 peaks-task 📅 2026-11-01',
+                 _hash('- [ ] peaks task 🆔 peaks-task 📅 2026-11-01\n')), {'status': 'done'})),
+    # Within its note, to where it already is: the lookups run, nothing is written.
+    ('move_task', 'fork_move_task_impl', lambda s: (('peaks-task', 'Tasks inbox.md'), {})),
     # The agent ledger: a topic, an entry under it, a change to the entry,
     # then a summary view citing it.
     ('ledger_topics', 'ledger_topics_impl', lambda s: ((), {})),

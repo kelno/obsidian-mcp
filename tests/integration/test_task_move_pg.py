@@ -184,7 +184,7 @@ async def test_list_move_list(sessionmaker, vault):
     before = listed(await call("upstream_list_tasks"))
     path, tid = before["Call the bank 📅 2026-11-20"]
     assert path == "Inbox.md"
-    out = await call("move_task", path="Inbox.md", id=tid, to_path="Projects/Money.md")
+    out = await call("upstream_move_task", path="Inbox.md", id=tid, to_path="Projects/Money.md")
     assert code(out) is None, out
     assert "index (destination): refreshed" in out and "index (source): refreshed" in out
     after = listed(await call("upstream_list_tasks"))
@@ -207,13 +207,13 @@ async def test_two_events_attributed_destination_first(sessionmaker, vault):
     put(vault, "B.md", "")
     await index()
     (_, tid) = listed(await call("upstream_list_tasks"))["a"]
-    out = await call("move_task", path="Inbox.md", id=tid, to_path="B.md")
+    out = await call("upstream_move_task", path="Inbox.md", id=tid, to_path="B.md")
     assert code(out) is None, out
     async with sessionmaker() as session:
         events = (await session.execute(text(
             "SELECT * FROM note_events WHERE source = 'mcp' ORDER BY seq"))).fetchall()
     assert [(e.kind, e.path, e.tool) for e in events] == [
-        ("modified", "B.md", "move_task"), ("modified", "Inbox.md", "move_task")]
+        ("modified", "B.md", "upstream_move_task"), ("modified", "Inbox.md", "upstream_move_task")]
     for e in events:
         assert (e.actor_kind, e.actor_label, e.principal_kind, e.principal_ref) == (
             "api_key", "laptop", "api_key", "12")
@@ -231,7 +231,7 @@ async def test_a_lagging_destination_refresh_is_reported_not_hidden(sessionmaker
     async with sessionmaker() as holder:
         await holder.execute(text(
             "SELECT id FROM notes_metadata WHERE file_path = 'Dest.md' FOR UPDATE"))
-        out = await call("move_task", path="Inbox.md", id=tid, to_path="Dest.md")
+        out = await call("upstream_move_task", path="Inbox.md", id=tid, to_path="Dest.md")
         await holder.rollback()
     assert code(out) is None, out
     assert "index (destination): may lag (lock_timeout)" in out
@@ -252,8 +252,8 @@ async def test_opposite_moves_do_not_deadlock(sessionmaker, vault):
         await index()
         ids = listed(await call("upstream_list_tasks"))
         a_out, b_out = await asyncio.gather(
-            call("move_task", path="A.md", id=ids[f"from a {n}"][1], to_path="B.md"),
-            call("move_task", path="B.md", id=ids[f"from b {n}"][1], to_path="A.md"),
+            call("upstream_move_task", path="A.md", id=ids[f"from a {n}"][1], to_path="B.md"),
+            call("upstream_move_task", path="B.md", id=ids[f"from b {n}"][1], to_path="A.md"),
         )
         texts = disk(vault, "A.md") + disk(vault, "B.md")
         for line, out in ((f"- [ ] from a {n}", a_out), (f"- [ ] from b {n}", b_out)):
@@ -300,7 +300,7 @@ async def test_tenancy_another_users_same_path_notes_are_untouched(sessionmaker,
     tokens = as_user(7)
     try:
         (_, tid) = listed(await call("upstream_list_tasks"))["shared text"]
-        out = await call("move_task", path="Inbox.md", id=tid, to_path="Done.md")
+        out = await call("upstream_move_task", path="Inbox.md", id=tid, to_path="Done.md")
         assert code(out) is None, out
         assert listed(await call("upstream_list_tasks"))["shared text"] == ("Done.md", tid)
     finally:
@@ -322,11 +322,11 @@ async def test_a_move_records_one_usage_row_without_task_text(sessionmaker, vaul
     put(vault, "B.md", "")
     await index()
     (_, tid) = listed(await call("upstream_list_tasks"))["Secret errand"]
-    out = await call("move_task", path="Inbox.md", id=tid, to_path="B.md")
+    out = await call("upstream_move_task", path="Inbox.md", id=tid, to_path="B.md")
     assert code(out) is None, out
     async with sessionmaker() as session:
         rows = (await session.execute(text(
-            "SELECT params FROM usage_logs WHERE tool = 'move_task'"))).fetchall()
+            "SELECT params FROM usage_logs WHERE tool = 'upstream_move_task'"))).fetchall()
     (row,) = rows
     params = row.params if isinstance(row.params, dict) else json.loads(row.params)
     assert params["move_outcome"] == "moved"

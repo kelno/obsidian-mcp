@@ -43,7 +43,7 @@ This fork follows `maxkuminov/obsidian-mcp`. What is specific here:
 
 The fork's own architecture notes, each with what to read it before touching:
 
-- [tasks.md](docs/architecture/tasks.md): the fork's four task tools, `src/services/fork_tasks/`, `fork_note_tasks` / migration 1001, any Tasks plugin upgrade
+- [tasks.md](docs/architecture/tasks.md): the fork's five task tools, `src/services/fork_tasks/`, `fork_note_tasks` / migration 1001, any Tasks plugin upgrade
 - [plugins.md](docs/architecture/plugins.md): `src/plugins/`, the `PLUGINS` setting, the plugin calls in the note writers, moving a vault-specific behaviour out of the core
 - [calendar.md](docs/architecture/calendar.md): the `caldav` plugin (`src/plugins/caldav/`), its five calendar tools, the `CALDAV_*` settings, the CalDAV client, the iCalendar handling
 - [mail.md](docs/architecture/mail.md): the `mail` plugin (`src/plugins/mail/`), its nine mail tools, the `MAIL_*` settings, the IMAP and SMTP clients

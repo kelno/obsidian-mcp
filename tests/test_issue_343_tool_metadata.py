@@ -112,11 +112,11 @@ READ_TOOLS = frozenset({
 FORK_OPEN_READS = frozenset({"fetch_page"})
 #: Fork: its write-bucket tools.
 FORK_WRITERS = frozenset({
-    "move_file", "delete_folder", "create_task", "edit_task", "set_task_status",
+    "move_file", "delete_folder", "create_task", "edit_task", "set_task_status", "move_task",
     "ledger_add", "ledger_update", "ledger_digest_edit", "ledger_topic_edit",
 })
 #: The task write tools (#428 D15, `move_task` #430): in the write bucket.
-TASK_WRITE_TOOLS = ("complete_task", "update_task", "add_task", "move_task")
+TASK_WRITE_TOOLS = ("complete_task", "update_task", "add_task", "upstream_move_task")
 RESTRUCTURED_WRITE_TOOLS = ("edit_note", "move_note", "set_frontmatter")
 # The refusal statement is qualified in every description that makes one: the
 # three restructured tools plus `create_note` and `delete_note`, whose
@@ -215,8 +215,8 @@ def test_exactly_33_tools():
     # 25 → 26: `list_tasks` (#350); 26 → 27: `get_changes` (#351);
     # 27 → 28: `hybrid_search` (#354); 28 → 32: `task_agenda`,
     # `complete_task`, `update_task`, `add_task` (#428); 32 → 33: `move_task` (#430).
-    # Fork: its 42 core tools and upstream's eight it switches off (on in tests).
-    assert len(listed()) == 50
+    # Fork: its 43 core tools and upstream's eight it switches off (on in tests).
+    assert len(listed()) == 51
 
 
 @pytest.mark.parametrize("tool", listed(), ids=lambda t: t.name)
@@ -285,7 +285,7 @@ def test_a_test_probe_cannot_pollute_the_write_bucket_set():
         "create_note", "edit_note", "move_note", "delete_note", "set_frontmatter",
         "write_file", "delete_file", "import_from_url",
         "complete_task", "update_task", "add_task",  # #428
-        "move_task",  # #430
+        "upstream_move_task",  # #430
     }) | FORK_WRITERS
 
 
@@ -487,7 +487,7 @@ def test_the_guardable_set_is_every_expected_hash_tool_but_create_note():
     # Fork: `move_file` takes the same optional precondition as `move_note`; the
     # fork's task writers take the note's hash under their own rule (tasks.md).
     assert accepting == (set(GUARDABLE_WRITE_TOOLS) | {"create_note"} | set(TASK_WRITE_TOOLS)
-                         | {"move_file", "create_task", "edit_task", "set_task_status"})
+                         | {"move_file", "create_task", "edit_task", "set_task_status", "move_task"})
 
 
 @pytest.mark.parametrize("name", TASK_WRITE_TOOLS)
@@ -584,7 +584,7 @@ async def test_names_order_and_schemas_match_the_5a391ca_fixture():
     assert [row["name"] for row in additions] == [
         "list_tasks", "get_changes", "hybrid_search",
         "task_agenda", "complete_task", "update_task", "add_task",  # #428
-        "move_task",  # #430
+        "upstream_move_task",  # #430
     ]
     fixture = [amendments.get(row["name"], row) for row in frozen] + additions
     live = await mcp.list_tools()
@@ -731,7 +731,7 @@ def test_the_list_tasks_amendment_is_additive():
 
 def test_every_new_task_tool_returns_str_with_the_sdk_wrapper():
     additions = {row["name"]: row for row in json.loads(ADDITIONS.read_text(encoding="utf-8"))}
-    for name in ("task_agenda", "complete_task", "update_task", "add_task", "move_task"):
+    for name in ("task_agenda", "complete_task", "update_task", "add_task", "upstream_move_task"):
         out = additions[name]["outputSchema"]
         assert out["properties"] == {"result": {"title": "Result", "type": "string"}}, name
 

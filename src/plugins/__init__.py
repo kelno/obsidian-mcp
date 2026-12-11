@@ -18,6 +18,10 @@ A plugin fills only the hooks it needs:
 - `check_name(name)`: may refuse the name of a new note (`create_note`,
   `write_file` on a new `.md`) or a move's destination (`move_note`), or add
   a block to the result; runs before the write hooks.
+- `check_task(place)`: may refuse where a task writer is about to leave a
+  task (`create_task`, `edit_task`, `move_task`).
+- `task_note(written)`: a line for a task tool's `notes` about the task its
+  result names.
 - `tools`: whole tools (`PluginTool`), registered by the core and wrapped in
   `_tracked` like its own, so they pass the same gates.
 - `tool_text` and `guide_text`: what the plugin adds to tool descriptions and
@@ -138,16 +142,48 @@ class TaskArea:
 
 @dataclass(frozen=True)
 class TaskPlace:
-    """Where a task writer is about to put a new task, given to `check_task`.
+    """Where a task writer is about to leave a task, given to `check_task`.
 
-    `path` is the note the caller named, None when it named none (the tool
-    then writes to the tasks inbox); `areas` the areas the task carries, as
-    the caller gave them or as the named note's folder implies (not the
-    inbox's folder: without a path, only the areas the caller gave).
+    `tool` is `create_task`, `edit_task` or `move_task`. `path` is the note the
+    task will be in: for `create_task` the note the caller named, None when it
+    named none (the tool then writes to the tasks inbox); for `edit_task` the
+    task's own note; for `move_task` the destination. `areas` are the areas
+    the task will carry, from the `areas` argument, the note's folder or tags
+    in its description (never the inbox's folder when `create_task` names no
+    path). `in_inbox` says the task will be in the tasks inbox
+    (`TASKS_INBOX_PATH`), and `areas_added` which of `areas` it gains there
+    with this call: all of them for a new task or one moved in from another
+    note, the new ones for an edit.
     """
 
     tool: str
     path: str | None
+    areas: tuple[TaskArea, ...]
+    user_id: int | None
+    in_inbox: bool = False
+    areas_added: tuple[TaskArea, ...] = ()
+
+
+@dataclass(frozen=True)
+class TaskWritten:
+    """A task a task tool's result names, after the call, given to `task_note`.
+
+    Attributes:
+        tool: `create_task`, `edit_task`, `set_task_status` or `move_task`.
+        path: the note the task is in now.
+        in_inbox: True when that note is the tasks inbox (`TASKS_INBOX_PATH`).
+        task_id: its 🆔, "" when it has none.
+        finished: its status type is DONE, CANCELLED or NON_TASK.
+        areas: the areas its tags name (`TaskArea`, the main note None when
+            no note declares the tag).
+        user_id: the caller's user id; None in single-user mode.
+    """
+
+    tool: str
+    path: str
+    in_inbox: bool
+    task_id: str
+    finished: bool
     areas: tuple[TaskArea, ...]
     user_id: int | None
 
@@ -209,8 +245,10 @@ class Plugin:
         check_name: refuses a new note's name or a move's destination
             (`NameCheck.refusal`), or adds a block to the result
             (`NameCheck.note`); None when it has nothing to say.
-        check_task: refuses where a task writer is about to put a new task
+        check_task: refuses where a task writer is about to leave a task
             (`TaskPlace`), or lets it through (None).
+        task_note: given a task a task tool's result names (`TaskWritten`),
+            returns a line for the result's `notes`, or None.
         tools: whole tools the plugin adds (`PluginTool`).
         tool_text: tool name → paragraphs the plugin adds to that tool's
             description, where its docstring has the `TOOL_TEXT_MARKER` line;
@@ -236,6 +274,7 @@ class Plugin:
     rewrite: Callable[[NoteWrite], Awaitable[Rewrite]] | None = None
     check_name: Callable[[NoteName], Awaitable[NameCheck | None]] | None = None
     check_task: Callable[[TaskPlace], Awaitable[Refusal | None]] | None = None
+    task_note: Callable[[TaskWritten], Awaitable[str | None]] | None = None
     tools: tuple[PluginTool, ...] = ()
     tool_text: Mapping[str, str] = field(default_factory=dict)
     guide_text: str = ""
@@ -479,10 +518,10 @@ async def check_name(tool: str, path: str, from_path: str | None, user_id: int |
 async def check_task(place: TaskPlace) -> tuple[Refusal | None, str]:
     """`(the first plugin refusal of where the task goes, or None; plugin_error lines for the result)`.
 
-    Called by `create_task` once the task's areas are known, before anything
-    is read or written. Fail-open like the other hooks: a hook that raises or
-    returns something unusable is set aside with a `plugin_error:` line, and
-    the call goes ahead.
+    Called by `create_task`, `edit_task` and `move_task` once the task's
+    place and areas are known, before anything is written. Fail-open like the
+    other hooks: a hook that raises or returns something unusable is set aside
+    with a `plugin_error:` line, and the call goes ahead.
     """
     errors: list[str] = []
     for plugin in active():
@@ -503,6 +542,40 @@ async def check_task(place: TaskPlace) -> tuple[Refusal | None, str]:
             continue
         return refusal, ""
     return None, "".join(errors)
+
+
+def has_task_note() -> bool:
+    """True when a loaded plugin has a `task_note` hook, so the task tools gather what it is given."""
+    return any(plugin.task_note is not None for plugin in active())
+
+
+async def task_notes(written: TaskWritten) -> list[str]:
+    """The loaded plugins' lines for a task tool's `notes` about `written`, in plugin order.
+
+    Called after the call's write (or its answer that nothing changed). A hook
+    that raises or returns something other than a string or None is set aside
+    with a `plugin_error:` line in its place, and logged: the write already
+    happened.
+    """
+    notes: list[str] = []
+    for plugin in active():
+        if plugin.task_note is None:
+            continue
+        try:
+            note = await plugin.task_note(written)
+        except Exception:  # noqa: BLE001 - a plugin bug must not fail the call; logged and reported
+            logger.exception("plugin %s: task note failed (%s on %s)", plugin.name, written.tool, written.path)
+            notes.append(_error_line(plugin, "task note", "failed").strip())
+            continue
+        if note is None:
+            continue
+        if not isinstance(note, str):
+            logger.error("plugin %s: task note returned %r, not a string", plugin.name, note)
+            notes.append(_error_line(plugin, "task note", "returned something unusable").strip())
+            continue
+        if note.strip():
+            notes.append(note.strip())
+    return notes
 
 
 def _lines(text: str) -> list[str]:

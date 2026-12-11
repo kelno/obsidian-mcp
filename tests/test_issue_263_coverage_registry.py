@@ -42,6 +42,7 @@ COVERAGE = {
     'create_task': [('success', 'test_fork_task_tools.py::test_create_appends_the_dialog_line_in_canonical_order'), ('refused', 'test_fork_task_tools.py::test_create_refuses_a_missing_note_other_than_the_inbox')],
     'edit_task': [('success', 'test_fork_task_tools.py::test_postpone_sets_scheduled'), ('refused', 'test_fork_task_tools.py::test_edit_recurring_with_an_unsupported_rule_is_refused')],
     'set_task_status': [('success', 'test_fork_task_tools.py::test_done_adds_done_date_and_changes_only_that_line'), ('refused', 'test_fork_task_tools.py::test_unsupported_recurring_rule_is_refused')],
+    'move_task': [('success', 'test_fork_task_tools.py::test_a_move_keeps_the_line_its_id_and_block_id'), ('refused', 'test_fork_task_tools.py::test_a_different_copy_at_the_destination_is_ambiguous'), ('partial', 'test_fork_task_tools.py::test_a_second_call_finishes_a_move_stopped_between_its_writes')],
     'ledger_search': [('refused', 'test_ledger_tools.py::test_search_refuses_a_bad_limit_or_mode'), ('success', 'integration/test_ledger_pg.py::test_search_words_and_meaning_are_two_lists')],
     'ledger_get': [('refused', 'test_ledger_tools.py::test_get_refuses_no_refs_or_a_malformed_one'), ('success', 'integration/test_ledger_pg.py::test_update_needs_the_revision_keeps_history_and_closes')],
     'ledger_add': [('refused', 'test_ledger_tools.py::test_writes_refuse_a_read_only_credential'), ('success', 'integration/test_ledger_pg.py::test_add_numbers_refs_refuses_unknowns_and_returns_similar')],
@@ -61,7 +62,7 @@ COVERAGE = {
     'complete_task': [('refused', 'test_task_tools_e2e.py::test_a_suffixed_id_without_a_hash_is_refused_before_any_read'), ('success', 'test_task_tools_e2e.py::test_complete_task_writes_refreshes_then_records_the_event')],
     'update_task': [('refused', 'test_task_tools_e2e.py::test_update_task_status_done_names_complete_task'), ('success', 'test_task_tools_e2e.py::test_update_task_sets_a_relative_due_date_and_echoes_it')],
     'add_task': [('refused', 'test_task_tools_e2e.py::test_add_task_refuses_a_missing_note_and_creates_nothing'), ('success', 'test_task_tools_e2e.py::test_add_task_inserts_after_the_task_list_and_lists_similar_tasks')],
-    'move_task': [('refused', 'test_task_move_e2e.py::test_a_missing_destination_is_never_created'), ('success', 'test_task_move_e2e.py::test_a_task_moves_with_its_context_and_sub_task'), ('partial', 'test_task_move_e2e.py::test_the_source_removal_conflicts_with_a_hash')],
+    'upstream_move_task': [('refused', 'test_task_move_e2e.py::test_a_missing_destination_is_never_created'), ('success', 'test_task_move_e2e.py::test_a_task_moves_with_its_context_and_sub_task'), ('partial', 'test_task_move_e2e.py::test_the_source_removal_conflicts_with_a_hash')],
     # The `caldav` plugin's calendar tools.
     'list_calendars': [('refused', 'test_caldav_plugin.py::test_missing_settings_are_named_and_nothing_is_sent'), ('success', 'test_caldav_plugin.py::test_list_calendars_shows_event_calendars_with_their_rights')],
     'list_events': [('refused', 'test_caldav_plugin.py::test_an_unknown_calendar_is_not_found_and_names_the_calendars'), ('success', 'test_caldav_plugin.py::test_a_weekly_event_keeps_its_local_time_across_the_clock_change')],
@@ -86,10 +87,11 @@ COVERAGE = {
 ADDED_AFTER_INVENTORY = {'list_tasks', 'get_changes', 'hybrid_search',  # #350, #351, #354
                          'task_agenda', 'complete_task', 'update_task', 'add_task',  # #428
                          'upstream_list_tasks',  # upstream's list_tasks, renamed in the fork
-                         'read_notes',  # fork
-                         'move_task'}  # #430
-#: Tools whose body is not `<tool>_impl` (fork: two `list_tasks`).
+                         'read_notes', 'move_task',  # fork
+                         'upstream_move_task'}  # #430
+#: Tools whose body is not `<tool>_impl` (fork: two `list_tasks` and two `move_task`).
 IMPLEMENTATION = {'keyword_search': 'search_notes_impl', 'list_tasks': 'fork_list_tasks_impl',
+                  'move_task': 'fork_move_task_impl', 'upstream_move_task': 'move_task_impl',
                   'upstream_list_tasks': 'list_tasks_impl'}
 
 
@@ -105,9 +107,9 @@ def test_every_registered_tool_has_inventory_and_live_behavioral_references():
     from src.mcp_server.server import SWITCHED_OFF
     registered |= SWITCHED_OFF
     assert set(COVERAGE) == registered
-    # 42 core tools, `open_area`, `agent_path` and `agent_path_reached_by` (kelno_vault), caldav's five, mail's nine
+    # 43 core tools, `open_area`, `agent_path` and `agent_path_reached_by` (kelno_vault), caldav's five, mail's nine
     # and upstream's eight switched off.
-    assert len(registered) == 67
+    assert len(registered) == 68
     root = Path(__file__).resolve().parents[1]
     inventory = (root / 'openspec/changes/archive/2026-09-06-typed-tool-outcomes/inventory.md').read_text()
     for tool, references in COVERAGE.items():

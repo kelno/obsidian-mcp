@@ -966,10 +966,10 @@
         "id",
         "to_path"
       ],
-      "title": "move_taskArguments",
+      "title": "upstream_move_taskArguments",
       "type": "object"
     },
-    "name": "move_task",
+    "name": "upstream_move_task",
     "outputSchema": {
       "properties": {
         "result": {
@@ -980,7 +980,7 @@
       "required": [
         "result"
       ],
-      "title": "move_taskOutput",
+      "title": "upstream_move_taskOutput",
       "type": "object"
     }
   }

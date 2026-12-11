@@ -143,7 +143,7 @@ GATED = [
     ("update_task", lambda: tools.update_task_impl("a.md", "0123456789ab", due="today")),
     ("add_task", lambda: tools.add_task_impl("a.md", "a task")),
     # #430: `move_task`, at the same one definition.
-    ("move_task", lambda: tools.move_task_impl("a.md", "0123456789ab", "b.md")),
+    ("upstream_move_task", lambda: tools.move_task_impl("a.md", "0123456789ab", "b.md")),
 ]
 
 REFUSAL = (

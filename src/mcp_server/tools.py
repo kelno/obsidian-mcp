@@ -2217,7 +2217,7 @@ def _tracked(
 #: would hand them a plain `BodyOutcome`, which their callers cannot read; they
 #: stay in `WRITE_REQUIRED_TOOLS`, so a read-only grant still does not list them.
 _STRUCTURED_WRITE_REFUSERS = frozenset({
-    "create_task", "edit_task", "set_task_status",
+    "create_task", "edit_task", "set_task_status", "move_task",
     "ledger_add", "ledger_update", "ledger_digest_edit", "ledger_topic_edit",
 })
 
@@ -10718,19 +10718,24 @@ async def _publish_task_text_unstamped(uid, target, path: str, new_text: str, ex
         return _body_refusal(f"Failed to write {path}: {e}", "io_failure")
 
 
-async def _read_task_note(tool: str, target, path: str, expected_hash: str | None):
-    """`(err, existing_bytes, text)` for the note behind `target`, hash-checked."""
+async def _read_task_note(tool: str, target, path: str, expected_hash: str | None, *, enforceable: bool = True):
+    """`(err, existing_bytes, text)` for the note behind `target`, hash-checked.
+
+    `enforceable=False` exempts the read from `WRITE_PRECONDITION_REQUIRED`: for a note the caller never named,
+    such as the note `move_task` finds a task in by its id, which the id binds instead.
+    """
     cap_name, cap_bytes = _note_precondition_cap()
     try:
         existing = read_bytes_at(target, max_bytes=cap_bytes, label=path)
     except ValueError:
         return (_precondition_error(tool, path, None, expected_hash, cap_name=cap_name,
-                                    cap_bytes=cap_bytes, over_cap=True)
+                                    cap_bytes=cap_bytes, over_cap=True, enforceable=enforceable)
                 or _body_refusal(f"{path} is larger than {cap_name} ({cap_bytes:,} bytes). "
                                  "Nothing was written.", "size_limit")), None, None
     except OSError as e:
         return _body_refusal(f"Failed to read {path}: {e}", "io_failure"), None, None
-    if err := _precondition_error(tool, path, existing, expected_hash, cap_name=cap_name, cap_bytes=cap_bytes):
+    if err := _precondition_error(tool, path, existing, expected_hash, cap_name=cap_name, cap_bytes=cap_bytes,
+                                  enforceable=enforceable):
         return err, None, None
     try:
         text_ = existing.decode("utf-8")
@@ -10914,12 +10919,6 @@ async def create_task_impl(
         else:
             inferred = areas_index.area_for_path(path)
             area_tags = [inferred] if inferred else []
-        # Without a path, an area inferred from the inbox's own folder is not one the caller gave.
-        place_tags = area_tags if (path_given is not None or areas is not None) else []
-        refusal, plugin_errors = await _plugins.check_task(_plugins.TaskPlace(
-            "create_task", path_given, await _task_areas(areas_index, place_tags, uid), uid))
-        if refusal is not None:
-            return _task_failed(TaskWriteResult, _body_refusal(refusal.message, refusal.code))
         new_status = _task_ops.resolve_status(registry, status, None) if status is not None else None
         task = _task_ops.new_task(
             description=description, settings=task_settings, registry=registry, today=today,
@@ -10940,7 +10939,16 @@ async def create_task_impl(
     with target:
         if err := _leaf_state_error(target, path):
             return _task_failed(TaskWriteResult, err)
-        inbox = settings.tasks_inbox_path if settings.tasks_inbox_path.endswith(".md") else settings.tasks_inbox_path + ".md"
+        inbox = _inbox_rel()
+        # The areas the task carries: given, inferred from the named note's folder, or tagged in its description.
+        # Without a path, an area inferred from the inbox's own folder is not one the caller gave.
+        place_areas = await _line_areas(uid, task, areas_index)
+        if path_given is None and areas is None:
+            place_areas = tuple(a for a in place_areas if a.tag not in area_tags)
+        refused, plugin_errors = await _task_place_check(_plugins.TaskPlace(
+            "create_task", path_given, place_areas, uid, in_inbox=target.rel == inbox, areas_added=place_areas))
+        if refused is not None:
+            return _task_failed(TaskWriteResult, refused)
         if not target.exists():
             if target.rel != inbox or heading is not None:
                 return _task_failed(TaskWriteResult, _body_refusal(
@@ -10989,10 +10997,12 @@ async def create_task_impl(
         return _with_notes(await _task_written(uid, target, number + shift, None, new_line, new_text, today,
                                                task_settings=task_settings, registry=registry, changed=True,
                                                created_note=True if existing is None else None),
-                           link_notes + ([plugin_errors.strip()] if plugin_errors else []))
+                           link_notes + ([plugin_errors.strip()] if plugin_errors else [])
+                           + await _task_notes(uid, "create_task", target.rel, [new_line], task_settings, registry))
 
 
-async def _existing_task(tool, uid, target, path, line, expected_line, expected_hash, task_id=None):
+async def _existing_task(tool, uid, target, path, line, expected_line, expected_hash, task_id=None, *,
+                         enforceable: bool = True):
     """`(err, existing_bytes, located, settings, registry, today)` for a task write.
 
     With `task_id`, the task is found by its id in the bytes read here, the
@@ -11001,7 +11011,7 @@ async def _existing_task(tool, uid, target, path, line, expected_line, expected_
     """
     if err := _leaf_state_error(target, path, missing=f"Note not found: {path}"):
         return err, None, None, None, None, None
-    err, existing, text_ = await _read_task_note(tool, target, path, expected_hash)
+    err, existing, text_ = await _read_task_note(tool, target, path, expected_hash, enforceable=enforceable)
     if err:
         return err, None, None, None, None, None
     try:
@@ -11107,15 +11117,25 @@ async def edit_task_impl(
                                                except_line=line)
             if description is not None:
                 link_notes = _task_ops.dropped_tag_notes(old, updated, task_settings) + link_notes
+            plugin_errors = ""
+            if target.rel == _inbox_rel():
+                had = set(_task_ops.area_tags_of(old.description))
+                areas_now = await _line_areas(uid, updated)
+                refused, plugin_errors = await _task_place_check(_plugins.TaskPlace(
+                    "edit_task", target.rel, areas_now, uid, in_inbox=True,
+                    areas_added=tuple(a for a in areas_now if "#" + a.tag not in had)))
+                if refused is not None:
+                    return _task_failed(TaskWriteResult, refused)
             new_line = _tf.to_file_line(updated)
             if new_line == expected_line:
-                return _private_by_id(TaskWriteResult(
+                return _private_by_id(_with_notes(TaskWriteResult(
                     id=updated.id or None,
                     path=target.rel, ref=f"{target.rel}:{line}", line=line,
                     open_url=_open_note_url.open_line_url(target.rel, expected_line), previous_text=expected_line,
                     text=new_line, changed=False, content_hash=content_hash_for_bytes(existing),
                     today=today.isoformat(),
-                ), by_line, named_path)
+                ), await _task_notes(uid, "edit_task", target.rel, [new_line], task_settings, registry)),
+                    by_line, named_path)
             new_text = _task_ops.splice(located.lines, located.index, [new_line])
             _task_ops.verify_written(new_text, line, updated, path, task_settings, registry,
                                      allow_field_text="field_in_description" in old.warnings)
@@ -11133,7 +11153,10 @@ async def edit_task_impl(
             result.notes = (result.notes or []) + [
                 f"The 🔁 rule was rewritten in the Tasks plugin's own wording (from {old.recurrence!r} to "
                 f"{updated.recurrence!r}), as the plugin does whenever it saves the line, and it means the same."]
-        return _private_by_id(_with_notes(result, link_notes), by_line, named_path)
+        return _private_by_id(_with_notes(
+            result, link_notes + ([plugin_errors.strip()] if plugin_errors else [])
+            + await _task_notes(uid, "edit_task", target.rel, [new_line], task_settings, registry)),
+            by_line, named_path)
 
 
 async def _task_areas(areas_index, tags: list[str], uid) -> tuple:
@@ -11151,6 +11174,49 @@ async def _task_areas(areas_index, tags: list[str], uid) -> tuple:
         except OSError:
             pass   # the vault could not be walked: those areas go without a main note
     return tuple(_plugins.TaskArea(t, mains.get(t)) for t in tags)
+
+
+def _inbox_rel() -> str:
+    """The tasks inbox's vault path (`TASKS_INBOX_PATH`), `.md` included."""
+    inbox = settings.tasks_inbox_path
+    return inbox if inbox.endswith(".md") else inbox + ".md"
+
+
+async def _line_areas(uid, task, areas_index=None) -> tuple:
+    """The areas a task's tags name (`TaskArea`), in the order of its tags; `()` when it carries none."""
+    tags = [t[1:] for t in _task_ops.area_tags_of(task.description)]
+    if not tags:
+        return ()
+    return await _task_areas(areas_index if areas_index is not None else await _area_index(uid), tags, uid)
+
+
+async def _task_place_check(place) -> tuple[BodyOutcome | None, str]:
+    """`(the plugins' refusal as the tool's outcome, or None; their plugin_error lines)` for `place`."""
+    refusal, plugin_errors = await _plugins.check_task(place)
+    if refusal is not None:
+        return _body_refusal(refusal.message, refusal.code), ""
+    return None, plugin_errors
+
+
+async def _task_notes(uid, tool: str, rel: str, lines, task_settings, registry) -> list[str]:
+    """The plugins' `task_note` lines for each task line a result names in `rel`, in order.
+
+    Nothing is looked up when no plugin has the hook. A line that is not a
+    task (a removed one's empty text) is skipped.
+    """
+    if not _plugins.has_task_note():
+        return []
+    notes: list[str] = []
+    areas_index = None
+    for line in lines:
+        task = _task_ops.parse_line(line, rel, task_settings, registry) if line else None
+        if task is None:
+            continue
+        if areas_index is None and _task_ops.area_tags_of(task.description):
+            areas_index = await _area_index(uid)
+        notes += await _plugins.task_notes(_plugins.TaskWritten(
+            tool, rel, rel == _inbox_rel(), task.id, task.is_done, await _line_areas(uid, task, areas_index), uid))
+    return notes
 
 
 def _with_notes(result: TaskWriteResult, notes: list[str]) -> TaskWriteResult:
@@ -11220,7 +11286,9 @@ async def set_task_status_impl(
                         "This is a recurring task's occurrence that is already done, so nothing changed. When it "
                         "was ticked, its next occurrence was written as a separate task with its own id, which "
                         "list_tasks finds (by its text), and that is the one to tick now."]
-                return _private_by_id(unchanged, by_line, named_path)
+                return _private_by_id(_with_notes(unchanged, await _task_notes(
+                    uid, "set_task_status", target.rel, [expected_line], task_settings, registry)),
+                    by_line, named_path)
             result = list(change.tasks)
             if settings.tasks_always_id and result:
                 # Every task carries an id. A recurring task ticked done hands
@@ -11330,7 +11398,249 @@ async def set_task_status_impl(
             written.notes = (written.notes or []) + [
                 "This task repeats, so if its next occurrence was written when it was ticked done, that line is "
                 "still in the note. If the tick was a mistake, it may need removing, so ask the owner."]
-        return _private_by_id(written, by_line, named_path)
+        # The ticked task (none when `🏁 delete` removed it), then its next occurrence, each with its own note.
+        named = [reported_text, extra.get("next_occurrence", "")]
+        return _private_by_id(_with_notes(written, await _task_notes(
+            uid, "set_task_status", target.rel, named, task_settings, registry)), by_line, named_path)
+
+
+#: Why a task stays where it is: only a top-level task line moves, alone.
+_MOVE_NESTED = ("move_task moves only a top-level task, and this one is indented (a subtask, or inside a callout "
+                "or quote), so tell the owner, who can move it in Obsidian. Nothing was written.")
+_MOVE_CHILDREN = ("move_task moves only the task's own line, and lines are indented under it (subtasks or notes) "
+                  "that would be left behind, so tell the owner, who can move it in Obsidian. Nothing was written.")
+
+
+def _moved_task(located, dest_rel: str, areas_index, today, task_settings):
+    """`(task, line, added_tag)`: the task as `move_task` writes it at `dest_rel`.
+
+    The line moves byte for byte, its 🆔 and block id included. The one change: a task with no area tag that
+    moves into an area's folder gets that area's tag, as `create_task` gives one to a task written there, since
+    a task's area is its tag (`list_tasks(area=…)` never counts the folder).
+    """
+    task, line = located.task, located.lines[located.index][0]
+    tag = areas_index.area_for_path(dest_rel)
+    if tag is None or _task_ops.area_tags_of(task.description):
+        return task, line, None
+    updated = _task_ops.apply_fields(
+        task, today=today, description=_task_ops.with_area_tags(task, None, [tag], task_settings),
+        settings=task_settings)
+    return updated, _tf.to_file_line(updated), tag
+
+
+async def _task_copies(uid, task_id: str, notes: list[str], task_settings, registry):
+    """`(found, unread)`: the tasks carrying 🆔 `task_id` in `notes`, read from disk, as `(path, line, text)`, and
+    the notes that could not be read (they may hold it)."""
+    found: list[tuple[str, int, str]] = []
+    unread = notes[_TASK_ID_NOTES_READ_MAX:]
+    for note_path in notes[:_TASK_ID_NOTES_READ_MAX]:
+        try:
+            text_ = (await asyncio.to_thread(read_bytes, note_path, uid, MAX_NOTE_BYTES)).decode("utf-8")
+        except FileNotFoundError:
+            continue  # gone since the index saw it
+        except (ValueError, OSError, UnicodeDecodeError):
+            unread.append(note_path)
+            continue
+        found += [(note_path, n, t) for n, t in _task_ids.lines_with_id(text_, note_path, task_id,
+                                                                         task_settings, registry)]
+    return found, unread
+
+
+@_tracked(
+    "move_task",
+    ["id", "path", "heading", "expected_hash"],
+    refusal_result=_task_write_refusal,
+    write_class=True,
+)
+@_one_task_call
+async def fork_move_task_impl(
+    id: str,
+    path: str,
+    heading: str | None = None,
+    expected_hash: str | None = None,
+) -> TaskWriteResult:
+    """Move one task's line to the note `path` (under `heading`), keeping its 🆔 and block id.
+
+    Moving a task used to be a delete and a create, which gave it a new id and broke whatever named the old one
+    (ledger F6, F383). The task is found by its id wherever it is, from the index's notes read from disk, as
+    `edit_task` finds it. `expected_hash` binds the destination, the note the caller names; the source is bound
+    by the id, so it is exempt from `WRITE_PRECONDITION_REQUIRED`, as upstream's `move_task` exempts a bare id.
+
+    Two notes are written destination first, then the source: a stop between the two leaves the task in both,
+    never in neither. A later call finding the id in the destination, as this move would write it, and once
+    elsewhere, removes that other copy, so calling again finishes the move.
+    """
+    if err := _require_write():
+        return _task_failed(TaskWriteResult, err)
+    dest_path = path if path.endswith(".md") else path + ".md"
+    if err := _precondition_syntax_error("move_task", expected_hash, path=dest_path):
+        return _task_failed(TaskWriteResult, err)
+    uid = current_user_id.get()
+    try:
+        task_id = _task_ops._id_arg(id)
+        task_settings, registry, today = await _task_context(uid)
+    except _task_ops.TaskOpError as exc:
+        return _task_refused(exc)
+    try:
+        dest = open_mutable(dest_path, user_id=uid)
+    except ValueError as e:
+        return _task_failed(TaskWriteResult, _body_refusal(str(e), "validation_failed"))
+    with dest:
+        if err := _leaf_state_error(dest, dest_path, missing=(
+                f"Note not found: {dest_path}. move_task moves a task into an existing note only, so create the "
+                "note first. Nothing was written.")):
+            return _task_failed(TaskWriteResult, err)
+        err, dest_existing, dest_text = await _read_task_note("move_task", dest, dest_path, expected_hash)
+        if err:
+            return _task_failed(TaskWriteResult, err)
+        in_dest = _task_ids.lines_with_id(dest_text, dest.rel, task_id, task_settings, registry)
+        holders = [p for p in await _task_paths_with_id(uid, task_id, task_settings, registry) if p != dest.rel]
+        elsewhere, unread = await _task_copies(uid, task_id, holders, task_settings, registry)
+        everywhere = [(dest.rel, n, t) for n, t in in_dest] + elsewhere
+        if unread and everywhere:
+            return _task_failed(TaskWriteResult, _body_refusal(
+                f"🆔 {task_id} is in {', '.join(f'{p}:{n}' for p, n, _ in everywhere[:5])}, but the index also lists "
+                f"it in {len(unread)} note(s) that could not be read ({', '.join(unread[:5])}), so whether it is "
+                "unique cannot be told. Nothing was written.", "task_id_ambiguous"))
+        if not everywhere:
+            return _task_failed(TaskWriteResult, _body_refusal(
+                f"No task carries 🆔 {task_id}. Nothing was written. Check the id with list_tasks, but a task added "
+                "by hand in the last minutes, or in a note new since the last index pass, is found only once "
+                "indexed.", "task_id_not_found"))
+        if len(in_dest) > 1 or len(elsewhere) > 1:
+            refs = ", ".join(f"{p}:{n}" for p, n, _ in everywhere[:10])
+            return _task_failed(TaskWriteResult, _body_refusal(
+                f"{len(everywhere)} tasks carry 🆔 {task_id} ({refs}), and since ids are meant to be unique, none "
+                "was moved. Nothing was written. Give one of them a new id with edit_task first.",
+                "task_id_ambiguous"))
+        areas_index = await _area_index(uid)
+        if not elsewhere:
+            return await _move_within(uid, dest, dest_path, dest_existing, dest_text, in_dest[0], heading,
+                                      areas_index, today, task_settings, registry)
+        src_rel = elsewhere[0][0]
+        try:
+            src = open_mutable(src_rel, user_id=uid)
+        except ValueError as e:
+            return _task_failed(TaskWriteResult, _body_refusal(str(e), "validation_failed"))
+        with src:
+            err, src_existing, located, *_ = await _existing_task(
+                "move_task", uid, src, src_rel, None, None, None, task_id=task_id, enforceable=False)
+            if err:
+                return _task_failed(TaskWriteResult, err)
+            line, src_line = located.index + 1, located.lines[located.index][0]
+            try:
+                moved, new_line, tag = _moved_task(located, dest.rel, areas_index, today, task_settings)
+                _refuse_nested(located)
+            except _task_ops.TaskOpError as exc:
+                return _task_refused(exc)
+            resume = bool(in_dest)
+            if resume and in_dest[0][1] != new_line:
+                return _task_failed(TaskWriteResult, _body_refusal(
+                    f"🆔 {task_id} is in both {dest.rel}:{in_dest[0][0]} and {src.rel}:{line}, and the line in "
+                    f"{dest.rel} is not what moving the other would write, so neither was chosen. Nothing was "
+                    "written. Give one of them a new id with edit_task first.", "task_id_ambiguous"))
+            areas_after = await _line_areas(uid, moved, areas_index)
+            refused, plugin_errors = await _task_place_check(_plugins.TaskPlace(
+                "move_task", dest.rel, areas_after, uid, in_inbox=dest.rel == _inbox_rel(), areas_added=areas_after))
+            if refused is not None:
+                return _task_failed(TaskWriteResult, refused)
+            try:
+                if resume:
+                    dest_new, number = dest_text, in_dest[0][0]
+                else:
+                    _task_ops.refuse_unsafe_note(dest_text, dest_path)
+                    if moved.block_link and moved.block_link.strip()[1:] in _task_ops.note_block_ids(dest_text):
+                        raise _task_ops.TaskOpError("content_unsafe", (
+                            f"{dest.rel} already has a line ending with the block id{moved.block_link}, and a note "
+                            "never gets two. Nothing was written."))
+                    dest_new, number = _task_ops.insert_line(dest_text, new_line, heading, dest_path)
+                    _task_ops.verify_written(dest_new, number, moved, dest_path, task_settings, registry,
+                                             allow_field_text=True)
+                    _task_ops.verify_other_lines(dest_text, dest_new, number, 1, dest_path)
+                src_new = _task_ops.splice(located.lines, located.index, [])
+                _task_ops.verify_other_lines(located.text, src_new, line, -1, src_rel)
+            except _task_ops.TaskOpError as exc:
+                return _task_refused(exc)
+            shift = 0
+            if not resume:
+                err, dest_new, shift = await _publish_task_text(uid, dest, dest_path, dest_new, dest_existing)
+                if err:
+                    return _task_failed(TaskWriteResult, err)
+            err, src_new, _shift = await _publish_task_text(uid, src, src_rel, src_new, src_existing)
+            if err:
+                await _task_index.reindex_note_tasks_now(uid, dest.rel, dest_new)
+                prose = getattr(err, "prose", str(err))
+                return _task_failed(TaskWriteResult, _body_refusal(
+                    f"The task was written to {dest.rel} at line {number + shift}, but it is still in "
+                    f"{src.rel}:{line}, because removing it there failed: {prose} Call move_task again with the "
+                    f"same arguments, which removes the copy left in {src.rel}.", "partial_completion",
+                    disposition="partial"))
+            await _task_index.reindex_note_tasks_now(uid, src.rel, src_new)
+        result = await _task_written(uid, dest, number + shift, src_line, new_line, dest_new, today,
+                                     task_settings=task_settings, registry=registry, changed=True,
+                                     moved_from=f"{src_rel}:{line}")
+        notes = []
+        if resume:
+            notes.append(f"The task was already in {dest.rel} from an earlier move, so this call only removed the "
+                         f"copy left in {src_rel}.")
+        if tag is not None:
+            notes.append(f"The task now carries #{tag}, the tag of the area whose folder it moved into.")
+        return _with_notes(result, notes + ([plugin_errors.strip()] if plugin_errors else [])
+                           + await _task_notes(uid, "move_task", dest.rel, [new_line], task_settings, registry))
+
+
+def _refuse_nested(located) -> None:
+    """Refuse a task `move_task` cannot carry whole: an indented one, or one with lines indented under it."""
+    if located.task.indentation:
+        raise _task_ops.TaskOpError("invalid_argument", _MOVE_NESTED)
+    following = located.lines[located.index + 1][0] if located.index + 1 < len(located.lines) else ""
+    if following.strip() and following[:1] in (" ", "\t"):
+        raise _task_ops.TaskOpError("invalid_argument", _MOVE_CHILDREN)
+
+
+async def _move_within(uid, target, path: str, existing: bytes, text_: str, found, heading,
+                       areas_index, today, task_settings, registry) -> TaskWriteResult:
+    """`move_task` within one note: the line leaves its place and goes under `heading`, in one write."""
+    line, expected_line = found
+    try:
+        located = _task_ops.locate(text_, path, line, expected_line, task_settings, registry)
+        _refuse_nested(located)
+        moved, new_line, tag = _moved_task(located, target.rel, areas_index, today, task_settings)
+        without = _task_ops.splice(located.lines, located.index, [])
+        _task_ops.verify_other_lines(text_, without, line, -1, path)
+        if moved.block_link and moved.block_link.strip()[1:] in _task_ops.note_block_ids(without):
+            raise _task_ops.TaskOpError("content_unsafe", (
+                f"{target.rel} already has another line ending with the block id{moved.block_link}, and a note "
+                "never gets two. Nothing was written."))
+        new_text, number = _task_ops.insert_line(without, new_line, heading, path)
+        _task_ops.verify_written(new_text, number, moved, path, task_settings, registry, allow_field_text=True)
+        _task_ops.verify_other_lines(without, new_text, number, 1, path)
+    except _task_ops.TaskOpError as exc:
+        return _task_refused(exc)
+    except _tq.QueryError as exc:
+        return _task_failed(TaskWriteResult, _body_refusal(f"{exc}. Nothing was written.", "invalid_argument"))
+    areas_after = await _line_areas(uid, moved, areas_index)
+    refused, plugin_errors = await _task_place_check(_plugins.TaskPlace(
+        "move_task", target.rel, areas_after, uid, in_inbox=target.rel == _inbox_rel(), areas_added=()))
+    if refused is not None:
+        return _task_failed(TaskWriteResult, refused)
+    later = [plugin_errors.strip()] if plugin_errors else []
+    later += await _task_notes(uid, "move_task", target.rel, [new_line], task_settings, registry)
+    if new_text == text_:
+        return _with_notes(TaskWriteResult(
+            id=moved.id or None, path=target.rel, ref=f"{target.rel}:{line}", line=line,
+            open_url=_open_note_url.open_line_url(target.rel, expected_line), previous_text=expected_line,
+            text=expected_line, changed=False, content_hash=content_hash_for_bytes(existing),
+            today=today.isoformat()), ["The task is already where this move would put it."] + later)
+    err, new_text, shift = await _publish_task_text(uid, target, path, new_text, existing)
+    if err:
+        return _task_failed(TaskWriteResult, err)
+    result = await _task_written(uid, target, number + shift, expected_line, new_line, new_text, today,
+                                 task_settings=task_settings, registry=registry, changed=True,
+                                 moved_from=f"{target.rel}:{line}")
+    if tag is not None:
+        later.insert(0, f"The task now carries #{tag}, the tag of the area whose folder it is in.")
+    return _with_notes(result, later)
 
 
 # ── Agent ledger (fork) ─────────────────────────────────────────────────────
@@ -13478,7 +13788,7 @@ def _block_ids_line(block_ids, src_rel: str) -> str | None:
 
 
 @_tracked(
-    "move_task",
+    "upstream_move_task",
     ["path", "id", "to_path", "to_section", "dry_run", "allow_duplicate", "resume",
      "expected_hash", "to_expected_hash"],
     transforms={"expected_hash": lambda v: v is not None,

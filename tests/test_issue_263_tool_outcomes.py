@@ -230,7 +230,7 @@ async def test_precondition_helper_records_terminal_marker_without_side_effects(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "tool", ["edit_note", "set_frontmatter", "add_task", "complete_task", "update_task",
-             "move_task"])
+             "upstream_move_task"])
 async def test_frontmatter_helper_propagates_one_generated_sentinel(capture, tool, monkeypatch):
     root = capture[2]
     original = "---\nbroken: [\n---\nbody\n- [ ] a\n"
@@ -248,7 +248,7 @@ async def test_frontmatter_helper_propagates_one_generated_sentinel(capture, too
         out = await tools.add_task_impl("broken.md", "new")
     elif tool == "complete_task":
         out = await tools.complete_task_impl("broken.md", tid)
-    elif tool == "move_task":
+    elif tool == "upstream_move_task":
         (root / "dest.md").write_text("")
         out = await tools.move_task_impl("broken.md", tid, "dest.md")
     elif tool == "update_task":

@@ -798,7 +798,7 @@ def test_hybrid_search_is_registered_after_get_changes_with_read_only_annotation
     names = [t.name for t in listed]
     tool = listed[names.index("hybrid_search")]
     assert "hybrid_search" not in server.SWITCHED_OFF
-    assert names[-5:] == ["task_agenda", "complete_task", "update_task", "add_task", "move_task"]
+    assert names[-5:] == ["task_agenda", "complete_task", "update_task", "add_task", "upstream_move_task"]
     assert names.index("hybrid_search") < names.index("upstream_list_tasks") < names.index("get_changes")
     assert tool.title == "Hybrid search"
     a = tool.annotations
@@ -821,9 +821,10 @@ def test_the_instructions_lead_names_the_three_search_peers():
 
 def test_the_class_mapping():
     assert concurrency.TOOL_CLASSES["hybrid_search"] == "embedding"
-    # 6 since #428 (the task tools); the fork's 11 since its calendar tools, 12 since its mail tools;
+    # 6 since #428 (the task tools); the fork's 11 since its calendar tools, 12 since its mail tools, 13 since
+    # its move_task;
     # hybrid_search's class is unchanged.
-    assert concurrency.CLASS_MAPPING_VERSION == 12
+    assert concurrency.CLASS_MAPPING_VERSION == 13
 
 
 @pytest.mark.parametrize("value", [0, 1001])

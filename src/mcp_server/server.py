@@ -44,6 +44,7 @@ from src.mcp_server.tools import (
     find_orphans_impl,
     find_related_impl,
     fork_list_tasks_impl,
+    fork_move_task_impl,
     get_backlinks_impl,
     get_changes_impl,
     get_links_impl,
@@ -205,8 +206,8 @@ SERVER_INSTRUCTIONS = (
     "`permanent=true`. Calls are rate-limited per credential, and a rate refusal "
     "says when to retry and spends no daily quota. `list_tasks` answers a "
     "Tasks-plugin query from the index (query blocks in notes are text it "
-    "does not run), `create_task` adds a task, and `edit_task` and "
-    "`set_task_status` change one, named by its `id` (🆔) as `list_tasks` gives it."
+    "does not run), `create_task` adds a task, `edit_task` and `set_task_status` "
+    "change one and `move_task` moves one, named by its `id` (🆔) as `list_tasks` gives it."
 )
 # Fork: the text above names only tools this fork serves. Upstream's task
 # sentence names its own task tools; switching `get_changes` on (`SWITCHED_OFF`,
@@ -1870,6 +1871,48 @@ async def set_task_status(
     )
 
 
+@mcp.tool(title="Move task", annotations=_WRITE)
+async def move_task(
+    id: str,
+    path: str,
+    heading: str | None = None,
+    expected_hash: str | None = None,
+) -> TaskWriteResult:
+    """Move a task to another note or heading in one call, keeping its id.
+
+    Requires write permission.
+    The task's line moves as it is, its 🆔 and block id included, so whatever
+    names the task still finds it. A task with no area tag that moves into an
+    area's folder gets that area's tag, as `create_task` gives one there, and
+    the result says so. The result's `moved_from` says where the task was.
+
+    Only a top-level task moves, and alone, so an indented task, or one with
+    lines indented under it, is refused (`invalid_argument`). The destination
+    is written before the line leaves its old note. If the call stops between
+    the two (`partial_completion`), the task is in both notes, and calling
+    again with the same arguments removes the copy left behind.
+
+    Refused, writing nothing, when no task or several carry the id
+    (`task_id_not_found`, `task_id_ambiguous`), when the note `path` doesn't
+    exist (`not_found`) or changed since `expected_hash`
+    (`stale_precondition`), or when it has no such heading
+    (`selector_unresolved`).
+
+    Args:
+        id: the task's 🆔, from `list_tasks` or an earlier result, and the
+            task is found wherever it now is.
+        path: the note to move it to, which must exist. It may be the task's
+            own note, to move it under another heading there.
+        heading: put it under this heading (with the same selectors as
+            `edit_note(section=…)`, which are text, `Parent/Child` or `#N`),
+            after the section's last non-blank line. Without it, the task goes
+            at the end of the note.
+        expected_hash: optional, the `content_hash` of the note `path`, to
+            refuse if it changed since you read it.
+    """
+    return await fork_move_task_impl(id, path, heading=heading, expected_hash=expected_hash)
+
+
 # ── index_status ────────────────────────────────────────────────────────────
 
 _IS_FOLDER = Field(description="An optional vault-relative folder (\"Projects/Garden\"). It adds `folder_counts`, "
@@ -2951,8 +2994,8 @@ async def add_task(
     )
 
 
-@mcp.tool(title="Move task", annotations=_WRITE)
-async def move_task(
+@mcp.tool(name="upstream_move_task", title="Move task (upstream)", annotations=_WRITE)
+async def upstream_move_task(
     path: str,
     id: str,
     to_path: str,
@@ -3116,7 +3159,7 @@ if settings.mcp_reject_unknown_arguments:
 # renamed because the fork's own task tools keep that name.
 SWITCHED_OFF = frozenset({
     "upstream_list_tasks", "task_agenda", "complete_task", "update_task", "add_task",
-    "get_changes", "move_task",
+    "get_changes", "upstream_move_task",
 })
 _SWITCHED_OFF_TOOLS: dict = {}
 

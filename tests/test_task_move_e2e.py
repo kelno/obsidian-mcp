@@ -1377,9 +1377,9 @@ def test_move_task_is_registered_last_with_its_contract_first():
 
     listed = {t.name: t for t in server.mcp._tool_manager.list_tools()}
     names = list(listed)
-    assert names[-2:] == ["add_task", "move_task"]
-    tool = listed["move_task"]
-    assert tool.title == "Move task" and tool.annotations == server._WRITE  # fork: no tool is destructive
+    assert names[-2:] == ["add_task", "upstream_move_task"]
+    tool = listed["upstream_move_task"]
+    assert tool.title == "Move task (upstream)" and tool.annotations == server._WRITE  # fork: no tool is destructive
     text = " ".join(tool.description.split())
     assert len(tool.description) <= 4000
     for needle in ("readwrite", "`to_expected_hash`", "top-level, unquoted",
@@ -1409,7 +1409,7 @@ def test_the_primer_names_move_task_neutrally(world):
     result = run(tools.get_vault_guide_impl())
     tasks = result.split("## Tasks", 1)[1].split("\n## ", 1)[0]
     flat = " ".join(tasks.split())
-    for name in ("list_tasks", "task_agenda", "complete_task", "update_task", "add_task", "move_task"):
+    for name in ("list_tasks", "task_agenda", "complete_task", "update_task", "add_task", "upstream_move_task"):
         assert f"`{name}`" in tasks, name
     assert "`move_task` moves one task, with the lines indented under it, to another note or section" in flat
     for word in ("MUST", "IMPORTANT", "always use", "primary"):

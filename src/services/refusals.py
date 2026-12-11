@@ -165,6 +165,9 @@ BODY_CODES = frozenset({
     # `create_task` given an area and no path: the task would land in the
     # inbox (the `kelno_vault` plugin's task check).
     "task_area_without_path",
+    # An area given to a task that is or would be in the tasks inbox
+    # (`create_task` naming the inbox, `edit_task`, `move_task`; the same check).
+    "task_area_in_inbox",
     # A note named against its folder's `note_names: dated` setting (the
     # `kelno_vault` plugin's name check).
     "note_name_date",

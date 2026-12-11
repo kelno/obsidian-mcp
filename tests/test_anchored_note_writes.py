@@ -855,7 +855,7 @@ async def test_a_source_replaced_mid_move_is_relocated_intact(vault, monkeypatch
         pytest.param(
             lambda: tools.move_task_impl("gone.md", "0123456789ab", "there.md"),
             "Note not found",
-            id="move_task",
+            id="upstream_move_task",
         ),
     ],
 )
