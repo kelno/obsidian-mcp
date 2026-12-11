@@ -342,6 +342,10 @@ async def test_read_mail_gives_the_text_and_attachments_and_leaves_it_unread(inb
     assert [(a.attachment, a.name, a.type) for a in result.attachments] == [
         (1, "notes.txt", "text/plain"), (2, "beach.png", "image/png"), (3, "ticket.pdf", "application/pdf")]
     assert result.unread is True and mail_tools.UNREAD_NOTE in result.notes
+    # Whose words these are comes before the text, so a note the email fakes comes after it.
+    dumped = result.model_dump_json()
+    assert result.about_the_text == mail_tools.SENDER_NOTE.format(what="email")
+    assert dumped.index('"about_the_text"') < dumped.index('"text"')
     mail = next(m for m in inbox.in_folder(OWNER, "INBOX") if m.subject == "Holiday photos")
     assert "\\Seen" not in mail.flags
     assert inbox.unpeeked_fetches == []
@@ -400,7 +404,7 @@ async def test_a_malformed_id_is_refused(inbox):
 async def test_attachments_come_as_text_image_or_base64(inbox):
     eid = await _id_of("Holiday photos")
     text = await call("read_mail_attachment")(email=eid, attachment=1)
-    assert text == "Ferry at 9.\n"
+    assert text == f"[{mail_tools.SENDER_NOTE.format(what='attachment')}]\n\nFerry at 9.\n"
     image = await call("read_mail_attachment")(email=eid, attachment=2)
     assert isinstance(image, Image)
     pdf = await call("read_mail_attachment")(email=eid, attachment=3)
@@ -408,6 +412,22 @@ async def test_attachments_come_as_text_image_or_base64(inbox):
     missing = await call("read_mail_attachment")(email=eid, attachment=4)
     assert missing.marker == "not_found" and "1 to 3" in missing
     assert inbox.unpeeked_fetches == []
+
+
+async def test_a_long_text_attachment_is_cut_without_pointing_to_the_vault(inbox, monkeypatch):
+    monkeypatch.setattr(mail_tools.core_settings, "max_read_response_chars", 5)
+    text = await call("read_mail_attachment")(email=await _id_of("Holiday photos"), attachment=1)
+    assert text.endswith("]\n\nFerry\n\n[notes.txt is cut here: 7 more characters this tool can't show. Tell the "
+                         "owner, who can open it in their mail app.]") and "read_file" not in text
+
+
+async def test_an_attachment_over_the_cap_once_decoded_is_refused(inbox, monkeypatch):
+    # hydroxide gives the png's own size, 40, which passes the check made on an encoded size (3/4 of 40 is 30), so
+    # only the check on the decoded bytes finds it over a cap of 39.
+    monkeypatch.setattr(mail_tools.core_settings, "max_file_read_bytes", 39)
+    eid = await _id_of("Holiday photos")
+    result = await call("read_mail_attachment")(email=eid, attachment=2)
+    assert result.marker == "size_limit"
 
 
 # ── save_mail_draft ──────────────────────────────────────────────────────
@@ -443,6 +463,21 @@ async def test_a_draft_replaces_an_earlier_one(inbox):
     assert [m.text.strip() for m in inbox.in_folder(OWNER, "Trash")] == ["v1"]
 
 
+async def test_a_reply_to_an_email_with_a_long_message_id_keeps_its_thread_through_the_send(inbox):
+    # Outlook's ids run about 80 characters, hydroxide's own about 105: past 78, Python's default folding writes
+    # them as encoded words, which hydroxide doesn't decode. The stand-in reads them as hydroxide does.
+    long_id = "<" + "A1b2C3d4" * 12 + "@eur01.prod.outlook.example>"
+    inbox.add(OWNER, Mail("INBOX", "Clerk <clerk@office.example>", [OWNER], "Your file", "See attached.",
+                          when("2026-12-11 10:00"), message_id=long_id))
+    saved = await call("save_mail_draft")(reply_to=await _id_of("Your file"), text="Thanks.")
+    (draft,) = inbox.in_folder(OWNER, "Drafts")
+    assert draft.in_reply_to == long_id and draft.references == long_id
+    await call("send_mail_draft")(draft=saved.draft, owner_ok="go")
+    ((_login, _recipients, data),) = inbox.sent
+    assert fake.raw_msg_ids(data, "In-Reply-To") == long_id
+    assert fake.raw_msg_ids(data, "References") == long_id
+
+
 async def test_a_reply_to_an_email_the_owner_sent_goes_to_its_recipients(inbox):
     inbox.add(OWNER, Mail("Sent", "Owner <owner@protonmail.com>", ["Shop <shop@example.com>"], "Return",
                           "Can I return item 3?", when("2026-12-10 10:00")))
@@ -451,11 +486,21 @@ async def test_a_reply_to_an_email_the_owner_sent_goes_to_its_recipients(inbox):
     assert result.to == ["Shop <shop@example.com>"] and result.sender == "owner@protonmail.com"
 
 
-async def test_a_line_break_in_the_subject_is_refused_and_nothing_is_saved(inbox):
-    result = await call("save_mail_draft")(account=OWNER, to=["a@example.com"], subject="Hi\r\nBcc: x@y.z",
+@pytest.mark.parametrize("separator", ["\r\n", " ", "\x0c", "\x85"])
+async def test_a_line_break_in_the_subject_or_a_name_is_refused_and_nothing_is_saved(inbox, separator):
+    result = await call("save_mail_draft")(account=OWNER, to=["a@example.com"], subject=f"Hi{separator}Bcc: x@y.z",
                                            text="x")
     assert code(result) == "invalid_argument" and "line break" in result.error
+    named = await call("save_mail_draft")(account=OWNER, to=[f"Ann{separator}Lee <a@example.com>"], text="x")
+    assert code(named) == "invalid_argument" and "line break" in named.error
     assert inbox.in_folder(OWNER, "Drafts") == []
+
+
+async def test_an_empty_account_means_every_account(inbox):
+    result = await call("list_mail")(account="")
+    assert result.error is None and {e.account for e in result.emails} == {OWNER, "work"}
+    folders = await call("list_mail_folders")(account=" ")
+    assert folders.error is None and len(folders.accounts) == 2
 
 
 async def test_a_draft_that_could_not_replace_the_earlier_one_is_still_given(inbox, monkeypatch):

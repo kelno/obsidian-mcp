@@ -102,6 +102,8 @@ class MailReadResult(_OmitNone):
     weekday: str | None = None
     unread: bool | None = None
     starred: bool | None = None
+    #: Whose words the text is (`SENDER_NOTE`): before the text, so a note the email fakes comes after it.
+    about_the_text: str | None = None
     #: The email's text; an HTML email turned into Markdown, without its link targets.
     text: str | None = None
     #: The text goes on past what is shown: read on with `offset` set to `next_offset`.

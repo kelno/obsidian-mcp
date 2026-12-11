@@ -236,13 +236,21 @@ class Draft:
     references: str = ""
 
 
+# Lines up to RFC 5322's 998, not 78: Python cannot fold a Message-ID of 78 characters or more, so under the default
+# limit it writes one as RFC 2047 encoded words, which hydroxide (go-message) does not decode in In-Reply-To or
+# References, and the reply loses its thread. Outlook's ids are about 80 characters, hydroxide's own about 105.
+DRAFT_POLICY = email.policy.SMTP.clone(max_line_length=998)
+# Reading a draft back to send it: its headers stay as they were written, never refolded (and so never encoded).
+SEND_POLICY = email.policy.SMTP.clone(refold_source="none", max_line_length=998)
+
+
 def build(draft: Draft) -> bytes:
     """The draft as an email: plain text in UTF-8, with the headers that keep a reply in its thread.
 
     Raises:
         ValueError: an address that is not one.
     """
-    msg = EmailMessage(policy=email.policy.SMTP)
+    msg = EmailMessage(policy=DRAFT_POLICY)
     msg["From"] = draft.sender
     for name, values in (("To", draft.to), ("Cc", draft.cc), ("Bcc", draft.bcc)):
         if values:
@@ -258,6 +266,12 @@ def build(draft: Draft) -> bytes:
     return msg.as_bytes()
 
 
+def has_line_break(value: str) -> bool:
+    """Whether `value` holds any line separator Python knows (CR, LF, and also form feed, vertical tab, U+0085,
+    U+2028, U+2029, which text copied from a web page brings), none of which a header may hold."""
+    return value.splitlines() not in ([], [value])
+
+
 def check_addresses(values: list[str], what: str) -> list[str]:
     """`values` stripped, each checked to hold one address.
 
@@ -269,6 +283,8 @@ def check_addresses(values: list[str], what: str) -> list[str]:
         value = value.strip()
         if not value:
             continue
+        if has_line_break(value):
+            raise ValueError(f"{what} holds {value!r}, which has a line break; give each address on its own.")
         found = email.utils.getaddresses([value])
         if len(found) != 1 or "@" not in found[0][1]:
             raise ValueError(f"{what} holds {value!r}, which is not one email address; give each address apart.")

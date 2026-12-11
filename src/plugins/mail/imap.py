@@ -302,7 +302,11 @@ class Session:
                             "(a bridge gives a new one after each new sign-in). Tell the owner; nothing was read or "
                             "written.") from exc
         # A server may announce more once logged in (UIDPLUS, MOVE); `imaplib` keeps only what it heard before.
-        typ, data = imap.capability()
+        try:
+            typ, data = imap.capability()
+        except (imaplib.IMAP4.error, OSError) as exc:
+            raise MailError("mail_unavailable", f"The connection to the mail server broke after the login "
+                            f"({type(exc).__name__}). Try again later.") from exc
         if typ == "OK" and data and data[-1]:
             imap.capabilities = tuple(text(data[-1]).upper().split())
         return imap

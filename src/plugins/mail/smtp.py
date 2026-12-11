@@ -16,6 +16,10 @@ from src.plugins.mail import config
 from src.plugins.mail.imap import MailError
 
 
+_LOOK_FIRST = ("tell the owner, and send it again only if they say so after a look at Sent (a send through the bridge "
+               "can take a minute to show there).")
+
+
 def _send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage, deadline: float) -> list[str]:
     """Send `msg`; the recipients the server refused while taking the others (it went to the others)."""
     host, port = cfg.smtp(), cfg.smtp_port
@@ -28,16 +32,28 @@ def _send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage, 
     except OSError as exc:
         raise MailError("mail_unavailable", f"The mail server's sending side ({host}:{port}) could not be reached: "
                         f"{type(exc).__name__}. Nothing was sent; try again later.") from exc
+    def bound() -> None:
+        # Each step gets only what is left of the call's time, so the thread ends about when the call does, and
+        # never sends after the tool answered.
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the call's time is up")
+        if client.sock is not None:
+            client.sock.settimeout(left)
+
     try:
         if cfg.security == "starttls":
+            bound()
             client.starttls(context=ssl.create_default_context())
         try:
+            bound()
             client.login(account.login, account.password.get_secret_value())
         except smtplib.SMTPAuthenticationError as exc:
             raise MailError("mail_not_configured", f"The mail server refused the sending login of the account "
                             f"{account.login!r}, so its password in MAIL_ACCOUNTS is wrong or no longer valid. Tell "
                             "the owner; nothing was sent.") from exc
         # `send_message` takes the recipients from To, Cc and Bcc, and leaves Bcc out of what it transmits.
+        bound()
         refused = client.send_message(msg)
         return sorted(refused)
     except smtplib.SMTPNotSupportedError as exc:
@@ -54,8 +70,8 @@ def _send(cfg: config.MailSettings, account: config.Account, msg: EmailMessage, 
                         "said; check Sent before trying again.") from exc
     except (smtplib.SMTPException, OSError) as exc:
         raise MailError("mail_unavailable", f"The connection to the mail server broke while sending "
-                        f"({type(exc).__name__}). It may or may not have been sent: check Sent before trying "
-                        "again.") from exc
+                        f"({type(exc).__name__}). It may or may not have been sent, and the draft is still in Drafts, "
+                        f"so sending it again could send it twice: {_LOOK_FIRST}") from exc
     finally:
         try:
             client.quit()
@@ -75,4 +91,5 @@ async def send(cfg: config.MailSettings, account: config.Account, msg: EmailMess
         return await asyncio.wait_for(asyncio.to_thread(_send, cfg, account, msg, deadline), cfg.timeout_seconds + 5)
     except TimeoutError as exc:
         raise MailError("mail_unavailable", f"The mail server took longer than {cfg.timeout_seconds:g} s to send, so "
-                        "the call stopped. It may or may not have been sent: check Sent before trying again.") from exc
+                        "the call stopped. It may or may not have been sent, and the draft is still in Drafts, so "
+                        f"sending it again could send it twice: {_LOOK_FIRST}") from exc

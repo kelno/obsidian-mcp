@@ -1,8 +1,9 @@
 """The `mail` plugin's settings, read from the environment (and `.env`) like the core's.
 
-They are read on each call, not at startup: a missing or wrong setting makes
-every mail tool refuse with `mail_not_configured`, naming what to fix, while
-the rest of the server keeps running. Mail that is not set up yet endangers
+They are read on a mail tool's first call, not at startup, and kept until the
+server restarts (`current`): a missing or wrong setting makes every mail tool
+refuse with `mail_not_configured`, naming what to fix, while the rest of the
+server keeps running. Mail that is not set up yet endangers
 nothing.
 
 Each account's password is a `SecretStr`: it reaches only the IMAP and SMTP

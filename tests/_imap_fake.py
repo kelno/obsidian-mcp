@@ -123,8 +123,10 @@ def header_block(mail: Mail) -> bytes:
     if mail.references:
         fields.append(("References", mail.references))
     fields.append(("Message-Id", mail.message_id))
-    # `fold_binary` encodes non-ASCII names and subjects as RFC 2047 encoded words, as hydroxide's go-message does.
-    return b"".join(email.policy.SMTP.fold_binary(name, value) for name, value in fields) + b"\r\n"
+    # `fold_binary` encodes non-ASCII names and subjects as RFC 2047 encoded words, as hydroxide's go-message does,
+    # and, with lines up to 998, leaves a long Message-ID whole on its line, as go-message does too.
+    policy = email.policy.SMTP.clone(max_line_length=998)
+    return b"".join(policy.fold_binary(name, value) for name, value in fields) + b"\r\n"
 
 
 def _part_one(mail: Mail) -> bytes:
@@ -173,7 +175,7 @@ def bodystructure(mail: Mail) -> str:
              f'("inline" NIL) NIL NIL)']
     for name, mime, data in mail.attachments:
         a_kind, a_sub = mime.split("/")
-        size = len(base64.b64encode(data))
+        size = len(data)   # hydroxide gives the file's own size (att.Size), not the encoded part's
         lines = f" {size // 76 + 1}" if a_kind == "text" else ""
         parts.append(f'({_q(a_kind)} {_q(a_sub)} NIL NIL NIL "base64" {size}{lines} NIL '
                      f'("attachment" ("filename" {_q(name)})) NIL NIL)')
@@ -490,6 +492,16 @@ def _decode(value) -> str:
     return decode_mailbox(value.decode("utf-8") if isinstance(value, bytes) else value)
 
 
+def raw_msg_ids(data: bytes, name: str) -> str:
+    """Header `name`'s Message-IDs as go-message reads them for hydroxide (`MsgIDList`): the raw value, unfolded,
+    must be `<…>` tokens; an RFC 2047 encoded word is not decoded and fails, giving none."""
+    raw = email.message_from_bytes(data, policy=email.policy.compat32).get(name)
+    if raw is None:
+        return ""
+    value = " ".join(str(raw).split())
+    return value if re.fullmatch(r"(<[^<>\s]+>\s*)+", value) else ""
+
+
 def _from_bytes(data: bytes, folder: str, flags: set[str]) -> Mail:
     """An email as hydroxide keeps one it was given (APPEND, SMTP): its headers, its first text part, attachments."""
     parsed = email.message_from_bytes(data, policy=email.policy.default)
@@ -507,7 +519,7 @@ def _from_bytes(data: bytes, folder: str, flags: set[str]) -> Mail:
                 mime=body.get_content_type() if body is not None else "text/plain",
                 when=dt.datetime.now(dt.timezone.utc).replace(microsecond=0), attachments=attachments,
                 flags=set(flags), message_id=str(parsed.get("Message-ID", "")),
-                in_reply_to=str(parsed.get("In-Reply-To", "")), references=str(parsed.get("References", "")))
+                in_reply_to=raw_msg_ids(data, "In-Reply-To"), references=raw_msg_ids(data, "References"))
 
 
 # ── The SMTP server ─────────────────────────────────────────────────────
