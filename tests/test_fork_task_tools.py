@@ -1534,10 +1534,15 @@ def _create_task_source_doc() -> str:
 
 
 async def test_an_inbox_inside_an_area_folder_still_takes_tasks_without_a_path(kelno_vault, vault, monkeypatch):
+    # The inbox's folder gives no area, even inside an area's folder (second review, F383).
     monkeypatch.setattr(tools.settings, "tasks_inbox_path", "projects/Area X/Inbox.md")
     result = await tools.create_task_impl("do")
     assert not result.error, result
-    assert read(vault, "projects/Area X/Inbox.md") == "- [ ] do #area/area-x\n"
+    assert read(vault, "projects/Area X/Inbox.md") == "- [ ] do\n"
+    assert task_place.OPEN_NOTE in result.notes
+    result = await tools.create_task_impl("again", path="projects/Area X/Inbox.md")
+    assert not result.error, result
+    assert read(vault, "projects/Area X/Inbox.md") == "- [ ] do\n- [ ] again\n"
 
 
 # ── The Tasks inbox: refusals and reminders (kelno_vault, ledger F383) ──────────────
@@ -1683,7 +1688,11 @@ def ids_on_disk(vault, monkeypatch):
         return sorted(p.relative_to(vault).as_posix() for p in vault.rglob("*.md")
                       if f"🆔 {task_id}" in p.read_text(encoding="utf-8"))
 
+    async def no_block_links(uid, src_rel, block):
+        return []
+
     monkeypatch.setattr(tools, "_task_paths_with_id", paths_with_id)
+    monkeypatch.setattr(tools, "_block_link_holders", no_block_links)  # the link index is a database's
     return vault
 
 
@@ -1858,15 +1867,42 @@ async def test_a_public_task_moves_into_a_private_folder(ids_on_disk, monkeypatc
     assert read(vault, "a.md") == ""
 
 
-async def test_a_moved_block_id_gets_the_note_about_links(ids_on_disk):
+_OLD = {"block": "abc123", "link": "a/Old", "src": "a/Old.md", "dest": "b.md"}
+
+
+@pytest.mark.parametrize("holders, expected", [
+    # The index knows notes linking to the block: they are named (second review, F383).
+    (["c.md", "d.md"], tools._MOVE_BLOCK_LINKED.format(notes="c.md, d.md", **_OLD)),
+    # It knows none: nothing to say, which is most moves with TASKS_BLOCK_ID.
+    ([], None),
+    # It could not be asked: where to look.
+    (None, tools._MOVE_BLOCK_LINKS.format(**_OLD)),
+])
+async def test_a_moved_block_id_gets_a_note_only_when_links_may_reach_it(ids_on_disk, monkeypatch, holders, expected):
     vault = ids_on_disk
+    asked = []
+
+    async def block_link_holders(uid, src_rel, block):
+        asked.append((src_rel, block))
+        return holders
+
+    monkeypatch.setattr(tools, "_block_link_holders", block_link_holders)
     note(vault, "a/Old.md", "- [ ] go 🆔 abc123 ^abc123\n")
     note(vault, "b.md", "")
     result = await tools.fork_move_task_impl("abc123", "b.md")
     assert not result.error, result
-    assert tools._MOVE_BLOCK_LINKS.format(block="abc123", link="a/Old", src="a/Old.md", dest="b.md") in result.notes
-    assert "[[a/Old#^abc123]]" in tools._MOVE_BLOCK_LINKS.format(block="abc123", link="a/Old", src="a/Old.md",
-                                                                 dest="b.md")
+    assert asked == [("a/Old.md", "abc123")]
+    block_notes = [n for n in result.notes or [] if "block id" in n]
+    assert block_notes == ([expected] if expected else [])
+    assert "[[a/Old#^abc123]]" in tools._MOVE_BLOCK_LINKS.format(**_OLD)
+
+
+async def test_the_block_link_lookup_failing_is_the_generic_note(monkeypatch):
+    def broken():
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(tools, "async_session", broken)
+    assert await tools._block_link_holders(None, "a.md", "abc123") is None
 
 
 async def test_a_move_without_a_block_id_gets_no_link_note(ids_on_disk):
@@ -1919,8 +1955,8 @@ async def test_a_stale_hash_still_refuses_a_move_that_writes_the_destination(ids
     assert code(result) == "stale_precondition"
     assert read(vault, "b.md") == "changed\n" and read(vault, "a.md") == "- [ ] go 🆔 abc123\n"
     assert code(await tools.fork_move_task_impl("abc123", "b.md")) == "precondition_required"
-    h = note(vault, "a.md", "## Now\n- [ ] go 🆔 abc123\n")
-    note(vault, "a.md", "## Now\n- [ ] go 🆔 abc123\n\n")
+    h = note(vault, "a.md", "## Later\n- [ ] go 🆔 abc123\n## Now\n")
+    note(vault, "a.md", "## Later\n- [ ] go 🆔 abc123\n## Now\n\n")
     assert code(await tools.fork_move_task_impl("abc123", "a.md", heading="Now", expected_hash=h)) \
         == "stale_precondition"
 
@@ -2005,3 +2041,81 @@ async def test_a_task_moved_into_an_inbox_inside_an_area_folder_gets_no_tag(keln
     result = await tools.fork_move_task_impl("abc123", "projects/Area X/Inbox.md")
     assert not result.error, result
     assert read(vault, "projects/Area X/Inbox.md") == "- [ ] go 🆔 abc123\n"
+
+
+# ── move_task: the second review's findings (F383) ──────────────────────────────────
+
+
+async def test_a_destination_that_is_the_source_under_another_name_is_refused(ids_on_disk):
+    # A case-insensitive filesystem's other spelling of a note looks like this: two names, one file.
+    import os
+
+    vault = ids_on_disk
+    note(vault, "Areas/X.md", "- [ ] go 🆔 abc123\n")
+    os.link(vault / "Areas/X.md", vault / "Areas/x-alias.md")
+    result = await tools.fork_move_task_impl("abc123", "Areas/x-alias.md")
+    assert code(result) == "invalid_argument"
+    assert result.error.rsplit("\n", 1)[0] == tools._MOVE_SAME_FILE.format(src="Areas/X.md", dest="Areas/x-alias.md")
+    assert read(vault, "Areas/X.md") == "- [ ] go 🆔 abc123\n"
+
+
+@pytest.mark.parametrize("heading", [None, "Tasks"])
+async def test_a_move_repeated_after_its_answer_was_lost_writes_nothing(ids_on_disk, monkeypatch, heading):
+    vault = ids_on_disk
+    monkeypatch.setattr(tools.settings, "write_precondition_required", True)
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    h = note(vault, "b.md", "## Tasks\n- [ ] there\n")
+    result = await tools.fork_move_task_impl("abc123", "b.md", heading=heading, expected_hash=h)
+    assert not result.error, result
+    if heading is not None:
+        note(vault, "b.md", "## Tasks\n- [ ] there\n- [ ] go 🆔 abc123\n- [ ] added since\n")
+    before = read(vault, "b.md")
+    result = await tools.fork_move_task_impl("abc123", "b.md", heading=heading, expected_hash=h)
+    assert not result.error, result
+    assert result.changed is False
+    assert read(vault, "b.md") == before
+
+
+async def test_a_task_already_under_its_heading_stays_where_it_is(ids_on_disk):
+    vault = ids_on_disk
+    text = "## Tasks\n- [ ] go 🆔 abc123\n- [ ] after\n## Done\n"
+    note(vault, "a.md", text)
+    result = await tools.fork_move_task_impl("abc123", "a.md", heading="Tasks")
+    assert result.changed is False
+    assert read(vault, "a.md") == text
+
+
+async def test_a_resume_with_lines_added_under_its_heading_since_is_not_misplaced(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "b.md", "## Tasks\n- [ ] go 🆔 abc123\n- [ ] added since\n## Done\n")
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    result = await tools.fork_move_task_impl("abc123", "b.md", heading="Tasks")
+    assert not result.error, result
+    assert any("earlier move" in n for n in result.notes)
+    assert not any("not under" in n for n in result.notes)
+    assert read(vault, "a.md") == ""
+
+
+async def test_a_recurring_task_deleted_when_ticked_in_the_inbox_names_its_next_occurrence(kelno_vault, vault):
+    text = "- [ ] water 🔁 every day 🏁 delete 📅 2026-10-31"
+    h = note(vault, INBOX, text + "\n")
+    result = await tools.set_task_status_impl(INBOX, 1, text, h, status="done")
+    assert not result.error, result
+    assert result.next_occurrence
+    assert task_place.NEXT_NOTE in result.notes
+    assert task_place.OPEN_NOTE not in result.notes and task_place.TICKED_NOTE not in result.notes
+
+
+async def test_two_identical_lines_say_a_move_may_have_stopped(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    note(vault, "b.md", "- [ ] go 🆔 abc123\n")
+    result = await tools.edit_task_impl(id="abc123", description="went")
+    assert code(result) == "task_id_ambiguous"
+    assert tools._HALF_MOVED in result.error
+    result = await tools.set_task_status_impl(id="abc123", status="done")
+    assert tools._HALF_MOVED in result.error
+    note(vault, "b.md", "- [ ] other 🆔 abc123\n")
+    result = await tools.edit_task_impl(id="abc123", description="went")
+    assert code(result) == "task_id_ambiguous"
+    assert "stopped" not in result.error

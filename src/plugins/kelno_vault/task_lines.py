@@ -1,7 +1,7 @@
 """Task lines go through the task tools: the note writers refuse one written by hand.
 
-The vault's rule: tasks are created and changed only with the task tools
-(`create_task`, `edit_task`, `set_task_status`), which write the Tasks
+The vault's rule: tasks are created, changed and moved only with the task
+tools (`create_task`, `edit_task`, `set_task_status`, `move_task`), which write the Tasks
 plugin's format and re-index the note at once. A task line is a line the
 task scanner finds (outside code fences and frontmatter) that the plugin,
 under the owner's settings and global filter, reads as a task. The lines are
@@ -85,8 +85,9 @@ async def check(write: plugins.NoteWrite) -> plugins.Refusal | None:
     return plugins.Refusal(CODE, (
         f"{write.tool}: this write adds or changes task lines by hand, which the vault's rules leave to the task "
         f"tools. Nothing was written.\n{shown}" + (f"\n- and {more} more" if more > 0 else "") + "\n"
-        "Create a task with create_task, and change one with edit_task (its text or dates) or set_task_status (done, "
-        "cancelled), which write the Tasks plugin's format. Write the rest of your text without these lines. "
+        "Create a task with create_task, change one with edit_task (its text or dates) or set_task_status (done, "
+        "cancelled), and move one to another note with move_task, which keeps its id. These write the Tasks plugin's "
+        "format. Write the rest of your text without these lines. "
         "Deleting a task line is allowed, and so are keeping one unchanged (the same text, wherever it sits in the "
         "note, so reordering is fine) and showing one in a code span or fenced code block."))
 

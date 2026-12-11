@@ -1883,7 +1883,7 @@ async def move_task(
     Requires write permission.
     The task's line moves as it is, its 🆔 and block id included, so whatever
     names the task by its id still finds it. A link to its block id names the
-    old note, and the result says how to find such links. A task with no area tag that moves into an
+    old note, and the result names the notes the index knows to hold one. A task with no area tag that moves into an
     area's folder gets that area's tag, as `create_task` gives one there, and
     the result says so. The result's `moved_from` says where the task was.
 

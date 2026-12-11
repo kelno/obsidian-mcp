@@ -754,6 +754,39 @@ def _dominant_terminator(lines: list[tuple[str, str]]) -> str:
     return "\n"
 
 
+def section_span(text: str, heading: str, path: str) -> tuple[int, int]:
+    """`(start, end)` character offsets of `heading`'s own lines in `text`, its subsections left out.
+
+    Resolved by the repo's section resolver, over the frontmatter-stripped
+    body as `edit_note(section=…)` does.
+    """
+    from src.services import vault
+
+    diagnosis = vault.parse_frontmatter_diagnose(text)[2]
+    if not diagnosis.valid and diagnosis.defect:
+        raise TaskOpError("content_unsafe", f"{path} has a defective frontmatter block ({diagnosis.message}), so fix it before adding a task under a heading. Nothing was written.")
+    offset = len(diagnosis.block) if diagnosis.valid else 0
+    body = text[offset:]
+    headings = vault._scan_headings(body)
+    idx, err = vault._resolve_section_index(headings, heading)
+    if err is not None:
+        raise TaskOpError("selector_unresolved", f"{err} Nothing was written.")
+    body_start, body_end = vault._section_body_span(body, headings, idx)
+    # The section's own lines only: a task added under `## Tasks` must not
+    # land under its last subsection (`### Done`), which `body_end`
+    # includes.
+    if idx + 1 < len(headings):
+        body_end = min(body_end, headings[idx + 1]["line_start"])
+    return offset + body_start, offset + body_end
+
+
+def line_in_section(text: str, line_number: int, heading: str, path: str) -> bool:
+    """Whether 1-based line `line_number` of `text` is among `heading`'s own lines."""
+    start, end = section_span(text, heading, path)
+    pos = sum(len(c) + len(t) for c, t in split_lines(text)[:line_number - 1])
+    return start <= pos < end
+
+
 def insert_line(text: str, new_line: str, heading: str | None, path: str) -> tuple[str, int]:
     """`(new text, 1-based line number of the inserted line)`.
 
@@ -761,29 +794,9 @@ def insert_line(text: str, new_line: str, heading: str | None, path: str) -> tup
     the repo's section resolver, over the frontmatter-stripped body as
     `edit_note(section=…)` does); otherwise at the end of the note.
     """
-    from src.services import vault
-
     lines = split_lines(text)
     term = _dominant_terminator(lines)
-    if heading is None:
-        start, end = 0, len(text)
-    else:
-        diagnosis = vault.parse_frontmatter_diagnose(text)[2]
-        if not diagnosis.valid and diagnosis.defect:
-            raise TaskOpError("content_unsafe", f"{path} has a defective frontmatter block ({diagnosis.message}), so fix it before adding a task under a heading. Nothing was written.")
-        offset = len(diagnosis.block) if diagnosis.valid else 0
-        body = text[offset:]
-        headings = vault._scan_headings(body)
-        idx, err = vault._resolve_section_index(headings, heading)
-        if err is not None:
-            raise TaskOpError("selector_unresolved", f"{err} Nothing was written.")
-        body_start, body_end = vault._section_body_span(body, headings, idx)
-        # The section's own lines only: a task added under `## Tasks` must not
-        # land under its last subsection (`### Done`), which `body_end`
-        # includes.
-        if idx + 1 < len(headings):
-            body_end = min(body_end, headings[idx + 1]["line_start"])
-        start, end = offset + body_start, offset + body_end
+    start, end = (0, len(text)) if heading is None else section_span(text, heading, path)
 
     # The last non-blank line inside [start, end).
     position = None

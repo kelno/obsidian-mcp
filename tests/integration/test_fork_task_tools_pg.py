@@ -316,3 +316,23 @@ async def test_the_id_lookups_by_the_ids_a_write_touches(sessionmaker, vault, mo
     # Only a done task waits for y_1: the rename goes ahead.
     renamed = await tools.edit_task_impl(id="y_1", new_id="y2")
     assert renamed.error is None and renamed.id == "y2", renamed
+
+
+async def test_move_task_finds_the_task_by_the_index_and_names_the_notes_linking_to_its_block(sessionmaker, vault):
+    """move_task's own lookups against the index (F383): the note holding the id, then the notes whose links
+    reach the moved block, and none for a block nothing links to."""
+    write(vault, "Old.md", "# Old\n- [ ] linked 🆔 abc123 ^abc123\n- [ ] alone 🆔 def456 ^def456\n")
+    write(vault, "New.md", "# New\n")
+    write(vault, "linker.md", "See [[Old#^abc123]] and [[Old#^abc1234|a longer id]].\n")
+    write(vault, "other.md", "See [[Old]] and [[Old#^abc1234]].\n")
+    await indexer.index_vault(user_id=None)
+    moved = await tools.fork_move_task_impl("abc123", "New.md")
+    assert moved.error is None, moved.error
+    assert moved.moved_from == "Old.md:2"
+    assert tools._MOVE_BLOCK_LINKED.format(block="abc123", notes="linker.md", link="Old", src="Old.md",
+                                           dest="New.md") in moved.notes
+    assert (vault / "New.md").read_text(encoding="utf-8") == "# New\n- [ ] linked 🆔 abc123 ^abc123\n"
+    alone = await tools.fork_move_task_impl("def456", "New.md")
+    assert alone.error is None, alone.error
+    assert not any("block id" in n for n in alone.notes or [])
+    assert await tools._block_link_holders(None, "Old.md", "abc123") == ["linker.md"]

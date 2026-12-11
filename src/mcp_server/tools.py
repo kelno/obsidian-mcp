@@ -10089,11 +10089,14 @@ async def _resolve_task_id(uid, task_id: str, path: str | None):
             "once indexed, or by giving its path.", "task_id_not_found"), None, None, None
     if len(found) > 1:
         refs = ", ".join(f"{p}:{n}" for p, n, _ in found[:10])
+        # Two identical lines in two notes are what a `move_task` stopped between its writes leaves.
+        half_moved = (len(found) == 2 and found[0][0] != found[1][0] and found[0][2].strip() == found[1][2].strip())
         return _body_refusal(
             f"{len(found)} tasks carry 🆔 {task_id} ({refs}), and since ids are meant to be unique, none was chosen. "
             "Nothing was written. Give `path` to choose between notes, or, to make them unique, give one of them "
             "a new id with edit_task(path=…, line=…, expected_line=…, expected_hash=…, new_id=…), with the line, "
-            "text and content_hash list_tasks returns for it.", "task_id_ambiguous"), None, None, None
+            "text and content_hash list_tasks returns for it."
+            + (_HALF_MOVED if half_moved else ""), "task_id_ambiguous"), None, None, None
     return None, *found[0]
 
 
@@ -10917,7 +10920,9 @@ async def create_task_impl(
             area_tags = [await _area_lookup.lookup(areas_index, a, uid, workaround=_CREATE_AREA_TAG_WORKAROUND)
                          for a in areas]
         else:
-            inferred = areas_index.area_for_path(path)
+            # The inbox holds tasks whose place nobody knows yet, so even inside an area's folder its tasks get
+            # no tag from the folder (as `move_task` gives none there).
+            inferred = None if path == _inbox_rel() else areas_index.area_for_path(path)
             area_tags = [inferred] if inferred else []
         new_status = _task_ops.resolve_status(registry, status, None) if status is not None else None
         task = _task_ops.new_task(
@@ -10941,10 +10946,7 @@ async def create_task_impl(
             return _task_failed(TaskWriteResult, err)
         inbox = _inbox_rel()
         # The areas the task carries: given, inferred from the named note's folder, or tagged in its description.
-        # Without a path, an area inferred from the inbox's own folder is not one the caller gave.
         place_areas = await _line_areas(uid, task, areas_index)
-        if path_given is None and areas is None:
-            place_areas = tuple(a for a in place_areas if a.tag not in area_tags)
         refused, plugin_errors = await _task_place_check(_plugins.TaskPlace(
             "create_task", path_given, place_areas, uid, in_inbox=target.rel == inbox, areas_added=place_areas))
         if refused is not None:
@@ -11120,7 +11122,7 @@ async def edit_task_impl(
             plugin_errors = ""
             if target.rel == _inbox_rel():
                 had = set(_task_ops.area_tags_of(old.description))
-                areas_now = await _line_areas(uid, updated)
+                areas_now = await _line_areas(uid, updated, refresh=False)
                 refused, plugin_errors = await _task_place_check(_plugins.TaskPlace(
                     "edit_task", target.rel, areas_now, uid, in_inbox=True,
                     areas_added=tuple(a for a in areas_now if "#" + a.tag not in had)))
@@ -11215,8 +11217,9 @@ async def _task_notes(uid, tool: str, rel: str, lines, task_settings, registry) 
     areas_index = None
     try:
         tasks = [_task_ops.parse_line(line, rel, task_settings, registry) if line else None for line in lines]
-        # Two tasks only from `set_task_status`: the ticked line, then its next occurrence.
-        roles = ("ticked", "next") if sum(t is not None for t in tasks) == 2 else ("",) * len(tasks)
+        # Two lines only from `set_task_status`: the ticked line (empty when `🏁 delete` removed it), then its next
+        # occurrence (empty when none was written). The roles go by position, so a next occurrence is one alone too.
+        roles = ("ticked", "next") if len(tasks) == 2 and tasks[1] is not None else ("",) * len(tasks)
         for task, role in zip(tasks, roles):
             if task is None:
                 continue
@@ -11424,6 +11427,13 @@ _MOVE_CHILDREN = ("move_task moves only the task's own line, and lines are inden
 _MOVE_PRIVATE = ("This task is in a private folder ({src}), and {dest} is outside one, so moving it would show its "
                  "text to every agent that reads {dest}. Tell the owner, who can move it in Obsidian. Nothing was "
                  "written.")
+#: Added to `edit_task`'s and `set_task_status`'s duplicate-id refusal when the two lines are the same.
+_HALF_MOVED = (" The two lines are the same, so a move_task may have stopped between its two writes. Call "
+               "move_task with this id and the note the task belongs in, which finishes the move and gives no "
+               "second id.")
+#: The destination and the note the task was found in are one file under two names.
+_MOVE_SAME_FILE = ("{dest} and {src}, where the task is, are the same file under two names (other capitals, or a "
+                   "link), so name the note as {src}. Nothing was written.")
 #: The id in the destination and once elsewhere, but not as moving the other would write it.
 _MOVE_TWO_COPIES = ("🆔 {id} is in both {dest} and {src}, and the line in {dest_note} is not what moving the other "
                     "would write, so neither was chosen and nothing was written. If one of them is the copy left by "
@@ -11432,7 +11442,10 @@ _MOVE_TWO_COPIES = ("🆔 {id} is in both {dest} and {src}, and the line in {des
 #: A call finishing a stopped move, with a heading the task is not under.
 _MOVE_MISPLACED = ("The task is at {ref}, which is not under {heading!r}, where this call would have put it. To "
                    "put it there, call move_task again, with this result's content_hash as expected_hash.")
-#: A task with a block id moved to another note.
+#: A task with a block id moved to another note, and the index knows notes linking to it there.
+_MOVE_BLOCK_LINKED = ("The task's block id ^{block} moved with it. {notes} link to it through the old note "
+                      "([[{link}#^{block}]]), and those links no longer reach the task, so point them at {dest}.")
+#: The same when the index could not be asked.
 _MOVE_BLOCK_LINKS = ("The task's block id ^{block} moved with it. A link made before the move still names the old "
                      "note ([[{link}#^{block}]]) and no longer reaches the task, so find those links with "
                      "get_backlinks on {src} and point them at {dest}.")
@@ -11473,6 +11486,45 @@ async def _task_copies(uid, task_id: str, notes: list[str], task_settings, regis
         found += [(note_path, n, t) for n, t in _task_ids.lines_with_id(text_, note_path, task_id,
                                                                          task_settings, registry)]
     return found, unread
+
+
+#: At most this many notes linking to a moved block id are named.
+_BLOCK_LINK_NOTES_MAX = 10
+
+
+async def _block_link_holders(uid, src_rel: str, block: str) -> list[str] | None:
+    """The notes whose indexed links reach block `block` of `src_rel` (`[[src#^block]]`), at most
+    `_BLOCK_LINK_NOTES_MAX`; None when the index could not be asked.
+
+    One query on `note_links`, whose `link_text` keeps each link as written, anchor included. A link added since
+    the last index pass is not seen. Never raises: the move already happened.
+    """
+    from sqlalchemy import and_, select
+    from sqlalchemy.orm import aliased
+
+    from src.models.db import NoteLink, NoteMetadata
+
+    target = aliased(NoteMetadata)
+    anchor = re.compile(rf"#\^{re.escape(block)}(?![A-Za-z0-9-])")
+    try:
+        async with async_session() as session:
+            rows = (await session.execute(
+                select(NoteMetadata.file_path, NoteLink.link_text)
+                .join(NoteLink, and_(NoteLink.source_note_id == NoteMetadata.id,
+                                     _owner_predicate_for(NoteMetadata, uid)))
+                .join(target, NoteLink.target_note_id == target.id)
+                .where(target.file_path == src_rel, _owner_predicate_for(target, uid),
+                       NoteLink.link_text.contains(f"#^{block}", autoescape=True))
+                .order_by(NoteMetadata.file_path)
+                .limit(200))).all()
+    except Exception:  # noqa: BLE001 - the move already happened; the result says what it can
+        logger.exception("move_task: links to %s#^%s could not be looked up", src_rel, block)
+        return None
+    holders: list[str] = []
+    for path_, link_text in rows:
+        if anchor.search(link_text or "") and path_ not in holders:
+            holders.append(path_)
+    return holders[:_BLOCK_LINK_NOTES_MAX]
 
 
 @_tracked(
@@ -11553,21 +11605,25 @@ async def fork_move_task_impl(
                 "task_id_ambiguous"))
         areas_index = await _area_index(uid)
         if not elsewhere:
-            if err := dest_stale():
-                return _task_failed(TaskWriteResult, err)
             return await _move_within(uid, dest, dest_path, dest_existing, dest_text, in_dest[0], heading,
-                                      areas_index, today, task_settings, registry)
+                                      areas_index, today, task_settings, registry, dest_stale)
         src_rel = elsewhere[0][0]
-        if private_folders.is_private(src_rel) and not private_folders.is_private(dest.rel):
-            # Found by its id alone, a private task's text is never shown (P98), so it is not carried into a
-            # note every agent reads either.
-            return _task_failed(TaskWriteResult, _body_refusal(_MOVE_PRIVATE.format(src=src_rel, dest=dest.rel),
-                                                               "invalid_argument"))
         try:
             src = open_mutable(src_rel, user_id=uid)
         except ValueError as e:
             return _task_failed(TaskWriteResult, _body_refusal(str(e), "validation_failed"))
         with src:
+            # The same file under two names (other capitals on a case-insensitive filesystem, or a hard link)
+            # would look like a stopped move, and its "source" copy is the only one.
+            a, b = src.lstat(), dest.lstat()
+            if a is not None and b is not None and (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino):
+                return _task_failed(TaskWriteResult, _body_refusal(
+                    _MOVE_SAME_FILE.format(src=src_rel, dest=dest.rel), "invalid_argument"))
+            if private_folders.is_private(src_rel) and not private_folders.is_private(dest.rel):
+                # Found by its id alone, a private task's text is never shown (P98), so it is not carried into
+                # a note every agent reads either.
+                return _task_failed(TaskWriteResult, _body_refusal(
+                    _MOVE_PRIVATE.format(src=src_rel, dest=dest.rel), "invalid_argument"))
             err, src_existing, located, *_ = await _existing_task(
                 "move_task", uid, src, src_rel, None, None, None, task_id=task_id, enforceable=False)
             if err:
@@ -11588,7 +11644,7 @@ async def fork_move_task_impl(
                     "task_id_ambiguous"))
             if not resume and (err := dest_stale()):
                 return _task_failed(TaskWriteResult, err)
-            areas_after = await _line_areas(uid, moved, areas_index)
+            areas_after = await _line_areas(uid, moved, areas_index, refresh=False)
             refused, plugin_errors = await _task_place_check(_plugins.TaskPlace(
                 "move_task", dest.rel, areas_after, uid, in_inbox=dest.rel == _inbox_rel(), areas_added=areas_after))
             if refused is not None:
@@ -11598,10 +11654,9 @@ async def fork_move_task_impl(
                 if resume:
                     dest_new, number = dest_text, in_dest[0][0]
                     if heading is not None:
-                        # The destination stays as it is, but the heading is checked as a move would use it,
-                        # and the result says when the task is not where this call's heading puts it.
-                        without = _task_ops.splice(_task_ops.split_lines(dest_text), number - 1, [])
-                        misplaced = _task_ops.insert_line(without, new_line, heading, dest_path)[0] != dest_text
+                        # The destination stays as it is, but the heading is resolved as a move would resolve it,
+                        # and the result says when the task is not among that section's own lines.
+                        misplaced = not _task_ops.line_in_section(dest_text, number, heading, dest_path)
                 else:
                     _task_ops.refuse_unsafe_note(dest_text, dest_path)
                     if moved.block_link and moved.block_link.strip()[1:] in _task_ops.note_block_ids(dest_text):
@@ -11643,8 +11698,15 @@ async def fork_move_task_impl(
         if tag is not None:
             notes.append(f"The task now carries #{tag}, the tag of the area whose folder it moved into.")
         if moved.block_link:
-            notes.append(_MOVE_BLOCK_LINKS.format(block=moved.block_link.strip()[1:], src=src_rel, dest=dest.rel,
-                                                  link=src_rel.removesuffix(".md")))
+            # With `TASKS_BLOCK_ID` every task has a block id and few have a link to it, so the note comes only
+            # when the index knows one, or could not be asked.
+            block = moved.block_link.strip()[1:]
+            holders = await _block_link_holders(uid, src_rel, block)
+            fields = {"block": block, "src": src_rel, "dest": dest.rel, "link": src_rel.removesuffix(".md")}
+            if holders is None:
+                notes.append(_MOVE_BLOCK_LINKS.format(**fields))
+            elif holders:
+                notes.append(_MOVE_BLOCK_LINKED.format(notes=", ".join(holders), **fields))
         return _with_notes(result, notes + ([plugin_errors.strip()] if plugin_errors else [])
                            + await _task_notes(uid, "move_task", dest.rel, [new_line], task_settings, registry))
 
@@ -11661,27 +11723,36 @@ def _refuse_nested(located) -> None:
 
 
 async def _move_within(uid, target, path: str, existing: bytes, text_: str, found, heading,
-                       areas_index, today, task_settings, registry) -> TaskWriteResult:
-    """`move_task` within one note: the line leaves its place and goes under `heading`, in one write."""
+                       areas_index, today, task_settings, registry, stale) -> TaskWriteResult:
+    """`move_task` within one note: the line leaves its place and goes under `heading`, in one write.
+
+    A task already among the heading's own lines, or already last in the note without one, stays where it is
+    (`changed: false`), so a call repeated after its answer was lost writes nothing. `stale()` is the
+    destination's hash check, run only when the note is written.
+    """
     line, expected_line = found
     try:
         located = _task_ops.locate(text_, path, line, expected_line, task_settings, registry)
         _refuse_nested(located)
         moved, new_line, tag = _moved_task(located, target.rel, areas_index, today, task_settings)
-        without = _task_ops.splice(located.lines, located.index, [])
-        _task_ops.verify_other_lines(text_, without, line, -1, path)
-        if moved.block_link and moved.block_link.strip()[1:] in _task_ops.note_block_ids(without):
-            raise _task_ops.TaskOpError("content_unsafe", (
-                f"{target.rel} already has another line ending with the block id{moved.block_link}, and a note "
-                "never gets two. Nothing was written."))
-        new_text, number = _task_ops.insert_line(without, new_line, heading, path)
-        _task_ops.verify_written(new_text, number, moved, path, task_settings, registry, allow_field_text=True)
-        _task_ops.verify_other_lines(without, new_text, number, 1, path)
+        if new_line == expected_line and heading is not None and _task_ops.line_in_section(
+                text_, line, heading, path):
+            new_text = text_
+        else:
+            without = _task_ops.splice(located.lines, located.index, [])
+            _task_ops.verify_other_lines(text_, without, line, -1, path)
+            if moved.block_link and moved.block_link.strip()[1:] in _task_ops.note_block_ids(without):
+                raise _task_ops.TaskOpError("content_unsafe", (
+                    f"{target.rel} already has another line ending with the block id{moved.block_link}, and a "
+                    "note never gets two. Nothing was written."))
+            new_text, number = _task_ops.insert_line(without, new_line, heading, path)
+            _task_ops.verify_written(new_text, number, moved, path, task_settings, registry, allow_field_text=True)
+            _task_ops.verify_other_lines(without, new_text, number, 1, path)
     except _task_ops.TaskOpError as exc:
         return _task_refused(exc)
     except _tq.QueryError as exc:
         return _task_failed(TaskWriteResult, _body_refusal(f"{exc}. Nothing was written.", "invalid_argument"))
-    areas_after = await _line_areas(uid, moved, areas_index)
+    areas_after = await _line_areas(uid, moved, areas_index, refresh=False)
     refused, plugin_errors = await _task_place_check(_plugins.TaskPlace(
         "move_task", target.rel, areas_after, uid, in_inbox=target.rel == _inbox_rel(), areas_added=()))
     if refused is not None:
@@ -11694,6 +11765,8 @@ async def _move_within(uid, target, path: str, existing: bytes, text_: str, foun
             open_url=_open_note_url.open_line_url(target.rel, expected_line), previous_text=expected_line,
             text=expected_line, changed=False, content_hash=content_hash_for_bytes(existing),
             today=today.isoformat()), ["The task is already where this move would put it."] + later)
+    if err := stale():
+        return _task_failed(TaskWriteResult, err)
     err, new_text, shift = await _publish_task_text(uid, target, path, new_text, existing)
     if err:
         return _task_failed(TaskWriteResult, err)
