@@ -48,6 +48,14 @@ OPEN_AREA_NOTE = ("This task carries the tag of {area} but sits in the Tasks inb
 FINISHED_NOTE = ("This task is finished, and a finished task doesn't stay in the Tasks inbox. Move it (move_task) if "
                  "it's worth keeping, and otherwise delete its line (edit_note, with `find` set to the line and empty "
                  "`content`).")
+#: The same reminders when a recurring task is ticked in the inbox and its next occurrence written there, so each
+#: says which of the two lines it is about.
+TICKED_NOTE = ("The finished task doesn't stay in the Tasks inbox. Move it (move_task) if it's worth keeping, and "
+               "otherwise delete its line (edit_note, with `find` set to the line and empty `content`).")
+NEXT_NOTE = ("Its next occurrence is in the Tasks inbox, where it waits until someone knows where it goes. If you "
+             "know, move it there now (move_task).")
+NEXT_AREA_NOTE = ("Its next occurrence carries the tag of {area} but sits in the Tasks inbox. Move it into its area "
+                  "(move_task), for example under `## Tasks` of `{main}`.")
 
 
 def area_name(main_note: str) -> str:
@@ -78,12 +86,16 @@ async def check(place: plugins.TaskPlace) -> plugins.Refusal | None:
 
 
 async def note(written: plugins.TaskWritten) -> str | None:
-    """The reminder for a task left in the inbox, by its state: finished, open with an area, or open."""
+    """The reminder for a task left in the inbox, by its state: finished, open with an area, or open.
+
+    A recurring task ticked there with its next occurrence gets the paired wording, naming each line.
+    """
     if not written.in_inbox:
         return None
     if written.finished:
-        return FINISHED_NOTE
+        return TICKED_NOTE if written.occurrence == "ticked" else FINISHED_NOTE
     main = _first_known(written.areas)
+    following = written.occurrence == "next"
     if main is not None:
-        return OPEN_AREA_NOTE.format(area=area_name(main), main=main)
-    return OPEN_NOTE
+        return (NEXT_AREA_NOTE if following else OPEN_AREA_NOTE).format(area=area_name(main), main=main)
+    return NEXT_NOTE if following else OPEN_NOTE

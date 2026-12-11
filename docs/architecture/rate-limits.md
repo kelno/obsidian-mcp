@@ -47,8 +47,8 @@ nothing to slow it and nothing to tell it to stop.
 
 The write-class tools (L3) — upstream's eight, `create_note`, `edit_note`,
 `move_note`, `delete_note`, `set_frontmatter`, `write_file`, `delete_file` and
-`import_from_url`, plus the fork's `move_file`, `delete_folder` and the three
-task writers `create_task`, `edit_task` and `set_task_status` — are every
+`import_from_url`, plus the fork's `move_file`, `delete_folder` and the four
+task writers `create_task`, `edit_task`, `set_task_status` and `move_task` — are every
 `_tracked` tool that changes vault bytes and therefore amplifies into the next
 indexer pass — **plus `PUT /transfer/upload`**, which changes vault bytes
 without being a tool call at all. `list_tasks` is a read (concurrency class

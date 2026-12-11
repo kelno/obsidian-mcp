@@ -177,6 +177,10 @@ class TaskWritten:
         areas: the areas its tags name (`TaskArea`, the main note None when
             no note declares the tag).
         user_id: the caller's user id; None in single-user mode.
+        occurrence: "" for a task the result names alone; when
+            `set_task_status` ticks a recurring task and writes its next
+            occurrence, "ticked" for the ticked line and "next" for the new
+            one, so a note can say which line it is about.
     """
 
     tool: str
@@ -186,6 +190,7 @@ class TaskWritten:
     finished: bool
     areas: tuple[TaskArea, ...]
     user_id: int | None
+    occurrence: str = ""
 
 
 @dataclass(frozen=True)

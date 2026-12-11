@@ -282,11 +282,11 @@ looks the way it does.
 
 ## What's in the box
 
-The server exposes 60 MCP tools (43 in the core, `open_area`, `agent_path`
+The server exposes 61 MCP tools (44 in the core, `open_area`, `agent_path`
 and `agent_path_reached_by` from the `kelno_vault` plugin, five calendar
 tools from the `caldav` plugin and nine mail tools from the `mail` plugin), plus the auth and ops layer around them. It also registers seven of upstream's tools that this
 fork switches off ([FORK.md](FORK.md)): upstream's five task tools and
-`move_task`, for good, and `get_changes` until the owner
+its `move_task`, registered as `upstream_move_task`, for good, and `get_changes` until the owner
 decides. They stay described below where upstream describes them, each marked
 as switched off.
 
@@ -437,7 +437,8 @@ the wire, so none is cut off by a client's description limit.
 ### Tasks (optional)
 
 > **Switched off in this fork, for good** (owner's decision, [FORK.md](FORK.md)):
-> the five tools this section describes, and `move_task`. The fork's own
+> the five tools this section describes, and its `move_task`, registered as
+> `upstream_move_task` (the fork's own `move_task` keeps the name). The fork's own
 > task tools, which follow the Tasks plugin's settings file in the vault, are
 > in [Tasks (fork)](#tasks-fork). The panel's Tasks card and the
 > `TASKS_RULE*`, `TASKS_DEFAULT_TIMEZONE` and `TASKS_SET_*` settings serve
@@ -589,7 +590,7 @@ under `fields`, another filter text under `filter`); list again.
 | `complete_task` | Marks one task done (`[x]`, plus `✅ <date>` by default) and, for a recurring task, writes its next occurrence in the same edit. |
 | `update_task` | Changes one task's dates, priority, tags, recurrence, status (open, in progress, cancelled) or description, or adds one context line under it. |
 | `add_task` | Inserts one new `- [ ]` line into an existing note, after the last top-level task of the note or of a named section and everything indented under it. |
-| `move_task` | Moves one top-level task, with every line indented under it, to another note or section, byte for byte. The destination is written before the source, so an interrupted move leaves the task in both notes, and `resume=true` completes it; an outside save of an older destination during the move can still lose the task. |
+| `upstream_move_task` | Moves one top-level task, with every line indented under it, to another note or section, byte for byte. The destination is written before the source, so an interrupted move leaves the task in both notes, and `resume=true` completes it; an outside save of an older destination during the move can still lose the task. |
 
 The four write tools need write permission, like every other write.
 `list_tasks` and `task_agenda` read the same index as the search tools,
@@ -772,7 +773,7 @@ hash: the id names exactly one line in the bytes the write replaces,
 and the rest of the note is spliced from the current file, so the write
 cannot carry a stale copy of the note back. `add_task` removes nothing
 and is exempt. An id with an occurrence suffix (`<key>.2of3`) needs
-`expected_hash` in every mode. `move_task` binds each note separately:
+`expected_hash` in every mode. `upstream_move_task` binds each note separately:
 `expected_hash` the source (a plain id satisfies required mode there) and
 `to_expected_hash` the destination, which is exempt like `add_task`.
 
@@ -841,9 +842,13 @@ and needing no running Obsidian:
   every task of an existing vault one, once. With `TASKS_BLOCK_ID`, each id
   is also the line's block id (`^<id>`), so a task's `open_url` opens its
   own line; the same script's `--block-ids` adds them to an existing vault.
+- `move_task(id, path, heading=None)`, moves one task to another note or
+  heading, keeping its id, as the line it is. A task with no area tag moving
+  into an area's folder gets that area's tag.
 
 Every task write is refused when the line or the note changed since it was
-read, and changes only that one line. See
+read, and changes only that one line (`move_task`: the line, in the note it
+leaves and the one it joins). See
 [docs/architecture/tasks.md](docs/architecture/tasks.md).
 
 ### Agent ledger (fork)
@@ -2982,12 +2987,12 @@ Every tool belongs to one of five classes (`src/services/concurrency.py`,
 | --- | --- | --- |
 | `embedding` | `semantic_search`, `hybrid_search`, `ledger_search` | 1 |
 | `vector` | `find_related` | 1 |
-| `write` | the seventeen writers: the ten that change vault files (`create_note`, `edit_note`, `move_note`, `delete_note`, `set_frontmatter`, `write_file`, `delete_file`, `move_file`, `delete_folder`, `import_from_url`), the three task writers (`create_task`, `edit_task`, `set_task_status`) and the four ledger writers | 1 |
+| `write` | the eighteen writers: the ten that change vault files (`create_note`, `edit_note`, `move_note`, `delete_note`, `set_frontmatter`, `write_file`, `delete_file`, `move_file`, `delete_folder`, `import_from_url`), the four task writers (`create_task`, `edit_task`, `set_task_status`, `move_task`) and the four ledger writers | 1 |
 | `scan` | `keyword_search`, `list_notes`, `get_tags`, `get_neighborhood`, `find_orphans`, `list_files`, `list_tasks`, `index_status`, `open_area`, `agent_path`, `agent_path_reached_by` | 2 |
 | `light` | `read_note`, `read_notes`, `read_file`, `get_recent`, `get_vault_guide`, `get_backlinks`, `get_links`, `request_upload`, `check_upload`, `request_download`, `fetch_page`, `ledger_get`, `ledger_digest`, `ledger_topics`, the five calendar tools (`caldav`) and the nine mail tools (`mail`), whose writers still spend the write rate limit: they wait on an outside server and must not hold the vault writers' slot | 4 |
 
 Upstream's switched-off tools keep their classes: its task writers and
-`move_task` are `write`, and `get_changes`, `task_agenda` and its `list_tasks`
+`upstream_move_task` are `write`, and `get_changes`, `task_agenda` and its `list_tasks`
 are `scan`.
 
 Global, tenant and principal ceilings default to 6, 4 and 3. OAuth refresh

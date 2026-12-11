@@ -1626,7 +1626,33 @@ async def test_a_recurring_task_ticked_in_the_inbox_gets_one_reminder_per_line(k
     result = await tools.set_task_status_impl(INBOX, 1, text, h, status="done")
     assert not result.error, result
     assert result.next_occurrence
-    assert task_place.FINISHED_NOTE in result.notes and task_place.OPEN_NOTE in result.notes
+    # Each reminder says which of the two lines it is about (shaman, F383 review).
+    assert task_place.TICKED_NOTE in result.notes and task_place.NEXT_NOTE in result.notes
+    assert task_place.FINISHED_NOTE not in result.notes and task_place.OPEN_NOTE not in result.notes
+
+
+async def test_a_recurring_area_task_ticked_in_the_inbox_names_the_area_for_its_next_occurrence(kelno_vault, vault):
+    text = "- [ ] water #area/area-x 🔁 every day 📅 2026-10-31"
+    h = note(vault, INBOX, text + "\n")
+    result = await tools.set_task_status_impl(INBOX, 1, text, h, status="done")
+    assert not result.error, result
+    assert task_place.TICKED_NOTE in result.notes
+    assert task_place.NEXT_AREA_NOTE.format(area="Area X", main=AREA_X_MAIN) in result.notes
+
+
+async def test_a_failure_gathering_the_reminders_leaves_the_write_standing(kelno_vault, vault, monkeypatch):
+    real = tools._line_areas
+
+    async def broken_after_the_write(uid, task, areas_index=None, *, refresh=True):
+        if not refresh:  # only `_task_notes` asks without the disk walk
+            raise RuntimeError("database gone")
+        return await real(uid, task, areas_index, refresh=refresh)
+
+    monkeypatch.setattr(tools, "_line_areas", broken_after_the_write)
+    note(vault, "n.md", "")
+    result = await tools.create_task_impl("do #area/area-x", path="n.md")
+    assert not result.error, result
+    assert read(vault, "n.md") == "- [ ] do #area/area-x\n"
 
 
 async def test_without_the_vault_plugin_the_inbox_gets_no_reminder(vault):
@@ -1738,6 +1764,8 @@ async def test_moving_out_of_the_inbox_gives_no_reminder(kelno_vault, ids_on_dis
     ("- [ ] parent\n  - [ ] go 🆔 abc123\n", tools._MOVE_NESTED),
     ("- [ ] go 🆔 abc123\n  - [ ] child\n", tools._MOVE_CHILDREN),
     ("- [ ] go 🆔 abc123\n\tsome note\n", tools._MOVE_CHILDREN),
+    # A loose item's paragraph, after a blank line, is still the task's (adversarial review, F383).
+    ("- [ ] go 🆔 abc123\n\n    its paragraph\n", tools._MOVE_CHILDREN),
 ])
 async def test_only_a_lone_top_level_task_moves(ids_on_disk, text, expected):
     vault = ids_on_disk
@@ -1799,3 +1827,181 @@ async def test_a_move_refuses_a_block_id_the_destination_has(ids_on_disk):
     result = await tools.fork_move_task_impl("abc123", "b.md")
     assert code(result) == "content_unsafe"
     assert read(vault, "b.md") == "A paragraph ^abc123\n"
+
+
+# ── move_task: the adversarial review's findings (F383) ─────────────────────────────
+
+
+async def test_a_private_task_does_not_move_out_of_a_private_folder(ids_on_disk, monkeypatch):
+    vault = ids_on_disk
+    monkeypatch.setattr(settings, "private_folder_names", ["* (private)"])
+    note(vault, "People (private)/Sam.md", "- [ ] call Sam 🆔 abc123\n")
+    note(vault, "b.md", "")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert code(result) == "invalid_argument"
+    assert result.error.rsplit("\n", 1)[0] == tools._MOVE_PRIVATE.format(src="People (private)/Sam.md", dest="b.md")
+    assert "call Sam" not in result.error
+    assert read(vault, "b.md") == "" and read(vault, "People (private)/Sam.md") == "- [ ] call Sam 🆔 abc123\n"
+    note(vault, "Other (private)/x.md", "")
+    result = await tools.fork_move_task_impl("abc123", "Other (private)/x.md")
+    assert not result.error, result
+    assert read(vault, "Other (private)/x.md") == "- [ ] call Sam 🆔 abc123\n"
+
+
+async def test_a_public_task_moves_into_a_private_folder(ids_on_disk, monkeypatch):
+    vault = ids_on_disk
+    monkeypatch.setattr(settings, "private_folder_names", ["* (private)"])
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    note(vault, "People (private)/Sam.md", "")
+    result = await tools.fork_move_task_impl("abc123", "People (private)/Sam.md")
+    assert not result.error, result
+    assert read(vault, "a.md") == ""
+
+
+async def test_a_moved_block_id_gets_the_note_about_links(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a/Old.md", "- [ ] go 🆔 abc123 ^abc123\n")
+    note(vault, "b.md", "")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert not result.error, result
+    assert tools._MOVE_BLOCK_LINKS.format(block="abc123", link="a/Old", src="a/Old.md", dest="b.md") in result.notes
+    assert "[[a/Old#^abc123]]" in tools._MOVE_BLOCK_LINKS.format(block="abc123", link="a/Old", src="a/Old.md",
+                                                                 dest="b.md")
+
+
+async def test_a_move_without_a_block_id_gets_no_link_note(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    note(vault, "b.md", "")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert not result.error, result
+    assert not any("block id" in n for n in result.notes or [])
+
+
+async def _stop_after_the_destination(monkeypatch, call):
+    """Run `call` with the source's publish failing, as a stop between the two writes."""
+    real = tools._publish_task_text
+    calls = []
+
+    async def second_fails(uid, target, path, new_text, existing):
+        calls.append(path)
+        if len(calls) == 2:
+            return tools._body_refusal("the disk was full.", "io_failure"), new_text, 0
+        return await real(uid, target, path, new_text, existing)
+
+    monkeypatch.setattr(tools, "_publish_task_text", second_fails)
+    try:
+        return await call()
+    finally:
+        monkeypatch.setattr(tools, "_publish_task_text", real)
+
+
+async def test_the_same_arguments_finish_a_stopped_move_with_expected_hash(ids_on_disk, monkeypatch):
+    vault = ids_on_disk
+    monkeypatch.setattr(tools.settings, "write_precondition_required", True)
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n- [ ] stay\n")
+    h = note(vault, "b.md", "")
+    result = await _stop_after_the_destination(
+        monkeypatch, lambda: tools.fork_move_task_impl("abc123", "b.md", expected_hash=h))
+    assert code(result) == "partial_completion"
+    result = await tools.fork_move_task_impl("abc123", "b.md", expected_hash=h)
+    assert not result.error, result
+    assert read(vault, "a.md") == "- [ ] stay\n" and read(vault, "b.md") == "- [ ] go 🆔 abc123\n"
+
+
+async def test_a_stale_hash_still_refuses_a_move_that_writes_the_destination(ids_on_disk, monkeypatch):
+    vault = ids_on_disk
+    monkeypatch.setattr(tools.settings, "write_precondition_required", True)
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    h = note(vault, "b.md", "")
+    note(vault, "b.md", "changed\n")
+    result = await tools.fork_move_task_impl("abc123", "b.md", expected_hash=h)
+    assert code(result) == "stale_precondition"
+    assert read(vault, "b.md") == "changed\n" and read(vault, "a.md") == "- [ ] go 🆔 abc123\n"
+    assert code(await tools.fork_move_task_impl("abc123", "b.md")) == "precondition_required"
+    h = note(vault, "a.md", "## Now\n- [ ] go 🆔 abc123\n")
+    note(vault, "a.md", "## Now\n- [ ] go 🆔 abc123\n\n")
+    assert code(await tools.fork_move_task_impl("abc123", "a.md", heading="Now", expected_hash=h)) \
+        == "stale_precondition"
+
+
+async def test_a_resume_says_when_the_task_is_not_under_its_heading(ids_on_disk):
+    # A sync-conflict copy looks like a stopped move: the other copy goes, and the result says where the task is.
+    vault = ids_on_disk
+    note(vault, "A.md", "## Open\n- [ ] go 🆔 abc123\n## Done\n- [x] old\n")
+    note(vault, "A.sync-conflict.md", "## Open\n- [ ] go 🆔 abc123\n")
+    result = await tools.fork_move_task_impl("abc123", "A.md", heading="Done")
+    assert not result.error, result
+    assert read(vault, "A.sync-conflict.md") == "## Open\n"
+    assert tools._MOVE_MISPLACED.format(ref="A.md:2", heading="Done") in result.notes
+    result = await tools.fork_move_task_impl("abc123", "A.md", heading="Done", expected_hash=result.content_hash)
+    assert not result.error, result
+    assert read(vault, "A.md") == "## Open\n## Done\n- [x] old\n- [ ] go 🆔 abc123\n"
+
+
+async def test_a_resume_under_its_heading_has_no_misplaced_note_and_a_missing_heading_refuses(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "A.md", "## Open\n- [ ] go 🆔 abc123\n## Done\n")
+    note(vault, "B.md", "- [ ] go 🆔 abc123\n")
+    result = await tools.fork_move_task_impl("abc123", "A.md", heading="Nowhere")
+    assert code(result) == "selector_unresolved"
+    assert read(vault, "B.md") == "- [ ] go 🆔 abc123\n"
+    result = await tools.fork_move_task_impl("abc123", "A.md", heading="Open")
+    assert not result.error, result
+    assert not any("not under" in n for n in result.notes)
+    assert read(vault, "B.md") == ""
+
+
+async def test_a_differing_copy_names_both_readings(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    note(vault, "b.md", "- [ ] other 🆔 abc123\n")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert code(result) == "task_id_ambiguous"
+    assert "stopped halfway" in result.error and "edit_note" in result.error and "new id" in result.error
+
+
+async def test_an_unusable_area_index_refuses_a_cross_note_move(ids_on_disk, monkeypatch):
+    from src.services.fork_tasks import query as tq
+
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    note(vault, "b.md", "")
+    real = tools._area_index
+
+    async def clashing(uid):
+        index = await real(uid)
+
+        class Clash:
+            def __getattr__(self, name):
+                return getattr(index, name)
+
+            def area_for_path(self, path):
+                raise tq.QueryError("two areas claim the folder")
+
+        return Clash()
+
+    monkeypatch.setattr(tools, "_area_index", clashing)
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert code(result) == "invalid_argument"
+    assert read(vault, "b.md") == "" and read(vault, "a.md") == "- [ ] go 🆔 abc123\n"
+
+
+async def test_a_repeating_task_moved_into_an_area_keeps_its_rule_as_written(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] water 🔁 every weekend 📅 2026-10-31 🆔 abc123\n")
+    note(vault, AREA_X_MAIN, "")
+    result = await tools.fork_move_task_impl("abc123", AREA_X_MAIN)
+    assert not result.error, result
+    # The rule stays in its own wording; the fields come in the plugin's order.
+    assert read(vault, AREA_X_MAIN) == "- [ ] water #area/area-x 🆔 abc123 🔁 every weekend 📅 2026-10-31\n"
+
+
+async def test_a_task_moved_into_an_inbox_inside_an_area_folder_gets_no_tag(kelno_vault, ids_on_disk, monkeypatch):
+    vault = ids_on_disk
+    monkeypatch.setattr(tools.settings, "tasks_inbox_path", "projects/Area X/Inbox.md")
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n")
+    note(vault, "projects/Area X/Inbox.md", "")
+    result = await tools.fork_move_task_impl("abc123", "projects/Area X/Inbox.md")
+    assert not result.error, result
+    assert read(vault, "projects/Area X/Inbox.md") == "- [ ] go 🆔 abc123\n"

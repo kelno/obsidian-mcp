@@ -1882,12 +1882,14 @@ async def move_task(
 
     Requires write permission.
     The task's line moves as it is, its 🆔 and block id included, so whatever
-    names the task still finds it. A task with no area tag that moves into an
+    names the task by its id still finds it. A link to its block id names the
+    old note, and the result says how to find such links. A task with no area tag that moves into an
     area's folder gets that area's tag, as `create_task` gives one there, and
     the result says so. The result's `moved_from` says where the task was.
 
     Only a top-level task moves, and alone, so an indented task, or one with
-    lines indented under it, is refused (`invalid_argument`). The destination
+    lines indented under it, is refused (`invalid_argument`), as is a task in
+    a private folder whose new note is not in one. The destination
     is written before the line leaves its old note. If the call stops between
     the two (`partial_completion`), the task is in both notes, and calling
     again with the same arguments removes the copy left behind.
