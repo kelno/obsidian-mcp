@@ -272,6 +272,33 @@ async def test_list_mail_lists_the_inbox_newest_first_with_ids_and_the_access_li
     assert inbox.unpeeked_fetches == [] and inbox.body_fetches == 0
 
 
+async def test_an_email_listed_from_all_mail_says_which_folder_keeps_it(inbox):
+    inbox.add(OWNER, Mail("Spam", "Recruiter <r@jobs.example>", [OWNER], "Your application", "x",
+                          when("2026-12-08 09:00")))
+    inbox.add(OWNER, Mail("Trash", "Shop <s@shop.example>", [OWNER], "Old receipt", "x", when("2026-12-07 09:00")))
+    # Message-IDs equal but for case, which the server's header search, in any case, matches both ways.
+    inbox.add(OWNER, Mail("Archive", "Shop <s@shop.example>", [OWNER], "Upper id", "x", when("2026-12-06 09:00"),
+                          message_id="<AB@example.org>"))
+    inbox.add(OWNER, Mail("INBOX", "Shop <s@shop.example>", [OWNER], "Lower id", "x", when("2026-12-05 09:00"),
+                          message_id="<ab@example.org>"))
+    result = await call("list_mail")(account=OWNER, folder="all", since="2026-12-01", until="2026-12-08")
+    kept = {e.subject: e.kept_in for e in result.emails}
+    assert kept == {"Your application": ["Spam"], "Old receipt": ["Trash"], "Upper id": ["Archive"],
+                    "Lower id": ["INBOX"]}
+    assert all(e.folder == "All Mail" for e in result.emails)
+    assert inbox.unpeeked_fetches == [] and inbox.body_fetches == 0
+
+
+async def test_an_email_listed_from_starred_says_which_folder_keeps_it_and_other_folders_do_not(inbox):
+    inbox.add(OWNER, Mail("Archive", "Shop <s@shop.example>", [OWNER], "Kept receipt", "x", when("2026-12-09 09:00"),
+                          flags={"\\Flagged"}))
+    starred = await call("list_mail")(account=OWNER, folder="starred")
+    assert [(e.subject, e.kept_in) for e in starred.emails] == [("Kept receipt", ["Archive"])]
+    archive = await call("list_mail")(account=OWNER, folder="archive")
+    assert [(e.subject, e.kept_in) for e in archive.emails] == [("Kept receipt", None)]
+    assert "kept_in" not in archive.emails[0].model_dump()
+
+
 async def test_list_mail_without_account_merges_every_account(inbox):
     result = await call("list_mail")()
     assert {e.account for e in result.emails} == {OWNER, "work"}

@@ -5,6 +5,8 @@ own client to run unchanged over real sockets, and behaves as hydroxide does
 where the plugin depends on it (read from hydroxide's `imap/` and `smtp/`):
 
 - folders: hydroxide's system folders with their special-use attributes;
+  All Mail holds every email, Spam and Trash included, as Proton's All Mail
+  label does (its count is the sum of the other folders' on the live server);
 - each email is served as hydroxide builds it: a `multipart/mixed` of the
   text (part 1, quoted-printable UTF-8) and the attachments (base64), under
   headers rebuilt from Proton's metadata (From, To, Cc, Bcc, Reply-To,
@@ -12,11 +14,11 @@ where the plugin depends on it (read from hydroxide's `imap/` and `smtp/`):
   that was saved with them; its BODYSTRUCTURE calls the text of an email
   without attachments `text/html`, whatever it is, while the part's own
   header (`BODY[1.MIME]`) gives its true type;
-- SEARCH compares dates rounded to the nearest UTC midnight, and headers as
-  substrings in any case, of their decoded values (hydroxide compared the
+- SEARCH compares dates rounded to the nearest UTC midnight, and headers
+  (FROM, SUBJECT, HEADER <field>) as substrings in any case, of their decoded values (hydroxide compared the
   encoded ones, so an accented name or subject matched nothing, until the
   fork's change of 2026-12-11); a body search matches nothing (Proton keeps
-  bodies encrypted);
+  bodies encrypted); OR joins two criteria;
 - APPEND is accepted into Drafts only;
 - EXPUNGE moves to Trash (deletes for good only in Trash); MOVE gives no
   COPYUID;
@@ -96,7 +98,7 @@ class Store:
     def in_folder(self, login: str, folder: str) -> list[Mail]:
         with self.lock:
             if folder == "All Mail":
-                return [m for m in self.mails[login] if m.folder not in ("Trash", "Spam")]
+                return list(self.mails[login])
             if folder == "Starred":
                 return [m for m in self.mails[login] if "\\Flagged" in m.flags]
             return [m for m in self.mails[login] if m.folder == folder]
@@ -260,38 +262,57 @@ def _rounded(when: dt.datetime) -> dt.datetime:
     return midnight + dt.timedelta(days=1) if utc - midnight >= dt.timedelta(hours=12) else midnight
 
 
+def _header_values(mail: Mail, name: str) -> list[str]:
+    parsed = email.message_from_bytes(header_block(mail), policy=email.policy.default)
+    return [str(v) for v in parsed.get_all(name) or []]
+
+
 def _matches(mail: Mail, args: list) -> bool:
-    i = 0
-    while i < len(args):
-        key = args[i].upper() if isinstance(args[i], str) else args[i]
-        i += 1
-        if key in ("ALL",):
-            continue
+    """Whether `mail` meets every criterion in `args` (SEARCH's arguments, ANDed)."""
+    at = 0
+
+    def text(value) -> str:
+        return value.decode("utf-8") if isinstance(value, bytes) else value
+
+    def one() -> bool:
+        nonlocal at
+        key = text(args[at]).upper()
+        at += 1
+        if key == "ALL":
+            return True
         if key == "CHARSET":
-            i += 1
-            continue
+            at += 1
+            return True
         if key == "UNSEEN":
-            if "\\Seen" in mail.flags:
-                return False
-            continue
+            return "\\Seen" not in mail.flags
         if key == "FLAGGED":
-            if "\\Flagged" not in mail.flags:
-                return False
-            continue
-        value = args[i]
-        i += 1
-        value = value.decode("utf-8") if isinstance(value, bytes) else value
-        if key == "SINCE" and not _rounded(mail.when) > _date(value):
-            return False
-        if key == "BEFORE" and not _rounded(mail.when) < _date(value):
-            return False
-        if key == "FROM" and value.casefold() not in mail.sender.casefold():
-            return False
-        if key == "SUBJECT" and value.casefold() not in mail.subject.casefold():
-            return False
+            return "\\Flagged" in mail.flags
+        if key == "OR":
+            first = one()
+            second = one()
+            return first or second
+        if key == "HEADER":
+            name, value = text(args[at]), text(args[at + 1])
+            at += 2
+            return any(value.casefold() in v.casefold() for v in _header_values(mail, name))
+        value = text(args[at])
+        at += 1
+        if key == "SINCE":
+            return _rounded(mail.when) > _date(value)
+        if key == "BEFORE":
+            return _rounded(mail.when) < _date(value)
+        if key == "FROM":
+            return value.casefold() in mail.sender.casefold()
+        if key == "SUBJECT":
+            return value.casefold() in mail.subject.casefold()
         if key in ("BODY", "TEXT"):
             return False
-    return True
+        raise ValueError(f"the stand-in server does not know the search key {key}")
+
+    ok = True
+    while at < len(args):
+        ok = one() and ok
+    return ok
 
 
 # ── The IMAP server ─────────────────────────────────────────────────────

@@ -46,6 +46,9 @@ class MailEntry(_OmitNone):
     email: str
     account: str
     folder: str
+    #: Listed from a folder that gathers other folders' emails (All Mail, Starred): the folders the email is kept
+    #: in, such as `Spam` or `Trash`. Absent when the server gave no way to find them.
+    kept_in: list[str] | None = None
     sender: str
     #: The recipients, given in Sent and Drafts, where they say more than the sender.
     to: list[str] | None = None

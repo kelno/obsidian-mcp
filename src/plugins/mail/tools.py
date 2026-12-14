@@ -367,10 +367,58 @@ def _query_mail(session: imap.Session, account: config.Account, query: _Query, l
             found.notes.append(note)
     page = dated[:limit]
     when_of = dict((u, w) for w, u in page)
+    listed: dict[int, MailEntry] = {}
     for item in session.fetch([u for _w, u in page], _SUMMARY):
+        listed[item.uid] = _entry(item, account, opened, tz, _role(folder))
         found.entries.append((when_of.get(item.uid, dt.datetime.min.replace(tzinfo=dt.timezone.utc)),
-                              _entry(item, account, opened, tz, _role(folder))))
+                              listed[item.uid]))
+    if _role(folder) in _GATHERING and listed:
+        for uid, folders_of in _kept_in(session, folders, folder, list(listed)).items():
+            listed[uid].kept_in = folders_of
     return found
+
+
+#: Folder roles whose emails are kept in other folders: the server lists them there too.
+_GATHERING = ("all", "starred")
+_MESSAGE_ID = "BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]"
+
+
+def _message_ids(session: imap.Session, uids: list[int]) -> dict[int, str]:
+    """The Message-ID of each email of the open folder, by UID; one a search can carry, else none."""
+    out = {}
+    for item in session.fetch(uids, f"(UID {_MESSAGE_ID})"):
+        value = message.headers(item.body(_MESSAGE_ID) or b"").message_id
+        if value and _plain(value):
+            out[item.uid] = value
+    return out
+
+
+def _kept_in(session: imap.Session, folders: list[imap.Folder], gathering: imap.Folder,
+             uids: list[int]) -> dict[int, list[str]]:
+    """Which folders hold the emails `uids` of `gathering` (open): each other folder searched once for their
+    Message-IDs, since IMAP says nothing of where an email of All Mail or Starred is kept. Leaves the last folder
+    searched open."""
+    ids = _message_ids(session, uids)
+    by_id: dict[str, list[int]] = {}
+    for uid, value in ids.items():
+        by_id.setdefault(value, []).append(uid)
+    kept: dict[int, list[str]] = {}
+    if not by_id:
+        return kept
+    keys = list(by_id)
+    criteria = ["OR"] * (len(keys) - 1) + [c for k in keys for c in ("HEADER", "MESSAGE-ID", imap.quote(k))]
+    for other in folders:
+        if not other.selectable or other.name == gathering.name or _role(other) in _GATHERING:
+            continue
+        session.open(other.name)
+        hits = session.search(criteria)
+        if not hits:
+            continue
+        # A header search matches a substring: only an exact Message-ID counts.
+        for value in set(_message_ids(session, hits).values()):
+            for uid in by_id.get(value, ()):
+                kept.setdefault(uid, []).append(other.name)
+    return kept
 
 
 def _text_filter(session: imap.Session, base: list[str], uids: list[int], dated: list[tuple[dt.datetime, int]],
@@ -991,7 +1039,8 @@ _A_ACCOUNT_FILTER = Field(description="The account (its login or one of its addr
 _A_ACCOUNT = Field(description="The account to write from (its login or one of its addresses). Needed when several "
                                "accounts are set up and it is not a reply.")
 _A_FOLDER = Field(description="The folder, by its name or role (inbox, sent, drafts, archive, spam, trash, all). "
-                              "Defaults to the inbox.")
+                              "Defaults to the inbox. `all` (All Mail) holds the emails of every other folder, Spam "
+                              "and Trash included on Proton.")
 _A_SENDER = Field(description="Only emails whose sender (name or address) contains this.")
 _A_SUBJECT = Field(description="Only emails whose subject contains this.")
 _A_SINCE = Field(description="Only emails that arrived on or after this day (YYYY-MM-DD).")
@@ -1048,6 +1097,8 @@ async def list_mail(
 
     Each email gives its id (`email`, for the other mail tools), sender,
     subject, date and whether it is unread; in Sent and Drafts also `to`.
+    From All Mail or Starred, which gather emails kept in other folders,
+    `kept_in` says where each email is (Inbox, Spam, Trash…).
     Search by sender, subject and days; `text` also reads the emails' text
     when the other criteria leave few enough, and `text_searched_in` says
     where it looked. Without `account`, every account is searched.
