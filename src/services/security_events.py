@@ -417,6 +417,10 @@ EVENT_FIELDS: dict[str, frozenset[str]] = {
     # operator seeing a burst needs to know whether the file or the database is
     # the one misbehaving. Neither fails the call.
     "move_post_rename_failed": frozenset({"tool", "error_type", "reason"}),
+    # The fork's task tools' best-effort steps *after* the task write has stood, told apart by `reason`
+    # (`task_notes_failed`: the plugins' reminders on the written task; `block_links_lookup_failed`: move_task's
+    # look-up of the notes linking to the moved task). Neither fails the call; the path stays out (D16).
+    "task_post_write_failed": frozenset({"tool", "error_type", "reason"}),
     # A change-feed tool event dropped under the feed lock because the
     # caller's vault assignment no longer matches the root the tool ran under
     # (#351, design D4). Names the user and the tool only: never a path, a

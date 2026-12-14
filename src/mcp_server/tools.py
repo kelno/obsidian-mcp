@@ -11228,8 +11228,9 @@ async def _task_notes(uid, tool: str, rel: str, lines, task_settings, registry) 
             areas = await _line_areas(uid, task, areas_index, refresh=False)
             notes += await _plugins.task_notes(_plugins.TaskWritten(
                 tool, rel, rel == _inbox_rel(), task.id, task.is_done, areas, uid, occurrence=role))
-    except Exception:  # noqa: BLE001 - the write already happened; a missing reminder must not fail it
-        logger.exception("task notes failed after %s on %s", tool, rel)
+    except Exception as exc:  # noqa: BLE001 - the write already happened; a missing reminder must not fail it
+        security_events.emit("task_post_write_failed", subject=_security_subject(), tool=tool,
+                             reason="task_notes_failed", error_type=type(exc).__name__)
     return notes
 
 
@@ -11517,8 +11518,9 @@ async def _block_link_holders(uid, src_rel: str, block: str) -> list[str] | None
                        NoteLink.link_text.contains(f"#^{block}", autoescape=True))
                 .order_by(NoteMetadata.file_path)
                 .limit(200))).all()
-    except Exception:  # noqa: BLE001 - the move already happened; the result says what it can
-        logger.exception("move_task: links to %s#^%s could not be looked up", src_rel, block)
+    except Exception as exc:  # noqa: BLE001 - the move already happened; the result says what it can
+        security_events.emit("task_post_write_failed", subject=_security_subject(), tool="move_task",
+                             reason="block_links_lookup_failed", error_type=type(exc).__name__)
         return None
     holders: list[str] = []
     for path_, link_text in rows:
