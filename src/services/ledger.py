@@ -1610,7 +1610,7 @@ async def _apply_status(session, uid, entry: LedgerEntry, status: str, supersede
 
 
 async def mark_seen(session: AsyncSession, uid: int | None, refs: list[str]) -> dict:
-    """Mark feedback the owner has heard of; no revision, no reason, nothing overwritten."""
+    """Mark feedback someone has in hand; no revision, no reason, nothing overwritten."""
     if not refs:
         raise invalid("refs is empty.")
     if len(refs) > SEEN_MAX_REFS:

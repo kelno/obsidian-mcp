@@ -1978,8 +1978,8 @@ _S_TOPICS = Field(description="Topic names, all of which an entry must have. Wit
 _S_STATUS = Field(description="active (the default, meaning current quirks, open and to_triage feedback, and every "
                               "proposal), closed, any, one status, or a list.")
 _S_ORIGIN = Field(description="agent or owner.", json_schema_extra={"enum": ["agent", "owner"]})
-_S_UNSEEN = Field(description="Only feedback the owner has not heard of yet, which is what to bring to the owner "
-                              "(then mark it seen with ledger_update).")
+_S_UNSEEN = Field(description="Only feedback nobody has in hand yet, which is what to bring to the owner (then "
+                              "mark it seen with ledger_update).")
 _S_SINCE = Field(description="A date, YYYY-MM-DD, for entries changed on or after that day.")
 _S_TASKS = Field(description="Feedback only, by the state of the vault tasks citing it: open (one is not done "
                              "or cancelled), done (all closed, one done) or cancelled (all cancelled).",
@@ -2249,8 +2249,10 @@ _D_RELATED_UPD = Field(description="Refs to add as related, and the link shows o
 _D_ORIGIN_UPD = Field(description="Corrects who asked for the entry to be logged (agent or owner), not who is "
                                   "changing it now. Leave it out when closing or appending.", json_schema_extra={"enum": list(_ledger_rules.db.LEDGER_ORIGINS)})
 _D_CHALLENGES_UPD = Field(description="Summary-view line ids this change contradicts.")
-_D_SEEN_UPD = Field(description="For feedback only, true once the owner has heard of it (you told them, or they "
-                               "raised it). Combines with other changes on ref.")
+_D_SEEN_UPD = Field(description="For feedback only, true once someone has it in hand: the owner has heard of it "
+                               "(you told them, or they raised it), or an agent has taken it up, working on it or "
+                               "handing it on to someone who will. Reading it isn't taking it up. Combines with other "
+                               "changes on ref.")
 _D_RULES_ADD = Field(description="For a case only, proposal refs of more rules it tests (as rules in ledger_add).",
                      json_schema_extra={"maxItems": _ledger_rules.LIST_ARG_MAX})
 _D_RULES_REMOVE = Field(description="For a case only, proposal refs of rules it no longer tests.",
@@ -2301,7 +2303,7 @@ async def ledger_update(
     case gains or loses rules with `rules_add` / `rules_remove`, kept in its
     history.
 
-    Marking feedback seen (the owner has heard of it) needs no reason or
+    Marking feedback seen (someone has it in hand) needs no reason or
     revision, only `refs` plus `seen=true`, for many at once.
     """
     return await ledger_update_impl(

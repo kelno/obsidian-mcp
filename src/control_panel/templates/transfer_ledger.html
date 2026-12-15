@@ -210,7 +210,7 @@
     row(meta, "Created", day(e.created_at) + (e.created_by ? " by " + e.created_by : "") + (e.author ? " (" + e.author + ")" : ""));
     row(meta, "Last changed", day(e.updated_at) + " (revision " + e.revision + ")");
     row(meta, "Origin", e.origin);
-    if (e.seen !== undefined) { row(meta, "Seen by the owner", e.seen ? "yes" : "no"); }
+    if (e.seen !== undefined) { row(meta, "Taken in hand", e.seen ? "yes" : "no"); }
     if (e.superseded_by) { row(meta, "Superseded by", refNode(e.superseded_by)); }
     if (e.handled_account) { row(meta, "Handled", (e.handled_at ? day(e.handled_at) + ": " : "") + e.handled_account); }
     main.appendChild(meta);

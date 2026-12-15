@@ -5521,7 +5521,7 @@
      },
      "unseen": {
       "default": false,
-      "description": "Only feedback the owner has not heard of yet, which is what to bring to the owner (then mark it seen with ledger_update).",
+      "description": "Only feedback nobody has in hand yet, which is what to bring to the owner (then mark it seen with ledger_update).",
       "title": "Unseen",
       "type": "boolean"
      }
@@ -6921,7 +6921,7 @@
     "openWorldHint": false,
     "readOnlyHint": false
    },
-   "description": "Change an agent-ledger entry (with a reason), or mark feedback as seen.\n\n    Requires write permission. Give `ref`, `expected_revision` and `reason`.\n    Nothing is deleted, so close an entry with `status`. A duplicate is\n    superseded by the older entry. `dismissed` is the owner's call only, so\n    never set it on your own judgment. Correct your own mistake by updating,\n    with a reason. A change to what the entry says flags the summary-view\n    lines citing it (filing or linking it, through topics, area, related,\n    seen, origin, observed_on or a case's rules, flags none), so check each\n    one (`ledger_digest_edit`). A refusal names every problem at once\n    (`problems`). The result shows the entries your text cites as they stand\n    now (`cites`) and, after a change to what the entry says, what cites it\n    (`cited_by`, listing entries, vault tasks and notes), so check each. A\n    case gains or loses rules with `rules_add` / `rules_remove`, kept in its\n    history.\n\n    Marking feedback seen (the owner has heard of it) needs no reason or\n    revision, only `refs` plus `seen=true`, for many at once.\n    ",
+   "description": "Change an agent-ledger entry (with a reason), or mark feedback as seen.\n\n    Requires write permission. Give `ref`, `expected_revision` and `reason`.\n    Nothing is deleted, so close an entry with `status`. A duplicate is\n    superseded by the older entry. `dismissed` is the owner's call only, so\n    never set it on your own judgment. Correct your own mistake by updating,\n    with a reason. A change to what the entry says flags the summary-view\n    lines citing it (filing or linking it, through topics, area, related,\n    seen, origin, observed_on or a case's rules, flags none), so check each\n    one (`ledger_digest_edit`). A refusal names every problem at once\n    (`problems`). The result shows the entries your text cites as they stand\n    now (`cites`) and, after a change to what the entry says, what cites it\n    (`cited_by`, listing entries, vault tasks and notes), so check each. A\n    case gains or loses rules with `rules_add` / `rules_remove`, kept in its\n    history.\n\n    Marking feedback seen (someone has it in hand) needs no reason or\n    revision, only `refs` plus `seen=true`, for many at once.\n    ",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -7314,7 +7314,7 @@
        }
       ],
       "default": null,
-      "description": "For feedback only, true once the owner has heard of it (you told them, or they raised it). Combines with other changes on ref.",
+      "description": "For feedback only, true once someone has it in hand: the owner has heard of it (you told them, or they raised it), or an agent has taken it up, working on it or handing it on to someone who will. Reading it isn't taking it up. Combines with other changes on ref.",
       "title": "Seen"
      },
      "status": {

@@ -15,7 +15,7 @@ Set by the owner (the design was reviewed with them on 2026-11-05); they outweig
 5. **Two separate searches, never a merged ranking**: "by words" and "by meaning", side by side or one of them. When the provider is down, the meaning list says so and the words list still answers.
 6. **The ledger and the vault stay apart**: `keyword_search` / `semantic_search` never return ledger entries, `ledger_search` never returns notes.
 7. **What an agent needs goes in the tool descriptions first**, then the vault guide's primer (`vault_guide_primer.md`, "Agent ledger"), and only the rest in vault notes. Each description's first line stands on its own within about 80 characters; descriptions are generic (the repo is public). The read-only tools are marked read-only.
-8. **Only feedback has `seen`** (the owner has heard of it), independent of its status. Every kind can be `superseded` or `retracted`. `dismissed` is the owner's alone — a convention in the tool description, since the server cannot tell the owner from an agent (every call carries the owner's credentials).
+8. **Only feedback has `seen`** (someone has it in hand: the owner has heard of it, or an agent has taken it up; P616), independent of its status. Every kind can be `superseded` or `retracted`. `dismissed` is the owner's alone — a convention in the tool description, since the server cannot tell the owner from an agent (every call carries the owner's credentials).
 
 ## Where the code is
 
