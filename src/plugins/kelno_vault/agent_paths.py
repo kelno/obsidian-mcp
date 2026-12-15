@@ -107,7 +107,9 @@ INDEX_SHAPE = re.compile(r"^(\[\[[^\]]+\]\]|\[[^\]\n]*\]\([^)\s]+\)|`[^`\n]+`):\
 INLINE_CODE = re.compile(r"`[^`\n]*`")
 WIKILINK = re.compile(r"\[\[([^\]|#]+?)\\?(#[^\]|]*?)?\\?(?:\|[^\]]*)?\]\]")
 BACKTICK_MD = re.compile(r"`([^`\n]+?\.md)`")
-ABS_MD = re.compile(r"[A-Za-z]:[\\/][^\n\"'`]*?\.md")
+#: An absolute `.md` path: a Windows one (`D:\vault\x.md`), its drive letter standing alone (not the end of
+#: `https:`), or a Linux one (`/home/me/vault/x.md`), its `/` opening the path, not inside a word or a path.
+ABS_MD = re.compile(r"(?:(?<![A-Za-z])[A-Za-z]:[\\/]|(?<![\w.:/\\~-])/(?=[^\s/]))[^\n\"'`]*?\.md")
 #: A Markdown link to a `.md` file (`[text](docs/x.md)`, an anchor allowed), as a repo's files may point into the vault.
 MD_LINK = re.compile(r"\[[^\]\n]*\]\(<?([^)\s<>]+?\.md)>?(?:#[^)\s]*)?\)")
 #: A placeholder segment in a backticked vault path (`Reference/Servers/<name>/<name>.md`): the path names a kind of
@@ -440,7 +442,7 @@ class Vault:
     def resolve(self, target: str, by_name: bool = True) -> str | None:
         """A link target (vault path with or without .md, absolute PC path, or bare note name) to its vault path."""
         t = target.strip().replace("\\", "/")
-        if re.match(r"^[A-Za-z]:/", t):
+        if pc_absolute(t):
             r = self.rel(t)
             return self.lookup(r) if r else None
         for cand in (t, t + ".md"):

@@ -493,6 +493,31 @@ def test_agent_path_without_start_gives_the_overview(vault):
     assert not any(n.startswith("No path reaches") for n in reached.notes or [])
 
 
+def _on_linux(text: str) -> str:
+    """The test's PC files as a Linux PC writes them: the vault, home and repo under `/home/me`, the hook's
+    Windows paths with their backslashes turned to Linux ones."""
+    for old, new in (("D:\\\\vault\\\\_\\\\agent\\\\roles\\\\", "/home/me/vault/_/agent/roles/"),
+                     ("D:/vault", "/home/me/vault"), ("C:/Users/me", "/home/me"), ("D:/work/repo", "/home/me/work/repo")):
+        text = text.replace(old, new)
+    return text
+
+
+def test_a_snapshot_from_linux_reaches_the_role_note_its_hook_names_by_an_absolute_path(vault):
+    linux = _on_linux(json.dumps(SNAPSHOT))
+    assert "/home/me/vault/_/agent/roles/Digger.md" in linux and "D:" not in linux and "C:" not in linux
+    (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(linux, encoding="utf-8")
+    (vault / ap.STARTING_POINTS_PATH).write_text(_on_linux(STARTING_POINTS), encoding="utf-8")
+    result = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", None, None))
+    assert result.error is None and result.reached_by
+    assert any(hit["via"] == ["hook:SessionStart/area-start.py", "note:_/agent/roles/Digger.md"]
+               for hit in result.reached_by)
+
+
+def test_a_url_is_not_read_as_a_windows_path():
+    assert [m.group(0) for m in ap.ABS_MD.finditer("see https://example.org/a.md and D:/vault/b.md")] == [
+        "D:/vault/b.md"]
+
+
 def test_reached_by_names_the_agents_and_chains_reaching_a_place(vault):
     result = asyncio.run(apt.agent_path_reached_by_impl("_/agent/roles/Digger.md", None, None))
     assert result.error is None and result.matched_by == "the place itself"
