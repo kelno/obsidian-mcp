@@ -72,6 +72,9 @@ class OpenAreaResult(_OmitNone):
     #: The repo's agent rules say "This repository is AI-managed.": a line saying so,
     #: then the guide `_/agent/guides/ai-managed-repos.md` whole, read at each call. Absent otherwise.
     ai_managed_repos: str | None = None
+    #: `folder=` in a git repo: a line saying what it is, then the section "Decision markers" of the vault's
+    #: `_/agent/Vault conventions.md`, heading included, read at each call. Absent otherwise.
+    decision_markers: str | None = None
     #: The main note's text without its frontmatter, its `## For agents`
     #: section (`for_agents`) and its `## Tasks` section (the open tasks are
     #: below, from every note).

@@ -1,9 +1,10 @@
-"""open_area on a folder in a git repo: `repo_guide` carries coding-practices whole, and an AI-managed repo also
-gets the guide ai-managed-repos whole as `ai_managed_repos` (ledger P464, P471).
+"""open_area on a folder in a git repo: `repo_guide` carries coding-practices whole, an AI-managed repo also
+gets the guide ai-managed-repos whole as `ai_managed_repos` (ledger P464, P471), and every repo gets the section
+"Decision markers" of Vault conventions as `decision_markers` (ledger F444).
 
-Offline: the vault is a tmp dir holding a PC snapshot (`_/agent-paths/<machine>.json`) and the two guides; the
-functions under test read nothing else. That open_area's result carries the two fields is checked with the
-database in tests/integration/test_ledger_pg.py.
+Offline: the vault is a tmp dir holding a PC snapshot (`_/agent-paths/<machine>.json`), the two guides and Vault
+conventions; the functions under test read nothing else. That open_area's result carries the fields is checked
+with the database in tests/integration/test_ledger_pg.py.
 """
 import json
 
@@ -16,6 +17,10 @@ from src.services import vault as vault_service
 
 CODING = "---\ndescription: code work\n---\nCode rules.\n\n## Commits\n\n- Do not commit.\n"
 MANAGED = "---\ndescription: AI-managed\n---\nOn top of coding-practices.\n\n- Commit without asking.\n"
+MARKERS = "### Decision markers\n\n- A line ends with (owner) or (AI suggestion).\n"
+CONVENTIONS = ("---\ndescription: conventions\n---\n## Conventions\n\n### Dates\n\n- ISO.\n\n" + MARKERS
+               + "\n### AI edits\n\n- Stamped.\n\n## Changes\n\n- Logged.\n")
+NONE = oa.RepoTexts()
 
 
 def entry(folder, repo, *loads):
@@ -85,6 +90,7 @@ def vault(tmp_path, monkeypatch):
     guides.mkdir(parents=True)
     (guides / "coding-practices.md").write_text(CODING, encoding="utf-8")
     (guides / "ai-managed-repos.md").write_text(MANAGED, encoding="utf-8")
+    (tmp_path / "_" / "agent" / "Vault conventions.md").write_text(CONVENTIONS, encoding="utf-8")
     yield tmp_path
     vault_service.clear_user_vault_cache()
 
@@ -97,7 +103,7 @@ def write_snapshot(vault, **kw):
 def test_an_ai_managed_repo_gets_both_guides_whole(vault):
     write_snapshot(vault)
     notes = []
-    coding, managed = oa._open_area_repo("D:\\work\\managed", None, notes)
+    coding, managed, markers = oa._open_area_repo("D:\\work\\managed", None, notes)
     lead, body = coding.split("\n\n", 1)
     assert "D:\\work\\managed is in the git repo D:/work/managed (as PC saw it)" in lead
     assert "_/agent/guides/coding-practices.md, read now" in lead
@@ -105,6 +111,9 @@ def test_an_ai_managed_repo_gets_both_guides_whole(vault):
     lead, body = managed.split("\n\n", 1)
     assert "D:/work/managed/docs/rules.md" in lead and "commit or push only when the user asks" in lead
     assert body == "On top of coding-practices.\n\n- Commit without asking.\n"
+    lead, body = markers.split("\n\n", 1)
+    assert 'section "Decision markers" of the vault\'s _/agent/Vault conventions.md, read now' in lead
+    assert body == MARKERS                                       # the section alone, its heading included
     assert notes == []
     # Read at each call.
     (vault / "_" / "agent" / "guides" / "ai-managed-repos.md").write_text("Edited.\n", encoding="utf-8")
@@ -114,17 +123,18 @@ def test_an_ai_managed_repo_gets_both_guides_whole(vault):
 def test_a_plain_repo_gets_coding_practices_only_and_a_folder_in_no_repo_nothing(vault):
     write_snapshot(vault)
     notes = []
-    coding, managed = oa._open_area_repo("D:\\work\\plain", None, notes)
-    assert coding.endswith("- Do not commit.\n") and managed is None
-    assert oa._open_area_repo("D:\\work\\notes", None, notes) == (None, None)
+    coding, managed, markers = oa._open_area_repo("D:\\work\\plain", None, notes)
+    assert coding.endswith("- Do not commit.\n") and managed is None and markers.endswith("\n\n" + MARKERS)
+    assert oa._open_area_repo("D:\\work\\notes", None, notes) == NONE
     assert notes == []
 
 
 def test_when_no_snapshot_can_tell_a_note_says_what_to_check(vault):
     notes = []
-    assert oa._open_area_repo("D:\\work\\managed", None, notes) == (None, None)
+    assert oa._open_area_repo("D:\\work\\managed", None, notes) == NONE
     assert "no PC has written a snapshot" in notes[0] and "read _/agent/guides/coding-practices.md" in notes[0]
     assert "_/agent/guides/ai-managed-repos.md too" in notes[0]
+    assert 'section "Decision markers" of _/agent/Vault conventions.md' in notes[0]
     write_snapshot(vault)
     notes = []
     oa._open_area_repo("D:\\work\\old", None, notes)
@@ -138,17 +148,17 @@ def test_the_newest_snapshot_holding_the_folder_answers(vault):
     write_snapshot(vault)
     write_snapshot(vault, machine="LAPTOP", made="2026-11-30T10:00:00+01:00",
                    folders={"D:/work/managed": entry("D:/work/managed", None)})
-    assert oa._open_area_repo("D:\\work\\managed", None, []) == (None, None)   # LAPTOP's is newer
-    coding, _ = oa._open_area_repo("D:\\work\\plain", None, [])                 # only PC holds it
+    assert oa._open_area_repo("D:\\work\\managed", None, []) == NONE   # LAPTOP's is newer
+    coding = oa._open_area_repo("D:\\work\\plain", None, []).repo_guide                 # only PC holds it
     assert "as PC saw it" in coding
     # A newer snapshot holding only a folder above it gives way to one holding the folder itself (a second PC).
     write_snapshot(vault, machine="LAPTOP", made="2026-11-30T10:00:00+01:00",
                    folders={"D:/work": entry("D:/work", None), "D:/work/managed": entry("D:/work/managed", None)})
-    coding, _ = oa._open_area_repo("D:\\work\\plain", None, [])
+    coding = oa._open_area_repo("D:\\work\\plain", None, []).repo_guide
     assert "as PC saw it" in coding
     # When only folders above it are held, by no repo, nothing can tell: a note, never a silent "no repo".
     notes = []
-    assert oa._open_area_repo("D:\\work\\new-repo", None, notes) == (None, None)
+    assert oa._open_area_repo("D:\\work\\new-repo", None, notes) == NONE
     assert "Whether D:\\work\\new-repo is in a git repo is unknown" in notes[0] and "holds only D:/work" in notes[0]
     (vault / "_" / "agent-paths" / "BROKEN.json").write_text("{", encoding="utf-8")
     notes = []
@@ -161,7 +171,7 @@ def test_a_missing_empty_or_long_guide_is_said(vault, monkeypatch):
     managed = vault / "_" / "agent" / "guides" / "ai-managed-repos.md"
     managed.unlink()
     notes = []
-    coding, missing = oa._open_area_repo("D:\\work\\managed", None, notes)
+    coding, missing, _markers = oa._open_area_repo("D:\\work\\managed", None, notes)
     assert coding and missing is None
     assert "ai-managed-repos.md was not found" in notes[0] and "Outside dependencies" in notes[0]
     managed.write_text("---\ndescription: x\n---\n\n", encoding="utf-8")
@@ -170,7 +180,26 @@ def test_a_missing_empty_or_long_guide_is_said(vault, monkeypatch):
     managed.write_text(MANAGED, encoding="utf-8")
     monkeypatch.setattr(oa, "OPEN_AREA_GUIDE_MAX_CHARS", 5)
     notes = []
-    coding, managed_text = oa._open_area_repo("D:\\work\\managed", None, notes)
+    coding, managed_text, _markers = oa._open_area_repo("D:\\work\\managed", None, notes)
     assert coding.endswith("\n\nCode ") and managed_text.endswith("\n\nOn to")
     assert any("coding-practices.md is cut at 5 of" in n and 'read_note("_/agent/guides/coding-practices.md")' in n
                for n in notes)
+
+
+def test_the_decision_markers_are_read_at_each_call_and_a_missing_section_is_said(vault):
+    write_snapshot(vault)
+    conventions = vault / "_" / "agent" / "Vault conventions.md"
+    conventions.write_text(CONVENTIONS.replace("(owner)", "(owner approved)"), encoding="utf-8")
+    served = oa._open_area_repo("D:\\work\\plain", None, []).decision_markers
+    assert served.endswith("(owner approved) or (AI suggestion).\n")
+    conventions.write_text(CONVENTIONS.replace("### Decision markers", "### Markers"), encoding="utf-8")
+    notes = []
+    texts = oa._open_area_repo("D:\\work\\plain", None, notes)
+    assert texts.repo_guide and texts.decision_markers is None
+    assert ('The section "Decision markers" of _/agent/Vault conventions.md was not found' in notes[0]
+            and 'read_note("_/agent/Vault conventions.md", section="Decision markers")' in notes[0]
+            and "Outside dependencies" in notes[0])
+    conventions.unlink()
+    notes = []
+    assert oa._open_area_repo("D:\\work\\plain", None, notes).decision_markers is None
+    assert "Decision markers" in notes[0] and "was not found" in notes[0]

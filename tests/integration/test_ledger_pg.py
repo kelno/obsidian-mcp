@@ -1391,6 +1391,8 @@ async def test_open_area_on_a_git_repo_serves_coding_practices_and_on_an_ai_mana
     guides.mkdir(parents=True)
     (guides / "coding-practices.md").write_text("Code.\n", encoding="utf-8")
     (guides / "ai-managed-repos.md").write_text("- Commit without asking.\n", encoding="utf-8")
+    (ctx / "_" / "agent" / "Vault conventions.md").write_text(
+        "## Conventions\n\n### Decision markers\n\n- Marked.\n\n### AI edits\n", encoding="utf-8")
     snap = ctx / "_" / "agent-paths" / "PC.json"
     snap.parent.mkdir(parents=True)
 
@@ -1412,9 +1414,10 @@ async def test_open_area_on_a_git_repo_serves_coding_practices_and_on_an_ai_mana
     managed = await open_area_impl(folder="D:\\work\\home-repo")
     assert managed.area == "area/home" and managed.repo_guide.endswith("\n\nCode.\n")
     assert managed.ai_managed_repos.endswith("\n\n- Commit without asking.\n")
+    assert managed.decision_markers.endswith("\n\n### Decision markers\n\n- Marked.\n")   # F444
     fields = list(type(managed).model_fields)
     assert fields.index("area_conventions") < fields.index("repo_guide") < fields.index("ai_managed_repos") \
-        < fields.index("main_note_text")
+        < fields.index("decision_markers") < fields.index("main_note_text")
     # Opening no area still hands a repo its guides: none lists the folder (owner, 2026-12-05), or several tie,
     # where the open_area(area=…) the agent is sent to takes no folder.
     for folder, ask in (("D:\\work\\unknown", "Ask the owner which area"), ("D:\\work\\shared", "several areas")):
@@ -1422,12 +1425,14 @@ async def test_open_area_on_a_git_repo_serves_coding_practices_and_on_an_ai_mana
         assert unopened.found is False and ask in unopened.notes[0]
         assert unopened.repo_guide.endswith("\n\nCode.\n")
         assert unopened.ai_managed_repos.endswith("\n\n- Commit without asking.\n")
+        assert unopened.decision_markers.endswith("- Marked.\n")
 
     write("Repo rules.\n")
     plain = await open_area_impl(folder="D:\\work\\home-repo")
     assert plain.repo_guide.endswith("\n\nCode.\n") and plain.ai_managed_repos is None
+    assert plain.decision_markers.endswith("- Marked.\n")
     by_name = await open_area_impl(area="home")   # opened by name: no folder, so nothing about a repo
-    assert by_name.repo_guide is None and by_name.ai_managed_repos is None
+    assert by_name.repo_guide is None and by_name.ai_managed_repos is None and by_name.decision_markers is None
 
 
 async def _indexed(sessionmaker, path, frontmatter):

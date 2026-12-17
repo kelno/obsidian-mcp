@@ -576,8 +576,8 @@ def test_open_area_registered_as_the_server_does_keeps_its_schema():
     assert tool.description.startswith("Open an area") and "code_project: true" in tool.description
     assert (tool.outputSchema["properties"]["code_project"]["description"]
             == "true when this area is worked as a code project (see `_/agent/guides/coding-practices.md`)")
-    # A plugin tool's meta is its listing's _meta: the path tools tell Claude Code their result size.
-    assert tool.meta is None
+    # A plugin tool's meta is its listing's _meta: open_area and the path tools tell Claude Code their result size.
+    assert tool.meta == {"anthropic/maxResultSizeChars": 150_000}
     for name in ("agent_path", "agent_path_reached_by"):
         assert listed[name].meta == {"anthropic/maxResultSizeChars": 100_000}
         assert listed[name].model_dump(by_alias=True, exclude_none=True)["_meta"] == listed[name].meta

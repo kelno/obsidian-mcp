@@ -838,6 +838,19 @@ def test_open_area_in_a_git_repo_serves_coding_practices_and_for_an_ai_managed_o
     assert managed.arrives.startswith("served by open_area on Repo (ai_managed_repos)") and managed.stage == ap.WORK
     assert managed.text == "- Commit without asking.\n"
     assert "note:_/agent/guides/coding-practices.md" in pieces
+    # F444: the Decision markers section of Vault conventions comes with them, as a section piece; this vault's
+    # conventions have none, so a broken pointer names it.
+    markers_id = "section:_/agent/Vault conventions.md#Decision markers"
+    assert markers_id not in pieces
+    assert any(b.get("target") == "_/agent/Vault conventions.md#Decision markers"
+               for b in path(PathStart(typical=2)).structure.broken_pointers or [])
+    conventions = vault / "_/agent/Vault conventions.md"
+    conventions.write_text(conventions.read_text(encoding="utf-8")
+                           + "\n### Decision markers\n\n- (owner) or (AI suggestion).\n\n## Changes\n",
+                           encoding="utf-8")
+    markers = drawn(PathStart(typical=2))[markers_id]
+    assert markers.arrives.startswith("served by open_area on Repo (decision_markers)") and markers.stage == ap.WORK
+    assert markers.text == "### Decision markers\n\n- (owner) or (AI suggestion).\n"
 
     (vault / managed_guide).unlink()   # the guide moved: a broken pointer, not a silent gap
     broken = path(PathStart(typical=2))
