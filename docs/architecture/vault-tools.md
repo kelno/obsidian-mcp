@@ -1556,9 +1556,13 @@ the pinned wheel — `mcp/server/fastmcp/utilities/func_metadata.py`):
    `json.loads(text) == structuredContent` still holds, an ordinary result is
    byte-identical, and `structuredContent`, the output schema, the direct
    `call_tool` pair and usage classification are untouched (it runs after
-   `_tracked`). It applies only to `LINE_SAFE_JSON_TEXT_TOOLS` (`read_note`,
-   the one model-valued JSON text tool; the 31 string tools' text is prose and
-   is left alone, and a test fails if the set drifts). It is installed
+   `_tracked`). It applies to every model-valued JSON text tool, a model
+   return type FastMCP does not wrap (`server._is_json_text_tool`; upstream
+   lists its one such tool, `read_note`, by hand, while the fork selects them
+   by that rule, since it has many more, `read_notes`, the task and ledger
+   tools and the plugins' among them, and a plugin's register only when it is
+   loaded). `LINE_SAFE_JSON_TEXT_TOOLS` is the set installed. The string
+   tools' text is prose and is left alone. It is installed
    unconditionally, not tied to `MCP_REJECT_UNKNOWN_ARGUMENTS`, and
    `_response_size` measures the escaped text. A note whose content really
    holds U+2028 now shows `\u2028` in the text block, with the same decoded

@@ -3153,12 +3153,17 @@ if not _private_folders.enabled():
     _drop_include_private(mcp)
 
 
-#: Tools whose text block is JSON text: a pydantic model return type that
-#: FastMCP does not wrap in `{"result": …}` (#442 part A, design D4). The
-#: string tools are deliberately absent — their text is prose, not JSON — and
-#: `tests/test_refusal_sentinel_line_safe.py` fails if this set drifts from
-#: the registered tools with an output model and no output wrapping.
-LINE_SAFE_JSON_TEXT_TOOLS = frozenset({"read_note"})
+def _is_json_text_tool(tool) -> bool:
+    """A tool whose text block is JSON text: a pydantic model return type that
+    FastMCP does not wrap in `{"result": …}` (#442 part A, design D4). The
+    string tools are not — their text is prose, not JSON.
+
+    Upstream lists its one such tool (`read_note`) by hand; the fork has many
+    more (`read_notes`, the task, ledger and plugin tools), and a plugin's
+    are registered only when a deployment loads it, so the fork selects them
+    by this rule instead of a list that would miss one."""
+    meta = tool.fn_metadata
+    return meta.output_model is not None and not meta.wrap_output
 
 
 class LineSafeJsonTextMetadata(FuncMetadata):
@@ -3186,7 +3191,7 @@ class LineSafeJsonTextMetadata(FuncMetadata):
 
 
 def _install_line_safe_json_text(server: FastMCP) -> None:
-    """Swap each `LINE_SAFE_JSON_TEXT_TOOLS` tool's metadata for a
+    """Swap each JSON-text tool's (`_is_json_text_tool`) metadata for a
     `LineSafeJsonTextMetadata` carrying the same field values. pydantic
     refuses assignment to `fn_metadata.convert_result`, so the object is
     replaced; `Tool.fn_metadata` is an ordinary field (`_forbid_unknown_arguments`
@@ -3194,7 +3199,7 @@ def _install_line_safe_json_text(server: FastMCP) -> None:
     `MCP_REJECT_UNKNOWN_ARGUMENTS`, and runs before it so that pass sets
     `arg_model` on the new object."""
     for tool in server._tool_manager.list_tools():
-        if tool.name not in LINE_SAFE_JSON_TEXT_TOOLS:
+        if not _is_json_text_tool(tool):
             continue
         old = tool.fn_metadata
         if isinstance(old, LineSafeJsonTextMetadata):
@@ -3205,6 +3210,13 @@ def _install_line_safe_json_text(server: FastMCP) -> None:
 
 
 _install_line_safe_json_text(mcp)
+
+#: The tools whose JSON text block is line-safe, as installed above;
+#: `tests/test_refusal_sentinel_line_safe.py` checks it against the rule.
+LINE_SAFE_JSON_TEXT_TOOLS = frozenset(
+    t.name for t in mcp._tool_manager.list_tools()
+    if isinstance(t.fn_metadata, LineSafeJsonTextMetadata)
+)
 
 # `MCP_REJECT_UNKNOWN_ARGUMENTS=false` is the rollback: the SDK's ignore
 # behaviour and unmodified schemas. `src/main.py` logs it at WARNING on start.

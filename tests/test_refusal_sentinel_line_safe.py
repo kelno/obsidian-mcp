@@ -346,7 +346,11 @@ def test_the_installed_set_is_every_model_valued_json_text_tool():
         t.name for t in mcp._tool_manager.list_tools()
         if t.fn_metadata.output_model is not None and not t.fn_metadata.wrap_output
     }
-    assert LINE_SAFE_JSON_TEXT_TOOLS == model_valued == {"read_note"}
+    # The fork selects them by rule rather than upstream's `{"read_note"}`
+    # (server._is_json_text_tool): read_notes, the task and ledger tools,
+    # index_status, fetch_page and the loaded plugins' tools join it.
+    assert LINE_SAFE_JSON_TEXT_TOOLS == model_valued
+    assert {"read_note", "read_notes", "create_task", "ledger_get"} <= model_valued
     for tool in mcp._tool_manager.list_tools():
         is_hooked = isinstance(tool.fn_metadata, LineSafeJsonTextMetadata)
         assert is_hooked == (tool.name in LINE_SAFE_JSON_TEXT_TOOLS), tool.name
