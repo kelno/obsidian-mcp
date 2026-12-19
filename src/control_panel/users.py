@@ -1120,7 +1120,7 @@ async def delete_user(
         return _back_to_list_with_error(request, _NO_REACHABLE_ADMIN_MSG)
 
     if permanent and await _has_ledger(session, target.id):
-        # The agent ledger is primary data that nothing rebuilds, and its
+        # The agent ledger is primary data (D-109), and its
         # tables reference `users.id` with no action: the database would refuse
         # this delete anyway. Say why, instead of a failed commit. Clearing a
         # ledger is a deliberate act done by hand (docs/architecture/agent-ledger.md).

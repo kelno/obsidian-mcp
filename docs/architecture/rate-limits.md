@@ -60,10 +60,9 @@ covered by the call's own write-bucket token and concurrency slot; see
 
 The fork's four **agent-ledger writers** — `ledger_add`, `ledger_update`,
 `ledger_digest_edit` and `ledger_topic_edit` — carry `write_class` too, and
-are concurrency class `write`, though they change no vault byte: they write
-primary data an agent acts on, so they share the write budget (owner's
-design). `write_class` therefore means "charged to the write bucket", which
-is all it ever selected in code; it no longer implies "changes vault bytes".
+are concurrency class `write`, though they change no vault byte (D-109).
+`write_class` therefore means "charged to the write bucket", which is all it
+ever selected in code; it no longer implies "changes vault bytes".
 The ledger readers are `ledger_search` (class `embedding`: its default mode
 embeds the query) and `ledger_get`, `ledger_digest`, `ledger_topics`
 (`light`). Adding them moved `TOOL_CLASSES`, so `CLASS_MAPPING_VERSION` was 4.
@@ -75,12 +74,14 @@ area's tag and the area's ledger entries. Adding it moved `TOOL_CLASSES`, so
 
 `index_status` (fork) is class `scan`: it counts every note row of the
 caller's vault, several times. Adding it moved `TOOL_CLASSES`, so
-`CLASS_MAPPING_VERSION` is 6. See [indexing and embeddings](indexing-and-embeddings.md),
-"Reporting progress to agents".
+`CLASS_MAPPING_VERSION` was 6. See [indexing and embeddings](indexing-and-embeddings.md),
+"Reporting progress to agents". The fork's versions 3 to 6 above were its own
+numbering, apart from upstream's; the 2026-11-13 resync put both mappings in
+one, version 7.
 
 Upstream's task writers `complete_task`, `update_task` and `add_task` (#428) are
 write-class too (each publishes a note through `edit_note`'s envelope); they are
-switched off in this fork (`SWITCHED_OFF`).
+switched off in this fork (`SWITCHED_OFF`, D-105).
 
 `read_notes` (fork) is class `light` beside `read_note`: up to twenty file
 reads in one call, under one share of the response cap, so no heavier than a
@@ -95,17 +96,26 @@ Adding them moved `TOOL_CLASSES`, so `CLASS_MAPPING_VERSION` was 9. See
 Upstream's `move_task` (#430) is write-class: two publications, one per note,
 and **one** write token and one write slot per call, like `move_note`'s
 rewrites (one move is one intent, upstream's owner decision Q7). It is
-switched off for good in this fork (owner's decision 2026-11-18,
-`SWITCHED_OFF`). Adding it moved `TOOL_CLASSES`, so `CLASS_MAPPING_VERSION`
-was 10.
+switched off in this fork (`SWITCHED_OFF`), registered as
+`upstream_move_task`. Adding it moved `TOOL_CLASSES`, so `CLASS_MAPPING_VERSION`
+was 10. Off for good in this fork: D-105.
 
 The `caldav` plugin's five calendar tools (fork) are class `light`, its three
-writers included: a call waits on the calendar server, not on the vault or
-the database, and in `write` a hung calendar server would hold the vault
-writers' one slot. The writers still spend the write rate limit
+writers included (D-119): a call waits on the calendar server, not on the
+vault or the database. The writers still spend the write rate limit
 (`write_class`). One deadline, `CALDAV_TIMEOUT_SECONDS`, bounds all of a
 call's requests together. Adding them moved `TOOL_CLASSES`, so
-`CLASS_MAPPING_VERSION` is 11. See [calendar](calendar.md).
+`CLASS_MAPPING_VERSION` was 11. See [calendar](calendar.md).
+
+The `mail` plugin's nine mail tools (fork) are class `light` likewise, its
+writers included, and its writers spend the write rate limit (D-120). Adding
+them moved `TOOL_CLASSES`, so `CLASS_MAPPING_VERSION` was 12. See
+[mail](mail.md).
+
+The fork's own `move_task` is a write-class task writer (two publications, one
+write token and one write slot per call, like upstream's); upstream's is
+renamed `upstream_move_task`. That moved `TOOL_CLASSES`, so
+`CLASS_MAPPING_VERSION` is 13. See [task tools](tasks.md).
 
 ## The principal is the grant, not the token, and not (client, user)
 
@@ -1117,9 +1127,9 @@ ending in a 500, shared with the panel and `/token`.
 | --- | --- | --- | --- |
 | `embedding` | `semantic_search`, `hybrid_search` (#354, `CLASS_MAPPING_VERSION` 5) | 1 | 1 |
 | `vector` | `find_related` | 1 | 1 |
-| `write` | the write-class tools (L3; upstream's `move_task` since #430, the fork's `CLASS_MAPPING_VERSION` 10, one slot held through both of its publications) | 1 | 2 |
+| `write` | the write-class tools (L3; upstream's `move_task` since #430, the fork's `CLASS_MAPPING_VERSION` 10, one slot held through both of its publications; the fork's own `move_task`, `CLASS_MAPPING_VERSION` 13) | 1 | 2 |
 | `scan` | `keyword_search`, `list_notes`, `get_tags`, `get_neighborhood`, `find_orphans`, `list_files`, `list_tasks` (#350, `CLASS_MAPPING_VERSION` 3), `get_changes` (#351, `CLASS_MAPPING_VERSION` 4), `task_agenda` (#428, `CLASS_MAPPING_VERSION` 6), the fork's `open_area` and `index_status` (`CLASS_MAPPING_VERSION` 7), `agent_path` and `agent_path_reached_by` (`CLASS_MAPPING_VERSION` 9) | 2 | 1 |
-| `light` | `read_note`, the fork's `read_notes` (`CLASS_MAPPING_VERSION` 8), `read_file`, `get_recent`, `get_vault_guide`, `get_backlinks`, `get_links`, `request_upload`, `check_upload`, `request_download`, the `caldav` plugin's five calendar tools (`CLASS_MAPPING_VERSION` 11) | 4 | 1 |
+| `light` | `read_note`, the fork's `read_notes` (`CLASS_MAPPING_VERSION` 8), `read_file`, `get_recent`, `get_vault_guide`, `get_backlinks`, `get_links`, `request_upload`, `check_upload`, `request_download`, the `caldav` plugin's five calendar tools (`CLASS_MAPPING_VERSION` 11), the `mail` plugin's nine mail tools (`CLASS_MAPPING_VERSION` 12) | 4 | 1 |
 
 `hybrid_search` makes the same embedding-provider round trip as
 `semantic_search`, so the two **share the one `embedding` slot**: under

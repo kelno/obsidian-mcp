@@ -1,6 +1,6 @@
 """The agent ledger's entries: refs, validation, add, update, get, search.
 
-The ledger is **primary data** (see docs/architecture/agent-ledger.md):
+The ledger is **primary data** (D-109; docs/architecture/agent-ledger.md):
 quirks, feedback, proposals and rule cases, which nothing in the vault can
 rebuild. So every write here is one transaction that either lands whole or not at all, every
 change keeps the previous version in `ledger_revisions` with a reason, and an

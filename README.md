@@ -12,7 +12,7 @@ A self-hosted [Model Context Protocol](https://modelcontextprotocol.io)
 server that turns an Obsidian vault into long-term memory for every
 agent you use. Agents search it by meaning or by exact words, follow
 its wikilinks, see what changed since their last session, keep their
-to-dos in it, and write back through guarded, atomic edits. 51 tools
+to-dos in it, and write back through guarded, atomic edits. 61 tools
 over plain markdown files that you can open,
 edit and grep.
 
@@ -285,9 +285,9 @@ looks the way it does.
 The server exposes 61 MCP tools (44 in the core, `open_area`, `agent_path`
 and `agent_path_reached_by` from the `kelno_vault` plugin, five calendar
 tools from the `caldav` plugin and nine mail tools from the `mail` plugin), plus the auth and ops layer around them. It also registers seven of upstream's tools that this
-fork switches off ([FORK.md](FORK.md)): upstream's five task tools and
-its `move_task`, registered as `upstream_move_task`, for good, and `get_changes` until the owner
-decides. They stay described below where upstream describes them, each marked
+fork switches off ([FORK.md](FORK.md), D-105): upstream's five task tools and
+its `move_task`, registered as `upstream_move_task`, for good, and `get_changes` pending a
+decision. They stay described below where upstream describes them, each marked
 as switched off.
 
 Every tool is published with a `title` and MCP `ToolAnnotations`, all
@@ -297,9 +297,7 @@ ledger readers, `check_upload`, `fetch_page`, `open_area`, the two path
 tools, `list_calendars`, `list_events` and the four mail readers),
 `openWorldHint` on `import_from_url`, `fetch_page`, the five calendar tools
 and the nine mail tools, and
-`destructiveHint` set to false on every tool: claude.ai prompts on every call
-to a destructive tool and offers no "Always allow", so no tool is marked
-destructive here, unlike upstream. Clients that honour annotations run
+`destructiveHint` set to false on every tool, unlike upstream (D-104). Clients that honour annotations run
 read-only tools without a per-call confirmation (Claude Code also runs them in
 parallel); for the writers, the user's own per-tool setting decides.
 They are hints: the server enforces read-only credentials itself,
@@ -374,7 +372,7 @@ the wire, so none is cut off by a client's description limit.
   datetime with an explicit offset. Any of the four switches to keyset
   paging with a `more: cursor=…` footer; a call with none of them is
   unchanged
-- **Switched off in this fork** until the owner decides ([FORK.md](FORK.md)).
+- **Switched off in this fork** pending a decision ([FORK.md](FORK.md), D-105).
   `get_changes(since, folder?, kinds?, by="any", limit=50)`, the change
   feed: one line per note created, modified, moved or deleted after a
   cursor, oldest first, each attributed to the API key or OAuth client
@@ -436,7 +434,7 @@ the wire, so none is cut off by a client's description limit.
 
 ### Tasks (optional)
 
-> **Switched off in this fork, for good** (owner's decision, [FORK.md](FORK.md)):
+> **Switched off in this fork, for good** ([FORK.md](FORK.md), D-105):
 > the five tools this section describes, and its `move_task`, registered as
 > `upstream_move_task` (the fork's own `move_task` keeps the name). The fork's own
 > task tools, which follow the Tasks plugin's settings file in the vault, are
@@ -1631,8 +1629,8 @@ the tools' names (28 at 1.0, 32 since the task tools, 33 since
 `move_task`), their argument
 schemas, the shape of their result lines, and the `MCP-REFUSAL` codes.
 An agent written against 1.0 keeps working against every 1.x.
-That promise is upstream's: this fork serves its own surface (51 tools
-with its two plugins, upstream's seven switched off), and its `tools_list_full_v3.json` holds
+That promise is upstream's: this fork serves its own surface (61 tools
+with its three plugins, upstream's seven switched off), and its `tools_list_full_v3.json` holds
 that surface, with the switched-off tools turned on for the tests
 ([FORK.md](FORK.md)).
 
@@ -2374,7 +2372,7 @@ reason.
 | `INDEX_INTERVAL_SECONDS` | `120` | The index loop's cadence: scan, keyword index, links, tasks |
 | `EMBED_INTERVAL_SECONDS` | `300` | The embedding loop's cadence (its own loop since 2026-11-09); a budget-stopped backlog re-ticks after `EMBED_BACKLOG_RETICK_SECONDS` instead |
 | `MOVE_INDEX_REFRESH_WAIT_SECONDS` | `30` | How long `move_note(rewrite_links=True)` waits for a running index stage before running its own pre-move index refresh. Past it the move is refused with `index_not_ready` and nothing is moved. |
-| `TASK_REFRESH_ON_WRITE` | `true` | Fork. The note writers (`edit_note`, `set_frontmatter`, `write_file`, `delete_note`, the fork's task tools) refresh upstream's task rows (`note_tasks`) right after each write (#432). `false` leaves them to the next index pass, as before #432: only upstream's own task tools read them at once, so a deployment with those switched off saves a re-read of the note per write. The fork's task rows are not concerned |
+| `TASK_REFRESH_ON_WRITE` | `true` | Fork (D-105). The note writers (`edit_note`, `set_frontmatter`, `write_file`, `delete_note`, the fork's task tools) refresh upstream's task rows (`note_tasks`) right after each write (#432). `false` leaves them to the next index pass, as before #432: only upstream's own task tools read them at once, so a deployment with those switched off saves a re-read of the note per write. The fork's task rows are not concerned |
 | `INDEX_EXCLUDE_CONFLICT_FILES` | `false` | Leave sync-conflict copies (Syncthing `.sync-conflict-…`, Nextcloud `(conflicted copy …)` and `_conflict-…`, Dropbox `(…'s conflicted copy …)`, Obsidian Sync `(Conflicted copy …)`, `(conflict YYYY-MM-DD-HH-MM-SS)`) out of the index, so they stop appearing as duplicates in search and listings. A note whose own name exactly matches one of these shapes is excluded too. The files are never touched and stay readable and writable by exact path. Deployment-wide. See [DEPLOYMENT.md](DEPLOYMENT.md#leaving-sync-conflict-copies-out-of-the-index-optional-392). |
 | `CHANGE_FEED_RETENTION_DAYS` | `90` | How long `get_changes` history is kept, in days (1–3650). `null` (or empty) disables the age limit; `0` is refused at startup. Pruned by the periodic tick, never during a pass; a cursor older than what survives reads `history_truncated: true`. |
 | `CHANGE_FEED_MAX_EVENTS_PER_SCOPE` | `100000` | The most change-feed events kept per user (minimum 1,000). Always applies, even with the age limit off, so the table stays bounded; a scope's newest event is never pruned. |
@@ -2424,7 +2422,7 @@ reason.
 | `TRANSFER_MAX_UPLOAD_SECONDS` | `600` | How long one claimed upload may stream before the token is spent |
 | `TRANSFER_MAX_CONCURRENT_UPLOADS` | `4` | Simultaneous upload streams |
 | `IMPORT_ALLOW_HTTP` | `false` | Let `import_from_url` and `fetch_page` fetch plain http. Off by default. |
-| `OUTBOUND_USER_AGENT` | `obsidian-mcp (+https://github.com/kelno/obsidian-mcp)` | `User-Agent` sent by `import_from_url` and `fetch_page`. Some sites (Wikipedia) refuse anonymous clients. |
+| `OUTBOUND_USER_AGENT` | `obsidian-mcp (+https://github.com/kelno/obsidian-mcp)` | `User-Agent` sent by `import_from_url` and `fetch_page` (D-126). |
 | `FETCH_PAGE_MAX_BYTES` | `4194304` | Largest page `fetch_page` downloads before converting it |
 | `TASKS_INBOX_PATH` | `Tasks inbox.md` | Note `create_task` writes to when none is named; the only note it creates when missing |
 | `TASKS_TIMEZONE` | `Europe/Brussels` | The owner's time zone: every "today" the task tools use. An unknown zone stops the server at startup. |
@@ -2432,7 +2430,7 @@ reason.
 | `TASKS_ALWAYS_ID` | `false` | Every task carries an id (`🆔`): `create_task` makes one up when none is given, a recurring task's next occurrence gets a new one, a task written by line gets one, a task that has one is refused by line (`task_has_id`), and ids cannot be cleared |
 | `LAST_AI_EDIT_FIELD` | unset | A frontmatter property every note write sets to the write's date, time and offset (e.g. `last_ai_edit`); unset stamps nothing |
 | `LAST_AI_EDIT_EXCLUDE` | empty | Comma-separated globs of vault paths never stamped (e.g. `_/*,CLAUDE.md`) |
-| `PRIVATE_FOLDER_NAMES` | empty | Folder-name globs (`*`, `?`; any case, any depth) marking private folders, e.g. `["* (private)"]`. `keyword_search`, `semantic_search` and `find_related` leave notes under them out and end with how many ("2 matches in private folders not shown."); `list_tasks`, `ledger_get`, `ledger_update` and `open_area` list their tasks and lines without text. The first six take `include_private` to show them. Private notes must be embedded (not in `EMBEDDING_EXCLUDE_PATTERNS`) for semantic search to reach them. Empty: nothing is private and no tool shows the argument |
+| `PRIVATE_FOLDER_NAMES` | empty | Folder-name globs (`*`, `?`; any case, any depth) marking private folders, e.g. `["* (private)"]`. `keyword_search`, `semantic_search`, `hybrid_search` and `find_related` leave notes under them out and end with how many ("2 matches in private folders not shown."); `list_tasks`, `ledger_get`, `ledger_update` and `open_area` list their tasks and lines without text. The first seven take `include_private` to show them (D-116). Private notes must be embedded (not in `EMBEDDING_EXCLUDE_PATTERNS`) for semantic search to reach them. Empty: nothing is private and no tool shows the argument |
 | `OPEN_NOTE_URL` | unset | An http(s) link template with `{path}` exactly once (e.g. `https://notes.example.org/open?file={path}`): `read_note`, `open_area`, `create_note`, `edit_note`, `move_note`, the search and listing tools and the task tools (each task named, on its own line when it ends with a block id `^…`) then carry `open_url`, a link opening the note in Obsidian, with `{path}` the note's vault path without `.md`, percent-encoded (`/` kept). Point it at this server's `/open` (see `OPEN_NOTE_VAULT`), or serve your own page. Checked at startup. Unset: no links |
 | `OPEN_NOTE_VAULT` | unset | The vault's name in the Obsidian app. When set, the server serves `/open?file=<path>`, the page `OPEN_NOTE_URL` links lead to: it opens the note in Obsidian and closes its tab after 3 seconds. See [docs/open-note-links.md](docs/open-note-links.md). Unset: `/open` answers 404 |
 | `VAULT_GUIDE_NOTE` | `CLAUDE.md` | The vault note `get_vault_guide` serves as the vault's own conventions, a vault-relative `.md` path such as `_/agent/Vault conventions.md`, for a vault whose root `CLAUDE.md` holds only Claude Code imports. A path that is absolute, holds `..`, `.` or a hidden folder, or is not `.md` stops the server at startup. A missing note gets the guide's "create one" message naming it, never the root `CLAUDE.md` in its place. With the `kelno_vault` plugin, `open_area` also returns this note's `## Working on an area` section |
@@ -3020,7 +3018,7 @@ adds a writer wait or drops a usage row because of its observed pressure.
 │ MCP clients  │   HTTP + Bearer key   │   FastAPI app        │
 │  Claude Desk │ ────────────────────▶ │  ┌────────────────┐  │
 │  Claude Code │                       │  │  MCP server    │  │
-│  n8n agents  │                       │  │  (51 tools)    │  │
+│  n8n agents  │                       │  │  (61 tools)    │  │
 │  OpenWebUI   │                       │  └─────┬──────────┘  │
 └──────────────┘                       │        ▼             │
                                        │  ┌────────────────┐  │

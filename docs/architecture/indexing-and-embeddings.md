@@ -16,11 +16,8 @@
   per `/v1/embeddings` POST, with sub-batching for larger lists, each POST
   bounded by `OPENAI_REQUEST_TIMEOUT_SECONDS` (default 60). Retries 429/5xx
   and transport errors with exponential backoff, max 3 attempts — **but never
-  a read timeout** (fork): the request reached the server, which is likely
-  still computing it, since neither a gateway nor the model server behind it
-  is guaranteed to cancel on disconnect. Re-sending to a single-slot server
-  queued a duplicate behind the abandoned original, tripling the load per
-  batch while every attempt still timed out. The batch size changes request
+  a read timeout** (fork, D-122): neither a gateway nor the model server
+  behind it is guaranteed to cancel on disconnect. The batch size changes request
   shape, not vectors, so it is not in the embedding fingerprint.
 - `EMBEDDING_PROVIDER=tei` — Hugging Face Text Embeddings Inference, native
   protocol. Uses `TEI_URL` and `TEI_EMBEDDING_MODEL`. `/embed` has no model
@@ -245,7 +242,7 @@ its retry contract, a read timeout never retried; native TEI uses `TEI_EMBED_BAT
 Why the size is fixed and there is still no aggregate deadline is the D5
 bullet under "Indexing decisions" below.
 
-### Queries go first (fork, 2026-11-19)
+### Queries go first (fork, 2026-11-19, D-122)
 
 A search's query embedding (`get_embedding(..., kind="query")`: `semantic_search`, `hybrid_search`, `ledger_search`) and the indexer's document slices go to the same provider. On the reference deployment's small CPU-only Ollama box, `semantic_search` and `hybrid_search` had a p90 of 10–12 s against a floor of 1–2 s: a query that arrived during an embed stage competed with every slice the stage kept sending. Now, while a query embedding is waiting for or running at the provider, the next document slice is not sent.
 
@@ -257,7 +254,7 @@ A search's query embedding (`get_embedding(..., kind="query")`: `semantic_search
 - **Per event loop**, like `_SharedClient`: state left by another loop (pytest runs one per test) is dropped, so a count stranded by a dead loop cannot hold the next one's slices.
 - **What it costs the indexer.** The wait is spent inside the stage, so it counts toward `EMBED_TIME_BUDGET_SECONDS_PER_USER` and, in the worst case, adds up to the bound per slice to one note's time (the L4 arithmetic under the per-tenant budget). With searches a few seconds long and minutes apart, it is seconds per stage.
 
-### The query-embedding cache (fork, 2026-11-19)
+### The query-embedding cache (fork, 2026-11-19, D-122)
 
 `get_embedding(..., kind="query")` keeps the last `QUERY_EMBEDDING_CACHE_ENTRIES` (256) query vectors in process, least recently used dropped first, so a repeated query (the same words searched again, `hybrid_search` after `semantic_search`, `ledger_search` on the same words) makes no provider request. A query's vector depends on the provider input and on what serves it, never on the vault, so an entry is never stale while the process runs.
 
@@ -840,7 +837,7 @@ yields one chunk where #355 yielded none.
   batch size is fixed**: each request carries at most `OLLAMA_EMBED_BATCH_SIZE`
   inputs whatever the note's size, so the per-request bound covers the same
   amount of work on a two-chunk note and a thousand-chunk one. Making it a
-  setting (fork) keeps this: a slow CPU raises it to fit one fixed slice
+  setting (fork, D-122) keeps this: a slow CPU raises it to fit one fixed slice
   (batch × per-chunk time plus headroom), never a note. A timeout too short
   for one slice is the failure this note describes, one level down: every
   slice of every note times out, nothing certifies, and every pass re-selects
@@ -851,7 +848,7 @@ yields one chunk where #355 yielded none.
   The cost is a giant note holding the pass for timeout × requests once; the
   pause is honoured at the next note boundary, as always. `embed_note` still
   refuses to certify partial chunk coverage.
-- Indexer runs on startup, then the index stage every `INDEX_INTERVAL_SECONDS` (120 s by default since 2026-11-09) and the embed stage on its own loop every `EMBED_INTERVAL_SECONDS` (300 s). Change detection is by
+- Indexer runs on startup, then the index stage every `INDEX_INTERVAL_SECONDS` (120 s by default since 2026-11-09, D-122) and the embed stage on its own loop every `EMBED_INTERVAL_SECONDS` (300 s). Change detection is by
   content hash, **with a stat shortcut** (#282): a file whose
   `(size, mtime_ns, ctime_ns, inode)` equals the tuple recorded for its row's
   bytes is not read, and a full-hash pass — at process start, from the panel's
@@ -980,7 +977,7 @@ The acceptance criterion — `/health` answers and a concurrent coroutine makes
 progress while a pass is reading — is `tests/test_perf_scan_offload.py`, as a
 binary progress assertion, not a timing bound.
 
-### The shortcut's stats, a run of notes at a time (2026-11-19)
+### The shortcut's stats, a run of notes at a time (fork, 2026-11-19, D-122)
 
 On the reference deployment (an Intel Atom, the vault on gocryptfs over FUSE)
 each stat is a round trip to the filesystem daemon, about 1 ms, and an idle
@@ -1967,7 +1964,7 @@ writers do not refresh") is narrowed:
   hold the bytes, and a re-read would break R1), `delete_file` (refuses
   `.md`).
 
-**`TASK_REFRESH_ON_WRITE`** (fork, default on, upstream's behaviour): off,
+**`TASK_REFRESH_ON_WRITE`** (fork, default on, upstream's behaviour; D-105): off,
 `_refresh_after_write` returns at once and the generic writers' (and the
 fork's task tools') rows wait for the next pass, as before #432. Nothing a
 caller sees changes; only upstream's task tools (`list_tasks`, `task_agenda`,
@@ -2588,7 +2585,7 @@ already sits.
   user's pass has completed, so a tenant whose very first note exceeds the
   whole budget still advances by one note per pass instead of zero for ever.
   Without this clause a small budget is a livelock.
-- **On every deployment, one scope included** (fork, 2026-11-01). It used to
+- **On every deployment, one scope included** (fork, 2026-11-01, D-122). It used to
   be enforced only when the pass served more than one scope, on the grounds
   that a single scope has no other tenant to be fair to. That missed the
   tenant it was starving: the scope's *own* next index stage, which runs only
@@ -2607,7 +2604,7 @@ already sits.
   separate loops (2026-11-09, "Two stage locks" below) the index stage no
   longer waits for the embed stage, but the budget still bounds how long an
   embed stage holds `embed_pass_lock`, which the search pre-warm and a panel
-  reset wait for. Do not restore the "only with more than one scope" clause.
+  reset wait for. The "only with more than one scope" clause stays gone (D-122).
 - **A stop is not a failure and writes nothing to `error`.** It is a deliberate
   decision, the same class of event as a pause, and writing it into
   `indexer_runs.error` would fire #201's own outage signal on a healthy server.
@@ -2634,7 +2631,7 @@ already sits.
   whole pass's work. The starvation #202 measured was the embed stage's; the
   scoping is recorded rather than implied.
 
-### The embed stage stops when the provider is down (fork, 2026-11-01)
+### The embed stage stops when the provider is down (fork, 2026-11-01, D-122)
 
 `EMBED_STOP_AFTER_PROVIDER_FAILURES` (3; `0` disables) ends the embed stage
 before the next provider call once that many notes **in a row** have failed at
@@ -2690,7 +2687,7 @@ way the stop recreated the incident it exists to prevent.
   the rest was not tried. It logs one ERROR naming how many notes or sweep rows
   were left. The loop waits the **ordinary** interval afterwards.
 
-Accepted limitations (review findings declined, owner's review budget):
+Accepted limitations (review findings declined under the review budget in `CLAUDE.fork.md`):
 
 - **A panel-started stage does not shorten the loop's current sleep.** A budget
   stop in the panel's Reindex now or after reset-embeddings is noted, but the
@@ -2704,7 +2701,7 @@ Accepted limitations (review findings declined, owner's review budget):
   re-ticks every tenant; each tenant's stage still carries its own streak.
 - **One note can still hold `embed_pass_lock` for a long time** (L4 above; it was `index_pass_lock` until the stage locks split on 2026-11-09, which is what used to freeze index stages and `move_note` behind it): `MAX_CHUNKS_PER_NOTE` ÷ batch size × the per-request timeout, plus up to `QUERY_PRIORITY_MAX_WAIT_SECONDS` per slice under a steady stream of searches ("Queries go first"). The 8.3 h figure assumes batch 1 at 30 s; a slow-CPU sizing (batch 2, 120 s) gives about 17 h of failing calls, or hours of successful ones. The stall signal below reports it.
 
-### `/health` reports a stalled loop, not only a failing one (fork, 2026-11-01)
+### `/health` reports a stalled loop, not only a failing one (fork, 2026-11-01, D-122)
 
 Every #308 counter moves when a stage *returns*. A stage that does not return
 moves none of them, which is how `/health` said `ok` for the whole 1h50
@@ -2731,17 +2728,17 @@ counted). The
 residual case is one note whose provider calls alone exceed the threshold
 (the L4 arithmetic above); that is reported as a stall, which is what it is.
 
-### `/health` reports embedding without progress, whatever the cause (fork, 2026-11-13)
+### `/health` reports embedding without progress, whatever the cause (fork, 2026-11-13, D-122)
 
-Owner's report, 2026-11-13: two notes stayed pending for about half an hour while the embedding server answered HTTP 500, and `/health` and `index_status` said `ok`, `embedding_failing` false. The failure counter counts stages that *report* failed notes, and the stall clock only stages that do not return; a stage can return cleanly having embedded nothing (the fingerprint skip, a note whose bytes no longer match its row, a certification that lost its race, any failure on a path that does not count) and move neither. A test driving the real stages against an `/api/embed` answering 500 (`tests/integration/test_embed_health_provider_500_pg.py`) shows the counter does reach `degraded` after three stages there, so the rule below is written not to depend on which path a miss comes from.
+On 2026-11-13 two notes stayed pending for about half an hour while the embedding server answered HTTP 500, and `/health` and `index_status` said `ok`, `embedding_failing` false. The failure counter counts stages that *report* failed notes, and the stall clock only stages that do not return; a stage can return cleanly having embedded nothing (the fingerprint skip, a note whose bytes no longer match its row, a certification that lost its race, any failure on a path that does not count) and move neither. A test driving the real stages against an `/api/embed` answering 500 (`tests/integration/test_embed_health_provider_500_pg.py`) shows the counter does reach `degraded` after three stages there, so the rule below is written not to depend on which path a miss comes from.
 
 Each embed stage now reports, through `record_embed_outcome`, how many backlog notes it certified **with vectors** (`EmbedPassResult.embedded_with_vectors`) and how many were pending when it began (`EmbedPassResult.pending_at_start`; the fingerprint skip counts them with the shared `vectors_not_current()` predicate before returning). A note certified empty is not progress here (adversarial review): it makes no provider call, so new empty notes, templates or daily notes, would otherwise reset the clock through a whole outage. A note skipped because its bytes no longer hash to its row is taken off the pending count when that `(id, content_hash)` was not skipped at the scope's previous stage (`skipped_in_flux`): a note being typed into is skipped stage after stage, each time against a newer row, and is not a failure; the same row skipped twice (an edit the stat shortcut missed, found by the next full-hash pass) still counts. `indexer_health.record_embed_progress` keeps one clock per scope: any note embedded, or nothing pending, clears it; anything else starts it if it is not running. A stage that raised counts as no progress with the backlog unknown. A tick skipped by the pause clears every scope's clock (`record_embed_paused`): the pause is reported on its own. When a clock has run for `EMBED_STUCK_AFTER_SECONDS` (900, about three embed intervals; `0` disables), `snapshot()` counts the scope in `embedding_stuck_scopes`, reports the longest run as `seconds_embedding_stuck`, says `degraded`, and logs one CRITICAL line per episode, when `/health` is read. `index_status` reads it as `health.embedding_stuck`, ends its summary with "Embedding is failing." and says how long notes have been pending, without the "call again in a few minutes" hedge.
 
 Accepted limits: the clock starts at the end of the first stage that made no progress, not when the notes became pending, so detection takes the threshold plus one stage; a note that can never be embedded (non-UTF-8 bytes, say) keeps its scope degraded until it is edited or removed, which is the point: it is never searchable by meaning. The clock is in-process like the rest, so a restart starts it again.
 
-## Two stage locks (fork, 2026-11-09)
+## Two stage locks (fork, 2026-11-09, D-122)
 
-Until 2026-11-09 one in-process lock, `index_pass_lock`, covered a whole tick: the index stage, the embed stage and the search pre-warm. The embed stage can run for its whole budget (300 s by default, longer behind one slow note), so anything that needed the index stage — the panel's Reindex now, and `move_note`'s pre-move refresh (vault-tools.md) — waited behind the embedding backlog. Now there are two, by owner decision:
+Until 2026-11-09 one in-process lock, `index_pass_lock`, covered a whole tick: the index stage, the embed stage and the search pre-warm. The embed stage can run for its whole budget (300 s by default, longer behind one slow note), so anything that needed the index stage — the panel's Reindex now, and `move_note`'s pre-move refresh (vault-tools.md) — waited behind the embedding backlog. Now there are two (D-122):
 
 - `index_pass_lock`: index stages (`index_vault`, `link_backfill_pass`) and the edits to the quarantine map outside them.
 - `embed_pass_lock`: embed stages (`embed_vault`) and `prewarm_search_caches`.
@@ -2752,7 +2749,7 @@ Until 2026-11-09 one in-process lock, `index_pass_lock`, covered a whole tick: t
 
 **Lock order: `index_pass_lock`, then `embed_pass_lock`**, for a holder of both: the panel's destructive actions (`_pass_lock_without_a_connection`), which must exclude both stages as the single lock did. No path takes them the other way. The periodic tick, the startup pass, `_index_pass_once`, `index_scope_now` and the panel's `_reindex_background` take each stage's lock around that stage only and hold neither while waiting for the other; their callers hold neither. Each loop (below) runs its own stage; `_index_pass_once`, which runs both, is left to the panel's single-scope pass.
 
-**Two loops** (same day, owner's decision). `run_indexer_loop` runs the startup pass (the index stage and the link backfill, per user) and then the index stage every `INDEX_INTERVAL_SECONDS`, in user-id order. `run_embed_loop`, started when the startup pass ends, runs its first tick at once (its run rows say `startup`), then every `EMBED_INTERVAL_SECONDS`, or `EMBED_BACKLOG_RETICK_SECONDS` after a budget stop, in the persisted rotation order (#202, which only the embed budget makes matter), and the search pre-warm under `embed_pass_lock`. The two are child tasks supervised together: if either ends, for any reason, the other is cancelled and the indexer task ends the same way, so the lifespan's done-callback marks it stopped and `/health` says so. The embed loop does not touch the tick-level enumeration counter: the index loop enumerates the same users every tick and counts a failure there. Each stage's run row is opened **after** its lock is held, so the row's duration is the stage's own work, not its wait (the owner saw 1–2 minute rows over ~15 s scans); an embed row still includes the provider's queue, which is the stage's work. **An index tick that indexed nothing and has nothing to report writes no row** (`PassStats.skipped`): at a short interval a row per idle tick would evict the 500-row history. The startup and panel passes, any tick that indexed a note, quarantined one, missed a folder or raised still write one. The index interval defaults to 120 s and the embed interval to 300 s (owner's decision, 2026-11-09): with the stat shortcut on, the reference deployment's scan of ~6,000 notes on gocryptfs takes ~4 s, so the index loop is ~3 % busy and search and backlinks are at most two minutes behind the disk; 60 s would double that cost for one minute less. Moves don't depend on it, since they refresh first.
+**Two loops** (same day, D-122). `run_indexer_loop` runs the startup pass (the index stage and the link backfill, per user) and then the index stage every `INDEX_INTERVAL_SECONDS`, in user-id order. `run_embed_loop`, started when the startup pass ends, runs its first tick at once (its run rows say `startup`), then every `EMBED_INTERVAL_SECONDS`, or `EMBED_BACKLOG_RETICK_SECONDS` after a budget stop, in the persisted rotation order (#202, which only the embed budget makes matter), and the search pre-warm under `embed_pass_lock`. The two are child tasks supervised together: if either ends, for any reason, the other is cancelled and the indexer task ends the same way, so the lifespan's done-callback marks it stopped and `/health` says so. The embed loop does not touch the tick-level enumeration counter: the index loop enumerates the same users every tick and counts a failure there. Each stage's run row is opened **after** its lock is held, so the row's duration is the stage's own work, not its wait (the owner saw 1–2 minute rows over ~15 s scans); an embed row still includes the provider's queue, which is the stage's work. **An index tick that indexed nothing and has nothing to report writes no row** (`PassStats.skipped`): at a short interval a row per idle tick would evict the 500-row history. The startup and panel passes, any tick that indexed a note, quarantined one, missed a folder or raised still write one. The index interval defaults to 120 s and the embed interval to 300 s (D-122). Moves don't depend on it, since they refresh first.
 
 **The two loops' review** (adversarial review of the split, 2026-11-09). Fixed: a child loop cancelled by anything but the parent is a death (`RuntimeError`), not a cancellation the lifespan's done-callback reads as shutdown and leaves unreported; every user's finished embed stage stamps the embed clock, so a tick over many users each with its own budget is not a false `embedding_stalled`; the embed clock is idle until the embed loop starts, so a long startup pass is the index clock's to report, not a false "check the embedding server"; an index tick that indexed nothing still writes a row when it could not read a note or left a re-derive incomplete. Accepted:
 - L1, the panel's "last run ok" (`last_index_run_ok`) reflects the index stage only; embedding failures reach `/health`'s per-scope counter, not that indicator.
@@ -3546,9 +3543,9 @@ which is what a registry without the frozen v1 entry would do — would certify
 the stale vectors for ever.
 
 
-## Reporting progress to agents (fork, 2026-11-13)
+## Reporting progress to agents (fork, 2026-11-13, D-122)
 
-`index_status` is the agent's view of what the dashboard and `/health` show an operator: the owner asks agents how far an embedding run has got (a newly embedded folder, a model change), and no tool could say. It lives in the core because any vault has the question. Its counts come from `src/services/index_status.py`:
+`index_status` is the agent's view of what the dashboard and `/health` show an operator: how far an embedding run has got (a newly embedded folder, a model change). It lives in the core (D-122). Its counts come from `src/services/index_status.py`:
 
 - **Note states.** Every note row is in exactly one of four: *embedded* (current, has vectors), *pending* (`vectors_not_current()`, the dashboard's predicate, now defined there and imported by the panel), *excluded* and *no text* (current with no vectors: the embed stage certifies both that way). The two last are told apart by the embed stage's own pattern test, `embedding_excluded()`, which the stage and `find_related`'s message now call too. `beginning_only` is the embedded notes with `chunks_truncated`. A note edited since the index stage's last scan is not pending yet: the counts are what the index has committed.
 - **Rate and estimate.** `embedded_last_hour` sums `indexer_runs.notes_embedded` over the caller's runs that *finished* in the last hour (`RATE_WINDOW`), so a stage that started earlier counts whole: a rough rate, which the estimate (`pending ÷ rate`, at least one minute while anything is pending) inherits. No rate, no estimate, and a note saying so. The run history is pruned to 500 rows, far more than an hour.

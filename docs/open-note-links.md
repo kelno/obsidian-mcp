@@ -1,9 +1,8 @@
 # Open-note links: the `/open` page
 
 With `OPEN_NOTE_URL` set, the tools give agents an http(s) link to each note
-they name, because many places make only http(s) links clickable, not
-`obsidian://` ones. With `OPEN_NOTE_VAULT` set too, this server serves the
-page those links lead to. How the tools fill in the link:
+they name. With `OPEN_NOTE_VAULT` set too, this server serves the page those
+links lead to. Why: D-117. How the tools fill in the link:
 [vault tools](architecture/vault-tools.md), "Open-note links".
 
 ## Setting it up
@@ -22,7 +21,7 @@ proxy forwards only some paths to the server, forward `/open` too.
 
 - `/open?file=<path>` redirects to `obsidian://open?vault=<name>&file=<path>`,
   with an "Open in Obsidian" link as a fallback, then closes its own tab after
-  3 seconds, so link tabs don't pile up. Firefox allows that for a tab opened
+  3 seconds. Firefox allows that for a tab opened
   from a link clicked in another app; a browser that refuses leaves the tab
   open.
 - It takes the path as received, percent-encoded or partly raw. The server

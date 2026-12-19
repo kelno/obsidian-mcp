@@ -1,10 +1,10 @@
 # The fork's own rules
 
-This checkout is `kelno/obsidian-mcp`, a fork of `maxkuminov/obsidian-mcp`. `CLAUDE.md` is upstream's file, cut down; the fork's own rules are here, kept out of it so a resync never mixes the two (owner). How the fork differs, and how to run its tests: `FORK.md`.
+This checkout is `kelno/obsidian-mcp`, a fork of `maxkuminov/obsidian-mcp`. `CLAUDE.md` is upstream's file, cut down; the fork's own rules are here, kept out of it so a resync never mixes the two. How the fork differs, and how to run its tests: `FORK.md`.
 
 ## The core serves any vault
 
-This fork's core must serve any Obsidian vault as it is. Behaviour that follows one vault's own conventions (its folder names and layout, its private folders, its naming or linking rules, an agent setup like the ledger) goes in a plugin that a deployment loads (`src/plugins/`, see [plugins](docs/architecture/plugins.md)), never in the core; the core only offers the hook points. A feature that would help other vaults too, but not every one, goes behind a setting, off by default. The test before adding behaviour: would someone running this on their own vault want it without asking? If not, it belongs in a plugin.
+This fork's core must serve any Obsidian vault as it is (D-102). Behaviour that follows one vault's own conventions (its folder names and layout, its private folders, its naming or linking rules, an agent setup like the ledger) goes in a plugin that a deployment loads (`src/plugins/`, see [plugins](docs/architecture/plugins.md)), never in the core; the core only offers the hook points. A feature that would help other vaults too, but not every one, goes behind a setting, off by default. The test before adding behaviour: would someone running this on their own vault want it without asking? If not, it belongs in a plugin.
 
 ## Git
 
@@ -20,9 +20,10 @@ This fork follows `maxkuminov/obsidian-mcp`. What is specific here:
 
 - The record of how the fork differs is `FORK.md`, "What differs from upstream": one row per difference, saying what differs and why.
 - An upstream tool the owner hasn't decided on is switched off by naming it in the `SWITCHED_OFF` list at the end of `src/mcp_server/server.py`: its code stays, it is not registered, and its tests run with it registered. Any other upstream feature stays off through its own setting.
-- A fork migration's revision id comes from 1001 up (file `1001_<name>.py`, revision `"1001"`), never upstream's next number; a resync that brings upstream migrations joins the two branches with a merge revision. See [schema and migrations](docs/architecture/schema-and-migrations.md), "Fork migrations".
-- `CLAUDE.md` is upstream's file, cut down, and every session here loads it whole; upstream writes a lot into it. A resync reads everything upstream changed in it since the last sync (`git diff <merge base> upstream/main -- CLAUDE.md`), whether or not git reports a conflict there, and cuts it down carefully rather than taking it whole: each addition goes to the architecture note of its area (upstream usually writes it there too), and `CLAUDE.md` takes at most one line, only for a trap an agent would otherwise "fix". The fork's own rules go in this file, never in `CLAUDE.md`. (owner)
-- A pull request to upstream follows upstream's own `CLAUDE.md`, read whole from `upstream/main` (`git show upstream/main:CLAUDE.md`), not this checkout's cut copy: its process lines, cut here, bind a contribution there. (owner)
+- A fork migration's revision id comes from 1001 up (file `1001_<name>.py`, revision `"1001"`), never upstream's next number; a resync that brings upstream migrations joins the two branches with a merge revision (D-101). See [schema and migrations](docs/architecture/schema-and-migrations.md), "Fork migrations".
+- The fork's decision records are numbered from D-101 up (`docs/decisions/D-1NN.md`) and stay in the fork, never in a pull request to upstream.
+- `CLAUDE.md` is upstream's file, cut down, and every session here loads it whole; upstream writes a lot into it. A resync reads everything upstream changed in it since the last sync (`git diff <merge base> upstream/main -- CLAUDE.md`), whether or not git reports a conflict there, and cuts it down carefully rather than taking it whole: each addition goes to the architecture note of its area (upstream usually writes it there too), and `CLAUDE.md` takes at most one line, only for a trap an agent would otherwise "fix". The fork's own rules go in this file, never in `CLAUDE.md`.
+- A pull request to upstream follows upstream's own `CLAUDE.md`, read whole from `upstream/main` (`git show upstream/main:CLAUDE.md`), not this checkout's cut copy: its process lines, cut here, bind a contribution there.
 - A resync is a piece of work like any other here: the full checks above before its push to `main`, and the adversarial review below, since it changes the write tools.
 
 ## Review and checks
@@ -35,11 +36,7 @@ This fork follows `maxkuminov/obsidian-mcp`. What is specific here:
 
 ## Decisions of the fork
 
-- The agent ledger is primary data: backed up, never rebuilt from the vault, deletes refused by the database. ([agent ledger](docs/architecture/agent-ledger.md))
-- A plugin never fails a write, and never touches what the caller kept. ([plugins](docs/architecture/plugins.md))
-- Agents read the guide: `get_vault_guide` is the agent's manual, and an agent that skips it is a bug to fix (in the guide's description or the client's setup), not a case to design around. claude.ai shows an agent only about the first 80 characters of a tool's description until it searches its tools, so every tool's first line stands on its own, and the guide's says to read it first, unless a tool says it may go before (`open_area`, in the vault's plugin). ([vault tools](docs/architecture/vault-tools.md))
-- No tool is marked destructive: claude.ai's card for a destructive tool never offers "Always allow" (owner). A resync that brings upstream's marks back stops at `tests/test_issue_343_tool_metadata.py`. ([vault tools](docs/architecture/vault-tools.md), "Tool metadata")
-- A tool's description is at most 4,000 characters as served with the deployment's plugins loaded, their text included. A new tool, or one switched on, gets a `FORK.md` row.
+The fork's code decisions are numbered records in `docs/decisions/`, listed in its `README.md`. Before changing what a record covers, read it, and when a choice changes, change its record in the same piece of work.
 
 The fork's own architecture notes, each with what to read it before touching:
 
@@ -47,7 +44,7 @@ The fork's own architecture notes, each with what to read it before touching:
 - [plugins.md](docs/architecture/plugins.md): `src/plugins/`, the `PLUGINS` setting, the plugin calls in the note writers, moving a vault-specific behaviour out of the core
 - [calendar.md](docs/architecture/calendar.md): the `caldav` plugin (`src/plugins/caldav/`), its five calendar tools, the `CALDAV_*` settings, the CalDAV client, the iCalendar handling
 - [mail.md](docs/architecture/mail.md): the `mail` plugin (`src/plugins/mail/`), its nine mail tools, the `MAIL_*` settings, the IMAP and SMTP clients
-- [agent-ledger.md](docs/architecture/agent-ledger.md): the `ledger_*` tools, tables and migrations 1002, 1004 and 1005, `scripts/ledger_import.py` / `ledger_export.py`
+- [agent-ledger.md](docs/architecture/agent-ledger.md): the `ledger_*` tools, tables and migrations 1002, 1004, 1005 and 1006, `scripts/ledger_import.py` / `ledger_export.py`
 - [open-area.md](docs/architecture/open-area.md): `open_area` and the area index (`kelno_vault`)
 - [agent-paths.md](docs/architecture/agent-paths.md): `agent_path`, `agent_path_reached_by` (`kelno_vault`)
 

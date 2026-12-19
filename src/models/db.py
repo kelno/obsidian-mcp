@@ -2236,10 +2236,9 @@ class ConcurrencyRun(Base):
 
 # ── The agent ledger (migration 1002) ─────────────────────────────────────────
 #
-# Primary data: quirks, feedback, proposals and rule cases, reached only
-# through the `ledger_*` tools. Nothing in the vault rebuilds it, so it is
-# backed up, never re-derived (only `ledger_embeddings` is derived). See
-# docs/architecture/agent-ledger.md.
+# Primary data (D-109): quirks, feedback, proposals and rule cases, reached
+# only through the `ledger_*` tools, backed up, never re-derived (only
+# `ledger_embeddings` is derived). See docs/architecture/agent-ledger.md.
 #
 # Every table carries `owner_key`, a stored generated `coalesce(user_id, 0)`,
 # and every foreign key between two ledger rows is composite over
