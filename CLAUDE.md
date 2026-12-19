@@ -24,6 +24,7 @@ The reasons behind the code live in `docs/architecture/`, one note per area (lis
 - New API keys' daily limit is applied in application code, never as a column default. ([rate limits](docs/architecture/rate-limits.md))
 - The plaintext-HTTP refusal's `ipAllowList` on `192.0.2.0/32` is the mechanism, not a placeholder. (`DEPLOYMENT.md`)
 - The panel's CSP is nonce-based: no inline `on*=` handlers, `javascript:` URLs or `style=` attributes; a control is a `data-*` attribute plus a delegated listener in `panel.js`; htmx stays out. ([control panel](docs/architecture/control-panel.md))
+- OAuth security records hold no caller text: `client_id_submitted` and `client_name_submitted` hold only `logging_setup.submitted_tag()`, a keyed tag, and the uvicorn access and WebSocket targets are cut at their first `?`; don't log a raw value to debug a client. ([security event logging](docs/architecture/security-event-logging.md))
 - `/health` is the liveness probe: indexer trouble makes it `degraded`, never a non-200. ([indexing and embeddings](docs/architecture/indexing-and-embeddings.md))
 - The app is never the PostgreSQL superuser: a new extension goes in the init scripts, never in a migration. ([schema and migrations](docs/architecture/schema-and-migrations.md))
 - A change to the heading scan, the chunk-length constants or the embedded-text formatting bumps `CHUNKING_VERSION`; a version's formatter is frozen, never edited. ([indexing and embeddings](docs/architecture/indexing-and-embeddings.md))
