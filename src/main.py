@@ -58,7 +58,7 @@ from src.services import concurrency
 from src.services import concurrency_counters
 from src.services import vault_fs
 from src.services import indexer_health
-from src.logging_setup import configure_logging
+from src.logging_setup import configure_logging, register_route_templates
 from src.transfer.routes import open_router as open_note_router
 from src.transfer.routes import router as transfer_router
 
@@ -697,6 +697,9 @@ async def lifespan(app: FastAPI):
     # process-lifetime only, no schema — see `src/services/error_log.py`.
     error_log.attach()
     _load_plugins()
+    # The `route` field's template table (#456). Already registered at module
+    # end; again here, idempotently, so a route added after import is covered.
+    register_route_templates(app)
     _log_panel_csp_mode()
     _log_unknown_arguments_mode()
     warn_admin_password_in_environment()
@@ -1201,3 +1204,7 @@ class RootMCPProxyMiddleware:
 
 app.add_middleware(RootMCPProxyMiddleware)
 app.add_middleware(MCPSlashRewriteMiddleware)
+
+# Every route and mount is in place: register the effective route templates
+# the `route` field of a security record is rendered as (#456). Never raises.
+register_route_templates(app)
