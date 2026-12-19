@@ -1894,8 +1894,8 @@ async def move_task(
 
     Only a top-level task moves, so an indented task is refused
     (`invalid_argument`), as are one with a quote line or code fence among
-    the lines under it, and a task in a private folder whose new note is not
-    in one. The destination
+    the lines under it, or lines leaving a `%%` comment or `$$` math block
+    open, and a task in a private folder whose new note is not in one. The destination
     is written before the line leaves its old note. If the call stops between
     the two (`partial_completion`), the task is in both notes, and calling
     again with the same arguments removes the copy left behind.

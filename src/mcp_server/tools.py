@@ -11544,7 +11544,8 @@ async def fork_move_task_impl(
     heading: str | None = None,
     expected_hash: str | None = None,
 ) -> TaskWriteResult:
-    """Move one task's line to the note `path` (under `heading`), keeping its 🆔 and block id.
+    """Move one task, with the lines indented under it, to the note `path` (under `heading`), keeping its 🆔 and
+    block id.
 
     Moving a task used to be a delete and a create, which gave it a new id and broke whatever named the old one
     (ledger F6, F383). The task is found by its id wherever it is, from the index's notes read from disk, as
@@ -11705,9 +11706,9 @@ async def fork_move_task_impl(
         if moved.block_link:
             # With `TASKS_BLOCK_ID` every task has a block id and few have a link to it, so the note comes only
             # when the index knows one, or could not be asked.
-            block = moved.block_link.strip()[1:]
-            holders = await _block_link_holders(uid, src_rel, block)
-            fields = {"block": block, "src": src_rel, "dest": dest.rel, "link": src_rel.removesuffix(".md")}
+            block_name = moved.block_link.strip()[1:]
+            holders = await _block_link_holders(uid, src_rel, block_name)
+            fields = {"block": block_name, "src": src_rel, "dest": dest.rel, "link": src_rel.removesuffix(".md")}
             if holders is None:
                 notes.append(_MOVE_BLOCK_LINKS.format(**fields))
             elif holders:
@@ -11749,6 +11750,10 @@ def _moved_under_note(under: list[str], src_rel: str | None = None) -> str:
         note += (f" Among them, the block id{'s' if len(ids) > 1 else ''} {', '.join('^' + i for i in ids)} moved "
                  f"too, so a link made before the move still names {src_rel} and no longer reaches "
                  f"{'them' if len(ids) > 1 else 'it'}: find those links with get_backlinks on {src_rel}.")
+    if src_rel is not None and any("[[#" in line for line in under):
+        # A link to the note's own heading or block (`[[#…]]`) resolves against the note it is in.
+        note += (f" Some of them link to a heading or block of {src_rel} without naming it ([[#…]]), and those "
+                 "links now look in the new note, so check them.")
     return note
 
 

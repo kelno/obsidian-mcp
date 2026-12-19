@@ -213,7 +213,7 @@ async def test_create_with_details_in_a_new_inbox_and_with_crlf(vault):
     (["one\ntwo"], "line break"),
     (["[ ] #task hidden task"], "read as a task"),
     (["[x] done"], "read as a task"),
-    (["opens %% a comment"], "unpaired `%%`"),
+    (["opens %% a comment"], "(`%%`) open"),
 ])
 async def test_create_refuses_a_detail_that_is_not_one_plain_line(vault, details, says):
     note(vault, "n.md", "- [ ] a\n")
@@ -1810,8 +1810,12 @@ async def test_moving_out_of_the_inbox_gives_no_reminder(kelno_vault, ids_on_dis
     ("- [ ] go 🆔 abc123\n    > quoted\n", "is a quote line"),
     ("- [ ] go 🆔 abc123\n    ```\n    code\n    ```\n", "opens or closes a code fence"),
     # Review, 2026-12-19: an unpaired `%%` or `$$` would hide or swallow the lines after it in both notes.
-    ("- [ ] go 🆔 abc123\n    %% open\n\nshown later\n%%\nplain after\n", "unpaired `%%`"),
-    ("- [ ] go 🆔 abc123\n    $$\nx\n$$\n", "unpaired `$$`"),
+    ("- [ ] go 🆔 abc123\n    %% open\n\nshown later\n%%\nplain after\n", "an Obsidian comment (`%%`) open"),
+    ("- [ ] go 🆔 abc123\n    $$\nx\n$$\n", "a math block (`$$`) open"),
+    # Second review: a `%%` inside math is no comment to the scanner, so counting markers was not enough.
+    ("- [ ] go 🆔 abc123\n    $$\n    x %% latex\n    $$\n    %% aside\n%%\nText after the comment\n",
+     "an Obsidian comment (`%%`) open"),
+    ("- [ ] go 🆔 abc123\n  <!-- private aside\n  more\n-->\n", "an HTML block open"),
 ])
 async def test_only_a_top_level_task_moves_and_not_with_a_quote_or_fence_under_it(ids_on_disk, text, expected):
     vault = ids_on_disk
@@ -1865,6 +1869,15 @@ async def test_block_ids_under_a_task_moved_to_another_note_are_named(ids_on_dis
     assert not result.error, result
     moved = next(n for n in result.notes if n.startswith("The 1 line"))
     assert "^det1" in moved and "get_backlinks on a.md" in moved
+
+
+async def test_a_same_note_link_under_a_task_moved_to_another_note_is_named(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "# H\n- [ ] go 🆔 abc123\n    see [[#^blk]]\npara ^blk\n")
+    note(vault, "b.md", "")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert not result.error, result
+    assert any("[[#…]]" in n and "a.md" in n for n in result.notes)
 
 
 async def test_a_move_ends_the_block_at_the_next_line_not_indented(ids_on_disk):

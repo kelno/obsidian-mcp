@@ -970,22 +970,30 @@ def task_block_end(lines: list[tuple[str, str]], index: int, path: str) -> int:
         raise TaskOpError("invalid_argument", (
             f"line {j + 1} of {path}, under the task, {why}, which move_task does not move, so tell the owner, who "
             "can move the task in Obsidian. Nothing was written."))
-    if unpaired := _unpaired_marker(contents[index + 1:end]):
+    if left_open := _left_open(contents[index:end]):
         raise TaskOpError("invalid_argument", (
-            f"the lines under the task in {path} hold an unpaired {unpaired}, so moving them would change what "
-            "Obsidian hides or reads as math in both notes. Tell the owner, who can move the task in Obsidian. "
-            "Nothing was written."))
+            f"the lines under the task in {path} leave {left_open} open, so moving them would change what Obsidian "
+            "hides or reads differently in both notes. Tell the owner, who can move the task in Obsidian. Nothing "
+            "was written."))
     return end
 
 
-def _unpaired_marker(lines: list[str]) -> str | None:
-    """`%%` or `$$` when `lines` open an Obsidian comment or math block they don't close, which would swallow the
-    lines after them wherever they are written (read as `scan_note` reads them)."""
-    if sum(_toggles_comment(line) for line in lines) % 2:
-        return "`%%` (an Obsidian comment)"
-    if sum(1 for line in lines if (st := line.strip(" \t")).startswith("$$") and st.count("$$") % 2) % 2:
-        return "`$$` (a math block)"
-    return None
+#: A task line put after a block to see whether the block leaves something open over the lines that follow it.
+_PROBE = "- [ ] probe"
+#: What a probe line inside such a block is reported as, by `scan_note`'s problem reason.
+_LEFT_OPEN = {"inside_comment": "an Obsidian comment (`%%`)", "inside_math_block": "a math block (`$$`)",
+              "inside_html_block": "an HTML block"}
+
+
+def _left_open(lines: list[str]) -> str | None:
+    """What `lines` (a task and the lines under it) leave open over whatever follows them wherever they are written:
+    a comment, a math block or an HTML block, or None. Asked of the scanner itself, with a task line after them, so
+    the answer follows its reading (a `%%` inside math is not a comment), not a count of markers."""
+    probe = next((row for row in scan_note("\n".join([*lines, _PROBE]) + "\n").lines
+                  if row.line_number == len(lines) + 1), None)
+    if probe is not None and probe.kind == "task":
+        return None
+    return _LEFT_OPEN.get(probe.reason if probe is not None else None, "something")
 
 
 def detail_lines(details: list[str] | None) -> list[str]:
@@ -1012,10 +1020,9 @@ def verify_detail_lines(new_text: str, first: int, count: int, path: str) -> Non
             f"the detail on line {rows[0].line_number} would be read as a task or a near miss "
             f"({rows[0].reason or rows[0].kind}), so write it as a task of its own with create_task, or reword it. "
             "Nothing was written."))
-    if unpaired := _unpaired_marker([c for c, _ in split_lines(new_text)[first - 1:first - 1 + count]]):
+    if left_open := _left_open([c for c, _ in split_lines(new_text)[first - 2:first - 1 + count]]):
         raise TaskOpError("invalid_argument", (
-            f"the details hold an unpaired {unpaired}, which would swallow the rest of the note. Nothing was "
-            "written."))
+            f"the details leave {left_open} open, which would swallow the rest of the note. Nothing was written."))
 
 
 def verify_moved_lines(old_text: str, old_first: int, new_text: str, new_first: int, count: int,
