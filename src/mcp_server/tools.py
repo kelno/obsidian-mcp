@@ -10876,7 +10876,7 @@ def _task_refused(exc: "_task_ops.TaskOpError") -> TaskWriteResult:
 @_tracked(
     "create_task",
     ["path", "heading", "areas", "status", "priority", "created", "start", "scheduled", "due",
-     "on_completion", "recurrence", "id", "depends_on", "expected_hash"],
+     "on_completion", "recurrence", "id", "depends_on", "details", "expected_hash"],
     refusal_result=_task_write_refusal,
     write_class=True,
 )
@@ -10897,8 +10897,10 @@ async def create_task_impl(
     id: str | None = None,
     depends_on: list[str] | None = None,
     expected_hash: str | None = None,
+    details: list[str] | None = None,
 ) -> TaskWriteResult:
-    """Add one task line, as the plugin's `createTaskLineModal()` dialog writes it.
+    """Add one task line, as the plugin's `createTaskLineModal()` dialog writes it, and its `details` as indented
+    lines under it.
 
     `expected_hash` is optional: the call only adds a line, and the in-call
     compare already refuses when the note changes between this tool's read and
@@ -10931,6 +10933,7 @@ async def create_task_impl(
             dates={"created": created, "start": start, "scheduled": scheduled, "due": due},
             recurrence=recurrence, id=id, depends_on=depends_on,
         )
+        under = _task_ops.detail_lines(details)
     except _task_ops.TaskOpError as exc:
         return _task_refused(exc)
     except _tq.QueryError as exc:
@@ -10975,11 +10978,11 @@ async def create_task_impl(
             task = _task_ops.with_block_id(task, others=_task_ops.note_block_ids(old_text))
             new_line = _tf.to_file_line(task)
         if existing is None:
-            new_text, number = new_line + "\n", 1
+            new_text, number = "".join(line + "\n" for line in [new_line, *under]), 1
         else:
             try:
                 _task_ops.refuse_unsafe_note(old_text, path)
-                new_text, number = _task_ops.insert_line(old_text, new_line, heading, path)
+                new_text, number = _task_ops.insert_lines(old_text, [new_line, *under], heading, path)
             except _task_ops.TaskOpError as exc:
                 return _task_refused(exc)
         try:
@@ -10989,8 +10992,9 @@ async def create_task_impl(
             return _task_refused(exc)
         try:
             _task_ops.verify_written(new_text, number, task, path, task_settings, registry, allow_field_text=False)
+            _task_ops.verify_detail_lines(new_text, number + 1, len(under), path)
             if existing is not None:
-                _task_ops.verify_other_lines(old_text, new_text, number, 1, path)
+                _task_ops.verify_other_lines(old_text, new_text, number, 1 + len(under), path)
         except _task_ops.TaskOpError as exc:
             return _task_refused(exc)
         err, new_text, shift = await _publish_task_text(uid, target, path, new_text, existing)
@@ -11419,11 +11423,9 @@ async def set_task_status_impl(
             uid, "set_task_status", target.rel, named, task_settings, registry)), by_line, named_path)
 
 
-#: Why a task stays where it is: only a top-level task line moves, alone.
+#: Why a task stays where it is: only a top-level task moves, with the lines indented under it.
 _MOVE_NESTED = ("move_task moves only a top-level task, and this one is indented (a subtask, or inside a callout "
                 "or quote), so tell the owner, who can move it in Obsidian. Nothing was written.")
-_MOVE_CHILDREN = ("move_task moves only the task's own line, and lines are indented under it (subtasks or notes) "
-                  "that would be left behind, so tell the owner, who can move it in Obsidian. Nothing was written.")
 #: A task in a private folder, found by its id, asked to go to a note outside one.
 _MOVE_PRIVATE = ("This task is in a private folder ({src}), and {dest} is outside one, so moving it would show its "
                  "text to every agent that reads {dest}. Tell the owner, who can move it in Obsidian. Nothing was "
@@ -11633,14 +11635,15 @@ async def fork_move_task_impl(
             line, src_line = located.index + 1, located.lines[located.index][0]
             try:
                 moved, new_line, tag = _moved_task(located, dest.rel, areas_index, today, task_settings)
-                _refuse_nested(located)
+                block = [new_line, *_lines_under(located, src_rel)]
             except _task_ops.TaskOpError as exc:
                 return _task_refused(exc)
             except _tq.QueryError as exc:
                 return _task_failed(TaskWriteResult, _body_refusal(f"{exc}. Nothing was written.",
                                                                    "invalid_argument"))
             resume = bool(in_dest)
-            if resume and in_dest[0][1] != new_line:
+            if resume and [c for c, _ in _task_ops.split_lines(dest_text)[
+                    in_dest[0][0] - 1:in_dest[0][0] - 1 + len(block)]] != block:
                 return _task_failed(TaskWriteResult, _body_refusal(_MOVE_TWO_COPIES.format(
                     id=task_id, dest=f"{dest.rel}:{in_dest[0][0]}", src=f"{src.rel}:{line}", dest_note=dest.rel),
                     "task_id_ambiguous"))
@@ -11661,16 +11664,14 @@ async def fork_move_task_impl(
                         misplaced = not _task_ops.line_in_section(dest_text, number, heading, dest_path)
                 else:
                     _task_ops.refuse_unsafe_note(dest_text, dest_path)
-                    if moved.block_link and moved.block_link.strip()[1:] in _task_ops.note_block_ids(dest_text):
-                        raise _task_ops.TaskOpError("content_unsafe", (
-                            f"{dest.rel} already has a line ending with the block id{moved.block_link}, and a note "
-                            "never gets two. Nothing was written."))
-                    dest_new, number = _task_ops.insert_line(dest_text, new_line, heading, dest_path)
+                    _refuse_block_id_clash(block, dest_text, dest.rel, "a line")
+                    dest_new, number = _task_ops.insert_lines(dest_text, block, heading, dest_path)
                     _task_ops.verify_written(dest_new, number, moved, dest_path, task_settings, registry,
                                              allow_field_text=True)
-                    _task_ops.verify_other_lines(dest_text, dest_new, number, 1, dest_path)
-                src_new = _task_ops.splice(located.lines, located.index, [])
-                _task_ops.verify_other_lines(located.text, src_new, line, -1, src_rel)
+                    _task_ops.verify_other_lines(dest_text, dest_new, number, len(block), dest_path)
+                    _task_ops.verify_moved_lines(located.text, line, dest_new, number, len(block), dest.rel)
+                src_new = _task_ops.splice(located.lines, located.index, [], len(block))
+                _task_ops.verify_other_lines(located.text, src_new, line, -len(block), src_rel)
             except _task_ops.TaskOpError as exc:
                 return _task_refused(exc)
             shift = 0
@@ -11699,6 +11700,8 @@ async def fork_move_task_impl(
                 notes.append(_MOVE_MISPLACED.format(ref=f"{dest.rel}:{number}", heading=heading))
         if tag is not None:
             notes.append(f"The task now carries #{tag}, the tag of the area whose folder it moved into.")
+        if len(block) > 1:
+            notes.append(_moved_under_note(len(block) - 1))
         if moved.block_link:
             # With `TASKS_BLOCK_ID` every task has a block id and few have a link to it, so the note comes only
             # when the index knows one, or could not be asked.
@@ -11713,15 +11716,31 @@ async def fork_move_task_impl(
                            + await _task_notes(uid, "move_task", dest.rel, [new_line], task_settings, registry))
 
 
-def _refuse_nested(located) -> None:
-    """Refuse a task `move_task` cannot carry whole: an indented one, or one with lines indented under it."""
+def _lines_under(located, path: str) -> list[str]:
+    """The lines `move_task` carries with a top-level task: those indented under it, as they are.
+
+    A task's context lives in indented lines under it (ledger P656), and left behind they would end up under
+    whatever item comes before, or become an indented code block. An indented task is refused: moved out of its
+    parent it would need its indentation changed, which only the owner can judge.
+    """
     if located.task.indentation:
         raise _task_ops.TaskOpError("invalid_argument", _MOVE_NESTED)
-    # The first non-blank line after it: an indented line after blank ones still belongs to the task's list
-    # item (a loose item's paragraph or code), and left behind it would become an indented code block.
-    following = next((content for content, _ in located.lines[located.index + 1:] if content.strip()), "")
-    if following[:1] in (" ", "\t"):
-        raise _task_ops.TaskOpError("invalid_argument", _MOVE_CHILDREN)
+    end = _task_ops.task_block_end(located.lines, located.index, path)
+    return [content for content, _ in located.lines[located.index + 1:end]]
+
+
+def _refuse_block_id_clash(block: list[str], text_: str, note: str, which: str) -> None:
+    """A note never gets two lines ending with one block id, so a block id among the moved lines that `text_`
+    already ends a line with is refused."""
+    clash = sorted(_task_ops.note_block_ids("\n".join(block)) & _task_ops.note_block_ids(text_))
+    if clash:
+        raise _task_ops.TaskOpError("content_unsafe", (
+            f"{note} already has {which} ending with the block id ^{clash[0]}, which a line moving here ends with, "
+            "and a note never gets two. Nothing was written."))
+
+
+def _moved_under_note(count: int) -> str:
+    return f"The {count} line{'s' if count > 1 else ''} indented under the task moved with it, unchanged."
 
 
 async def _move_within(uid, target, path: str, existing: bytes, text_: str, found, heading,
@@ -11735,21 +11754,20 @@ async def _move_within(uid, target, path: str, existing: bytes, text_: str, foun
     line, expected_line = found
     try:
         located = _task_ops.locate(text_, path, line, expected_line, task_settings, registry)
-        _refuse_nested(located)
+        under = _lines_under(located, target.rel)
         moved, new_line, tag = _moved_task(located, target.rel, areas_index, today, task_settings)
+        block = [new_line, *under]
         if new_line == expected_line and heading is not None and _task_ops.line_in_section(
                 text_, line, heading, path):
             new_text = text_
         else:
-            without = _task_ops.splice(located.lines, located.index, [])
-            _task_ops.verify_other_lines(text_, without, line, -1, path)
-            if moved.block_link and moved.block_link.strip()[1:] in _task_ops.note_block_ids(without):
-                raise _task_ops.TaskOpError("content_unsafe", (
-                    f"{target.rel} already has another line ending with the block id{moved.block_link}, and a "
-                    "note never gets two. Nothing was written."))
-            new_text, number = _task_ops.insert_line(without, new_line, heading, path)
+            without = _task_ops.splice(located.lines, located.index, [], len(block))
+            _task_ops.verify_other_lines(text_, without, line, -len(block), path)
+            _refuse_block_id_clash(block, without, target.rel, "another line")
+            new_text, number = _task_ops.insert_lines(without, block, heading, path)
             _task_ops.verify_written(new_text, number, moved, path, task_settings, registry, allow_field_text=True)
-            _task_ops.verify_other_lines(without, new_text, number, 1, path)
+            _task_ops.verify_other_lines(without, new_text, number, len(block), path)
+            _task_ops.verify_moved_lines(text_, line, new_text, number, len(block), target.rel)
     except _task_ops.TaskOpError as exc:
         return _task_refused(exc)
     except _tq.QueryError as exc:
@@ -11775,6 +11793,8 @@ async def _move_within(uid, target, path: str, existing: bytes, text_: str, foun
     result = await _task_written(uid, target, number + shift, expected_line, new_line, new_text, today,
                                  task_settings=task_settings, registry=registry, changed=True,
                                  moved_from=f"{target.rel}:{line}")
+    if len(block) > 1:
+        later.insert(0, _moved_under_note(len(block) - 1))
     if tag is not None:
         later.insert(0, f"The task now carries #{tag}, the tag of the area whose folder it is in.")
     return _with_notes(result, later)

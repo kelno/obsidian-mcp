@@ -725,22 +725,22 @@ def new_status_tasks(task: tf.Task, status: tf.Status, today: date, settings: Ta
     return StatusChange(result, next_index)
 
 
-def splice(lines: list[tuple[str, str]], index: int, new_lines: list[str]) -> str:
-    """The note with line `index` replaced by `new_lines`.
+def splice(lines: list[tuple[str, str]], index: int, new_lines: list[str], count: int = 1) -> str:
+    """The note with the `count` lines from `index` replaced by `new_lines`.
 
-    The last new line takes the replaced line's terminator, so a note with no
-    final terminator still has none; the lines before it take the replaced
-    line's terminator, or the note's usual one when it had none. Removing the
-    last line of a note that has no final terminator also removes the
-    terminator before it — the plugin's `lines.splice(…).join('\\n')`.
+    The last new line takes the last replaced line's terminator, so a note with
+    no final terminator still has none; the lines before it take that
+    terminator, or the note's usual one when it had none. Removing the last
+    lines of a note that has no final terminator also removes the terminator
+    before them — the plugin's `lines.splice(…).join('\\n')`.
     """
     out = list(lines)
-    content, terminator = out[index]
+    terminator = out[index + count - 1][1]
     if new_lines:
         between = terminator or _dominant_terminator(lines)
-        out[index:index + 1] = [(line, between) for line in new_lines[:-1]] + [(new_lines[-1], terminator)]
+        out[index:index + count] = [(line, between) for line in new_lines[:-1]] + [(new_lines[-1], terminator)]
     else:
-        del out[index]
+        del out[index:index + count]
         if not terminator and index > 0:
             prev, _ = out[index - 1]
             out[index - 1] = (prev, "")
@@ -787,8 +787,8 @@ def line_in_section(text: str, line_number: int, heading: str, path: str) -> boo
     return start <= pos < end
 
 
-def insert_line(text: str, new_line: str, heading: str | None, path: str) -> tuple[str, int]:
-    """`(new text, 1-based line number of the inserted line)`.
+def insert_lines(text: str, new_lines: list[str], heading: str | None, path: str) -> tuple[str, int]:
+    """`(new text, 1-based line number of the first inserted line)`: a task's line and the lines under it.
 
     With `heading`, after the last non-blank line of that section (resolved by
     the repo's section resolver, over the frontmatter-stripped body as
@@ -796,6 +796,7 @@ def insert_line(text: str, new_line: str, heading: str | None, path: str) -> tup
     """
     lines = split_lines(text)
     term = _dominant_terminator(lines)
+    new_line = term.join(new_lines)
     start, end = (0, len(text)) if heading is None else section_span(text, heading, path)
 
     # The last non-blank line inside [start, end).
@@ -872,24 +873,26 @@ def verify_other_lines(old_text: str, new_text: str, line_number: int, delta: in
     So the note is scanned before and after, and every line other than the
     written one must keep its kind, reason and text, at its shifted number.
 
-    `delta` is +1 when a line was inserted at `line_number`, -1 when the line
-    at `line_number` was removed, 0 when it was replaced, and +1 with
+    `delta` is +n when n lines were inserted from `line_number` on (a task and
+    the lines under it), -n when the n lines from `line_number` on were
+    removed, 0 when the line at `line_number` was replaced, and +1 with
     `replaced=True` when it was replaced by two lines (a recurring task and
     its next occurrence).
     """
     rows_old, unmatched_old = _scanned(old_text)
     rows_new, unmatched_new = _scanned(new_text)
     if delta == 0:
-        before = _project(rows_old, skip=line_number)
-        after = _project(rows_new, skip=line_number)
+        before = _project(rows_old, skip=(line_number,))
+        after = _project(rows_new, skip=(line_number,))
     elif delta == 1 and replaced:
-        before = _project(rows_old, skip=line_number, shift_from=line_number + 1, shift=1)
-        after = _project(rows_new, skip=line_number, skip_also=line_number + 1)
-    elif delta == 1:
-        before = _project(rows_old, shift_from=line_number, shift=1)
-        after = _project(rows_new, skip=line_number)
+        before = _project(rows_old, skip=(line_number,), shift_from=line_number + 1, shift=1)
+        after = _project(rows_new, skip=(line_number, line_number + 1))
+    elif delta > 0:
+        before = _project(rows_old, shift_from=line_number, shift=delta)
+        after = _project(rows_new, skip=range(line_number, line_number + delta))
     else:
-        before = _project(rows_old, skip=line_number, shift_from=line_number + 1, shift=-1)
+        before = _project(rows_old, skip=range(line_number, line_number - delta), shift_from=line_number - delta,
+                          shift=delta)
         after = _project(rows_new)
     if before != after or unmatched_old != unmatched_new:
         raise TaskOpError(
@@ -904,12 +907,11 @@ def _scanned(text: str) -> tuple[list[tuple], int]:
     return [(s.line_number, s.kind, s.reason, s.text) for s in scan.lines], len(scan.unmatched_fence_lines)
 
 
-def _project(rows: list[tuple], *, skip: int | None = None, skip_also: int | None = None,
-             shift_from: int | None = None, shift: int = 0) -> set:
-    """`rows` without lines `skip` and `skip_also`, lines from `shift_from` on moved by `shift`."""
+def _project(rows: list[tuple], *, skip=(), shift_from: int | None = None, shift: int = 0) -> set:
+    """`rows` without the lines in `skip`, lines from `shift_from` on moved by `shift`."""
     out = set()
     for number, kind, reason, text in rows:
-        if number in (skip, skip_also):
+        if number in skip:
             continue
         if shift_from is not None and number >= shift_from:
             number += shift
@@ -926,3 +928,85 @@ def _comparable(task: tf.Task) -> tuple:
         "indentation", "list_marker", "description", "priority", "created", "start", "due",
         "done", "cancelled", "recurrence", "on_completion", "id", "depends_on", "block_link",
     )) + (scheduled, task.status.symbol)
+
+
+# ── The lines under a task ──────────────────────────────────────────
+#
+# A task says its action in one line, and its context goes in indented lines right under it, so the two can't
+# drift apart (the owner's vault conventions, ledger P656). `move_task` therefore moves those lines with the task,
+# and `create_task` writes them (`details`).
+
+#: How `create_task` indents each detail line: a nested list item, as the owner's own tasks carry their context.
+DETAIL_INDENT = "    "
+DETAIL_MARKER = "- "
+
+
+def task_block_end(lines: list[tuple[str, str]], index: int, path: str) -> int:
+    """The index one past the last line under the top-level task at `index`: the indented lines below it, blank
+    lines between them included, as upstream's `continuation_block` reads a task's block (trailing blank lines
+    stay where they are).
+
+    A line in the block that is a quote line or a code fence is refused, as upstream's `move_task` refuses it: a
+    fence moved without the rest of its block, or a quote moved under another item, would change how the lines
+    around it are read.
+    """
+    from src.services.task_write import continuation_block
+
+    contents = [c for c, _ in lines]
+    end = continuation_block(contents, index)
+    for j in range(index + 1, end):
+        stripped = contents[j].lstrip(" \t")
+        if stripped.startswith(">"):
+            why = "is a quote line"
+        elif stripped.startswith(("```", "~~~")):
+            why = "opens or closes a code fence"
+        else:
+            continue
+        raise TaskOpError("invalid_argument", (
+            f"line {j + 1} of {path}, under the task, {why}, which move_task does not move, so tell the owner, who "
+            "can move the task in Obsidian. Nothing was written."))
+    return end
+
+
+def detail_lines(details: list[str] | None) -> list[str]:
+    """`create_task`'s `details`, each as the indented list item written under the task."""
+    out = []
+    for detail in details or []:
+        text = detail.strip()
+        if not text:
+            raise TaskOpError("invalid_argument", "a detail is empty, so leave it out. Nothing was written.")
+        if any(ch in text for ch in "\r\n\u2028\u2029\x85\x0b\x0c"):
+            raise TaskOpError("invalid_argument", (
+                "a detail holds a line break, but each detail is one line, so give each line as its own detail. "
+                "Nothing was written."))
+        out.append(DETAIL_INDENT + DETAIL_MARKER + text)
+    return out
+
+
+def verify_detail_lines(new_text: str, first: int, count: int, path: str) -> None:
+    """The detail lines at `first … first+count−1` must read as plain text: neither a task nor a line that might be
+    one, since a task line is written only as a task, with its own fields and id."""
+    rows = [s for s in scan_note(new_text).lines if first <= s.line_number < first + count]
+    if rows:
+        raise TaskOpError("invalid_argument", (
+            f"the detail on line {rows[0].line_number} would be read as a task or a near miss "
+            f"({rows[0].reason or rows[0].kind}), so write it as a task of its own with create_task, or reword it. "
+            "Nothing was written."))
+    if sum(_toggles_comment(c) for c, _ in split_lines(new_text)[first - 1:first - 1 + count]) % 2:
+        raise TaskOpError("invalid_argument", (
+            "the details hold an unpaired `%%`, which opens an Obsidian comment that hides the rest of the note. "
+            "Nothing was written."))
+
+
+def verify_moved_lines(old_text: str, old_first: int, new_text: str, new_first: int, count: int,
+                       path: str) -> None:
+    """The lines under a moved task must read at their new place exactly as at the old one (a subtask stays the
+    same subtask, a plain line stays plain)."""
+    def rows(text: str, first: int) -> set:
+        return {(n - first, kind, reason, line) for n, kind, reason, line in _scanned(text)[0]
+                if first < n < first + count}
+
+    if rows(old_text, old_first) != rows(new_text, new_first):
+        raise TaskOpError("content_unsafe", (
+            f"the lines under the task would be read differently in {path} than where they are now (a subtask, "
+            "or a line that might be one), so the move was refused. Nothing was written."))

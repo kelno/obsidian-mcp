@@ -1657,24 +1657,25 @@ async def create_task(
     recurrence: str | None = None,
     id: str | None = None,
     depends_on: list[str] | None = None,
+    details: list[str] | None = None,
     expected_hash: str | None = None,
 ) -> TaskWriteResult:
     """Add a task, written exactly as the Tasks plugin's "Create task" dialog writes it.
 
     Requires write permission.
     Writes one new line `- [ ] description #area/… <fields>` in the plugin's
-    field order, adding the plugin's created date if its settings say so.
-    Changes no other line. The line is read back before writing and the call
-    is refused if the plugin would read it differently.
+    field order, adding the plugin's created date if its settings say so, and
+    an indented line under it for each of its `details`. Changes no other
+    line. All is read back before writing, and refused if the plugin would
+    read it differently.
 
     {plugin_text}
 
     Args:
         description: the task's text, one line. Tags (`#next`) may be part of
-            it. Do not put dates or priority emojis in it, but give them as
-            arguments. Leave out the global filter (e.g. `#task`), because the
-            tool puts it in front, once, and drops any whole-word copy given
-            here, even mid-sentence. To link the task to agent-ledger entries,
+            it. Give dates and priority as arguments, not in it. Leave out the
+            global filter (e.g. `#task`), which the tool puts in front, once,
+            dropping any whole-word copy given here. To link the task to agent-ledger entries,
             cite them in the text as `[F12]` (several as `[F12, Q14]`), and the
             result lists the entries linked, as they stand now.
         path: the note to add it to, by default the tasks inbox
@@ -1716,13 +1717,16 @@ async def create_task(
             plugin shows it as blocked until they are done. Each must already
             be on a task, open or done, in any note, so give that task an id
             first with `edit_task(…, new_id=…)`. An id no task has is refused.
+        details: the task's context, one line each, written under it as
+            indented list items (`    - <text>`), which `move_task` moves
+            with it. A line break, or a detail read as a task, is refused.
         expected_hash: optional, the note's `content_hash`, to refuse if the
             note changed since you read it.
     """
     return await create_task_impl(
         description, path=path, heading=heading, areas=areas, status=status, priority=priority,
         created=created, start=start, scheduled=scheduled, due=due, on_completion=on_completion,
-        recurrence=recurrence, id=id, depends_on=depends_on, expected_hash=expected_hash,
+        recurrence=recurrence, id=id, depends_on=depends_on, expected_hash=expected_hash, details=details,
     )
 
 
@@ -1882,14 +1886,16 @@ async def move_task(
 
     Requires write permission.
     The task's line moves as it is, its 🆔 and block id included, so whatever
-    names the task by its id still finds it. A link to its block id names the
+    names the task by its id still finds it, and the lines indented under it
+    (its context, subtasks) move with it, unchanged. A link to its block id names the
     old note, and the result names the notes the index knows to hold one. A task with no area tag that moves into an
     area's folder gets that area's tag, as `create_task` gives one there, and
     the result says so. The result's `moved_from` says where the task was.
 
-    Only a top-level task moves, and alone, so an indented task, or one with
-    lines indented under it, is refused (`invalid_argument`), as is a task in
-    a private folder whose new note is not in one. The destination
+    Only a top-level task moves, so an indented task is refused
+    (`invalid_argument`), as are one with a quote line or code fence among
+    the lines under it, and a task in a private folder whose new note is not
+    in one. The destination
     is written before the line leaves its old note. If the call stops between
     the two (`partial_completion`), the task is in both notes, and calling
     again with the same arguments removes the copy left behind.

@@ -187,6 +187,41 @@ async def test_create_under_a_heading_goes_after_the_sections_last_line(vault):
     assert result.line == 3
 
 
+async def test_create_writes_details_indented_under_the_task(vault):
+    """P656: a task says its action in one line, and its context goes in indented lines right under it."""
+    note(vault, "n.md", "# A\n- [ ] a1\n\n# B\ntext\n")
+    result = await tools.create_task_impl(
+        "Decide the backup target #needed", path="n.md", heading="A",
+        details=["Two options are in the work note.", "  Agent: once decided, set the timer.  "])
+    assert not result.error, result
+    assert read(vault, "n.md") == ("# A\n- [ ] a1\n- [ ] Decide the backup target #needed\n"
+                                   "    - Two options are in the work note.\n"
+                                   "    - Agent: once decided, set the timer.\n\n# B\ntext\n")
+    assert result.line == 3 and result.text == "- [ ] Decide the backup target #needed"
+
+
+async def test_create_with_details_in_a_new_inbox_and_with_crlf(vault):
+    await tools.create_task_impl("b", details=["why"])
+    assert read(vault, "Tasks inbox.md") == "- [ ] b\n    - why\n"
+    note(vault, "n.md", "- [ ] a\r\n")
+    await tools.create_task_impl("b", path="n.md", details=["why", "how"])
+    assert read(vault, "n.md") == "- [ ] a\r\n- [ ] b\r\n    - why\r\n    - how\r\n"
+
+
+@pytest.mark.parametrize("details, says", [
+    (["   "], "empty"),
+    (["one\ntwo"], "line break"),
+    (["[ ] #task hidden task"], "read as a task"),
+    (["[x] done"], "read as a task"),
+    (["opens %% a comment"], "unpaired `%%`"),
+])
+async def test_create_refuses_a_detail_that_is_not_one_plain_line(vault, details, says):
+    note(vault, "n.md", "- [ ] a\n")
+    result = await tools.create_task_impl("b", path="n.md", details=details)
+    assert code(result) == "invalid_argument" and says in result.error
+    assert read(vault, "n.md") == "- [ ] a\n"
+
+
 async def test_create_keeps_crlf_terminators(vault):
     note(vault, "n.md", "- [ ] a\r\n")
     await tools.create_task_impl("b", path="n.md")
@@ -1771,12 +1806,11 @@ async def test_moving_out_of_the_inbox_gives_no_reminder(kelno_vault, ids_on_dis
 
 @pytest.mark.parametrize("text, expected", [
     ("- [ ] parent\n  - [ ] go 🆔 abc123\n", tools._MOVE_NESTED),
-    ("- [ ] go 🆔 abc123\n  - [ ] child\n", tools._MOVE_CHILDREN),
-    ("- [ ] go 🆔 abc123\n\tsome note\n", tools._MOVE_CHILDREN),
-    # A loose item's paragraph, after a blank line, is still the task's (adversarial review, F383).
-    ("- [ ] go 🆔 abc123\n\n    its paragraph\n", tools._MOVE_CHILDREN),
+    ("> - [ ] go 🆔 abc123\n", tools._MOVE_NESTED),
+    ("- [ ] go 🆔 abc123\n    > quoted\n", "is a quote line"),
+    ("- [ ] go 🆔 abc123\n    ```\n    code\n    ```\n", "opens or closes a code fence"),
 ])
-async def test_only_a_lone_top_level_task_moves(ids_on_disk, text, expected):
+async def test_only_a_top_level_task_moves_and_not_with_a_quote_or_fence_under_it(ids_on_disk, text, expected):
     vault = ids_on_disk
     note(vault, "a.md", text)
     note(vault, "b.md", "")
@@ -1784,6 +1818,106 @@ async def test_only_a_lone_top_level_task_moves(ids_on_disk, text, expected):
     assert code(result) == "invalid_argument"
     assert expected in result.error
     assert read(vault, "a.md") == text and read(vault, "b.md") == ""
+
+
+# P656: a task's context is indented under it, so the lines under it travel with it.
+UNDER = ("- [ ] Decide the backup target #needed 🆔 abc123\n"
+         "    - Two options are in the work note.\n"
+         "\tsome tabbed note\n"
+         "\n"
+         "    its loose paragraph, after a blank line\n"
+         "    - [ ] #task a subtask 🆔 sub111 ^sub111\n"
+         "    - Agent: once decided, set the timer.\n")
+
+
+async def test_a_move_carries_the_lines_indented_under_the_task(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "# A\n- [ ] keep\n" + UNDER + "\n- [ ] stay\n")
+    note(vault, "b.md", "## Tasks\n- [ ] there\n\n## Done\n")
+    result = await tools.fork_move_task_impl("abc123", "b.md", heading="Tasks")
+    assert not result.error, result
+    assert read(vault, "a.md") == "# A\n- [ ] keep\n\n- [ ] stay\n"
+    assert read(vault, "b.md") == "## Tasks\n- [ ] there\n" + UNDER + "\n## Done\n"
+    assert (result.line, result.moved_from) == (3, "a.md:3")
+    assert "The 6 lines indented under the task moved with it, unchanged." in result.notes
+
+
+async def test_a_move_ends_the_block_at_the_next_line_not_indented(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n  - its note\n\nA paragraph.\n    indented after it\n")
+    note(vault, "b.md", "")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert not result.error, result
+    assert read(vault, "b.md") == "- [ ] go 🆔 abc123\n  - its note\n"
+    assert read(vault, "a.md") == "\nA paragraph.\n    indented after it\n"
+    assert "The 1 line indented under the task moved with it, unchanged." in result.notes
+
+
+async def test_a_move_within_a_note_carries_the_lines_under_the_task(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "## Later\n" + UNDER + "- [ ] wait\n## Now\n- [ ] first\n")
+    result = await tools.fork_move_task_impl("abc123", "a.md", heading="Now")
+    assert not result.error, result
+    assert read(vault, "a.md") == "## Later\n- [ ] wait\n## Now\n- [ ] first\n" + UNDER
+    assert (result.line, result.moved_from) == (5, "a.md:2")
+    again = await tools.fork_move_task_impl("abc123", "a.md", heading="Now")
+    assert again.changed is False and read(vault, "a.md").endswith(UNDER)
+
+
+async def test_a_move_without_a_final_terminator_keeps_the_note_without_one(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] stay\n- [ ] go 🆔 abc123\n    - its note")
+    note(vault, "b.md", "- [ ] there")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert not result.error, result
+    assert read(vault, "a.md") == "- [ ] stay"
+    assert read(vault, "b.md") == "- [ ] there\n- [ ] go 🆔 abc123\n    - its note\n"
+
+
+async def test_a_block_id_under_the_task_the_destination_has_is_refused(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", UNDER)
+    note(vault, "b.md", "- [ ] other ^sub111\n")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert code(result) == "content_unsafe" and "^sub111" in result.error
+    assert read(vault, "a.md") == UNDER and read(vault, "b.md") == "- [ ] other ^sub111\n"
+
+
+async def test_lines_under_the_task_read_differently_at_the_destination_are_refused(ids_on_disk):
+    vault = ids_on_disk
+    text = "- [ ] go 🆔 abc123\n    - [ ] #task sub\n"
+    note(vault, "a.md", text)
+    # Inside an HTML block at the destination, the subtask would turn into a problem line.
+    note(vault, "b.md", "<div>\n")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert code(result) in ("content_unsafe", "invalid_argument"), result
+    assert read(vault, "a.md") == text and read(vault, "b.md") == "<div>\n"
+
+
+async def test_a_stopped_move_with_lines_under_the_task_is_finished_by_a_second_call(ids_on_disk, monkeypatch):
+    vault = ids_on_disk
+    note(vault, "a.md", UNDER + "- [ ] stay\n")
+    note(vault, "b.md", "")
+    real = tools._publish_task_text
+    calls = []
+
+    async def second_fails(uid, target, path, new_text, existing):
+        calls.append(path)
+        if len(calls) == 2:
+            return tools._body_refusal("the disk was full.", "io_failure"), new_text, 0
+        return await real(uid, target, path, new_text, existing)
+
+    monkeypatch.setattr(tools, "_publish_task_text", second_fails)
+    assert code(await tools.fork_move_task_impl("abc123", "b.md")) == "partial_completion"
+    assert read(vault, "b.md") == UNDER
+    monkeypatch.setattr(tools, "_publish_task_text", real)
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert not result.error, result
+    assert read(vault, "a.md") == "- [ ] stay\n" and read(vault, "b.md") == UNDER
+    # A destination copy without the lines under it is not what this move writes: neither is chosen.
+    note(vault, "a.md", UNDER)
+    note(vault, "b.md", UNDER.split("\n", 1)[0] + "\n")
+    assert code(await tools.fork_move_task_impl("abc123", "b.md")) == "task_id_ambiguous"
 
 
 async def test_a_second_call_finishes_a_move_stopped_between_its_writes(ids_on_disk, monkeypatch):
