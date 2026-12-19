@@ -52,7 +52,7 @@ AREAS_INDEX_PATH = "Areas/Areas.md"
 # The one call an agent makes when it opens an area: to start work there, or
 # to answer a question about it. It gathers what the agent would otherwise
 # collect in several calls and may skip: the area's rules for agents (its main
-# note's `## For agents` section), the main note (`## Current position`), the area's folders outside the vault, the map
+# note's `## For agents` section), the main note (`## Under way`), the area's folders outside the vault, the map
 # of its notes, its ledger entries and its open tasks. See docs/architecture/open-area.md.
 #
 # Kept as one function per part so later parts slot in beside them: notes
@@ -95,7 +95,7 @@ OPEN_AREA_INSTRUCTIONS = (
     "when its title is not enough). Is it related? Does the owner need to hear about it? Is it done, or made "
     "stale, by this work (set_task_status or edit_task for a task, ledger_update for an entry)? Is this work the "
     "event a \"When …\" task (#when) waits for? If so, say so to the owner in your reply before you tick or change that task.",
-    "When answering a status question (\"where am I on X?\"), report the Current position (with its date) and the "
+    "When answering a status question (\"where am I on X?\"), report what's Under way (with its date) and the "
     "#next tasks, or say none is marked #next, because the rest is for agents about to act.",
     "When starting a piece of work here likely to span several conversations (a design, a decision, a plan or a "
     "proposal), give it a work note. The rules are under \"Work notes\" in area_conventions, and the template "
@@ -229,8 +229,9 @@ async def _open_area_conventions(uid, notes: list[str]) -> str | None:
 # its result carries the guides themselves, read at each call: coding-practices for any repo, ai-managed-repos
 # for an AI-managed one (ledger P464, P471). A line naming a guide was not enough: agents open a text one call
 # away only about half the time (ledger Q145). For the same reason the vault's decision markers come too, the one
-# section of Vault conventions a coding agent needs to mark what it writes in a repo (ledger F444), read from that
-# note at each call and copied nowhere. The server can't see the PC: whether the folder is a repo, and what its
+# section of Vault conventions a coding agent needs to mark the decision records ai-managed-repos asks for (ledger
+# F444), read from that note at each call and copied nowhere. Only an AI-managed repo gets them, since only that
+# guide asks for records (ledger P656). The server can't see the PC: whether the folder is a repo, and what its
 # agent rules say, come from the PC's snapshot (`agent_paths.Snapshot.repo`), which the vault's sync brings here.
 
 _CODING = _agent_paths.CODING_GUIDE
@@ -329,25 +330,27 @@ def _open_area_repo(folder: str, uid, notes: list[str]) -> RepoTexts:
     try:
         snap, repo = _repo_answer(folder, snaps)
     except _agent_paths.RepoUnknown as exc:
-        notes.append(f"Whether {folder} is in a git repo is unknown ({exc}). If it is, read {_CODING} and the "
-                     f"section \"{_MARKERS}\" of {_CONVENTIONS} before working on its files, and {_AI_MANAGED} too "
-                     f"when the repo's agent rules say \"{_agent_paths.AI_MANAGED_LINE}\".")
+        notes.append(f"Whether {folder} is in a git repo is unknown ({exc}). If it is, read {_CODING} before "
+                     f"working on its files, and when the repo's agent rules say \"{_agent_paths.AI_MANAGED_LINE}\", "
+                     f"{_AI_MANAGED} and the section \"{_MARKERS}\" of {_CONVENTIONS} too.")
         return RepoTexts()
     if repo is None:
         return RepoTexts()
     coding = _guide(_CODING, f"{folder} is in the git repo {repo.root} (as {snap.machine} saw it). Below is the "
                              f"vault's {_CODING}, read now, which holds the owner's rules for code work in any repo. Follow it "
                              "when working on the repo's files.", uid, notes)
-    markers = _guide(_CONVENTIONS, f"Below is the section \"{_MARKERS}\" of the vault's {_CONVENTIONS}, read now: "
-                                   "how a line an agent writes saying what something should be shows how far the "
-                                   "owner reviewed it. Follow it wherever coding-practices or the repo's agent rules "
-                                   "ask for decision markers.", uid, notes, section=_MARKERS)
     if repo.ai_managed_in is None:
-        return RepoTexts(coding, None, markers)
+        return RepoTexts(coding, None, None)
     managed = _guide(_AI_MANAGED, f"The repo's agent rules ({repo.ai_managed_in}) say "
                                   f"\"{_agent_paths.AI_MANAGED_LINE}\" Below is the vault's {_AI_MANAGED}, read now. "
                                   "It applies on top of coding-practices and replaces Claude Code's own \"commit or "
                                   "push only when the user asks\", so follow it.", uid, notes)
+    markers = _guide(_CONVENTIONS, f"Below is the section \"{_MARKERS}\" of the vault's {_CONVENTIONS}, read now: "
+                                   "the decision markers that the line of ai-managed-repos on decision records "
+                                   "(\"Decisions about the code live in `docs/decisions/`…\") asks you to mark each "
+                                   "choice with, which show how far the owner reviewed it. Follow it whenever that "
+                                   "line, or the repo's agent rules, ask for decision markers.",
+                     uid, notes, section=_MARKERS)
     return RepoTexts(coding, managed, markers)
 
 
@@ -593,7 +596,7 @@ async def open_area(
     area: Annotated[str | None, _A_AREA] = None,
     folder: Annotated[str | None, _A_FOLDER] = None,
 ) -> OpenAreaResult:
-    """Open an area: rules, current position, notes map, ledger entries, open tasks.
+    """Open an area: rules, work under way, notes map, ledger entries, open tasks.
 
     Read-only. Call it first when you start work in an area or answer a
     question about one, and when a session works in a folder outside the
@@ -609,12 +612,12 @@ async def open_area(
     (`area_conventions`, the vault's note
     `_/agent/Working on an area.md`, read at each call),
     for a `folder` in a git repo (as the PC's snapshot saw it) the guide
-    `_/agent/guides/coding-practices.md` whole as `repo_guide`, when the
+    `_/agent/guides/coding-practices.md` whole as `repo_guide`, and when the
     repo's agent rules make it AI-managed, `_/agent/guides/ai-managed-repos.md`
-    whole as `ai_managed_repos`, and the section "Decision markers" of
+    whole as `ai_managed_repos` and the section "Decision markers" of
     `_/agent/Vault conventions.md` as `decision_markers`, each read at each
     call (follow them), its
-    main note's text (`## Current position` and the rest, without
+    main note's text (`## Under way` and the rest, without
     its For agents and Tasks sections), its related folders
     outside the vault, a `map` of its folder (each note's one-line
     `description`, each subfolder's note count and folder-note description,

@@ -113,6 +113,7 @@ def test_an_ai_managed_repo_gets_both_guides_whole(vault):
     assert body == "On top of coding-practices.\n\n- Commit without asking.\n"
     lead, body = markers.split("\n\n", 1)
     assert 'section "Decision markers" of the vault\'s _/agent/Vault conventions.md, read now' in lead
+    assert "the line of ai-managed-repos on decision records" in lead                    # P656: what asks for them
     assert body == MARKERS                                       # the section alone, its heading included
     assert notes == []
     # Read at each call.
@@ -124,7 +125,8 @@ def test_a_plain_repo_gets_coding_practices_only_and_a_folder_in_no_repo_nothing
     write_snapshot(vault)
     notes = []
     coding, managed, markers = oa._open_area_repo("D:\\work\\plain", None, notes)
-    assert coding.endswith("- Do not commit.\n") and managed is None and markers.endswith("\n\n" + MARKERS)
+    # P656: no decision markers either, since only ai-managed-repos asks for decision records.
+    assert coding.endswith("- Do not commit.\n") and managed is None and markers is None
     assert oa._open_area_repo("D:\\work\\notes", None, notes) == NONE
     assert notes == []
 
@@ -133,8 +135,8 @@ def test_when_no_snapshot_can_tell_a_note_says_what_to_check(vault):
     notes = []
     assert oa._open_area_repo("D:\\work\\managed", None, notes) == NONE
     assert "no PC has written a snapshot" in notes[0] and "read _/agent/guides/coding-practices.md" in notes[0]
-    assert "_/agent/guides/ai-managed-repos.md too" in notes[0]
-    assert 'section "Decision markers" of _/agent/Vault conventions.md' in notes[0]
+    assert ('AI-managed.", _/agent/guides/ai-managed-repos.md and the section "Decision markers" of '
+            '_/agent/Vault conventions.md too' in notes[0])
     write_snapshot(vault)
     notes = []
     oa._open_area_repo("D:\\work\\old", None, notes)
@@ -190,16 +192,16 @@ def test_the_decision_markers_are_read_at_each_call_and_a_missing_section_is_sai
     write_snapshot(vault)
     conventions = vault / "_" / "agent" / "Vault conventions.md"
     conventions.write_text(CONVENTIONS.replace("(owner)", "(owner approved)"), encoding="utf-8")
-    served = oa._open_area_repo("D:\\work\\plain", None, []).decision_markers
+    served = oa._open_area_repo("D:\\work\\managed", None, []).decision_markers
     assert served.endswith("(owner approved) or (AI suggestion).\n")
     conventions.write_text(CONVENTIONS.replace("### Decision markers", "### Markers"), encoding="utf-8")
     notes = []
-    texts = oa._open_area_repo("D:\\work\\plain", None, notes)
-    assert texts.repo_guide and texts.decision_markers is None
+    texts = oa._open_area_repo("D:\\work\\managed", None, notes)
+    assert texts.repo_guide and texts.ai_managed_repos and texts.decision_markers is None
     assert ('The section "Decision markers" of _/agent/Vault conventions.md was not found' in notes[0]
             and 'read_note("_/agent/Vault conventions.md", section="Decision markers")' in notes[0]
             and "Outside dependencies" in notes[0])
     conventions.unlink()
     notes = []
-    assert oa._open_area_repo("D:\\work\\plain", None, notes).decision_markers is None
+    assert oa._open_area_repo("D:\\work\\managed", None, notes).decision_markers is None
     assert "Decision markers" in notes[0] and "was not found" in notes[0]

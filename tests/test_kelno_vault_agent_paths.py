@@ -851,6 +851,13 @@ def test_open_area_in_a_git_repo_serves_coding_practices_and_for_an_ai_managed_o
     markers = drawn(PathStart(typical=2))[markers_id]
     assert markers.arrives.startswith("served by open_area on Repo (decision_markers)") and markers.stage == ap.WORK
     assert markers.text == "### Decision markers\n\n- (owner) or (AI suggestion).\n"
+    # P656: a repo that isn't AI-managed gets coding-practices only, so no markers piece and no broken pointer.
+    plain_files = {**snap["files"], "file:D:/work/repo/CLAUDE.md": {"text": "Repo rules.\n"}}
+    (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps({**snap, "files": plain_files}),
+                                                         encoding="utf-8")
+    plain_repo = path(PathStart(typical=2))
+    assert "note:_/agent/guides/coding-practices.md" in ids(plain_repo) and markers_id not in ids(plain_repo)
+    (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps(snap), encoding="utf-8")
 
     (vault / managed_guide).unlink()   # the guide moved: a broken pointer, not a silent gap
     broken = path(PathStart(typical=2))

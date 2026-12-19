@@ -1,7 +1,7 @@
 """`open_area`'s structured result.
 
 Fields come in the order an agent needs them: which area, what it is for and
-whether it is worked as a code project, its rules for agents, the vault's conventions for working on any area, its main note (its `## Current position`),
+whether it is worked as a code project, its rules for agents, the vault's conventions for working on any area, its main note (its `## Under way`),
 where else it lives, the map of its folder, then its ledger entries and its open tasks, and last
 the two lines saying what to do with all of it.
 """
@@ -72,7 +72,7 @@ class OpenAreaResult(_OmitNone):
     #: The repo's agent rules say "This repository is AI-managed.": a line saying so,
     #: then the guide `_/agent/guides/ai-managed-repos.md` whole, read at each call. Absent otherwise.
     ai_managed_repos: str | None = None
-    #: `folder=` in a git repo: a line saying what it is, then the section "Decision markers" of the vault's
+    #: `folder=` in an AI-managed repo: a line saying what it is, then the section "Decision markers" of the vault's
     #: `_/agent/Vault conventions.md`, heading included, read at each call. Absent otherwise.
     decision_markers: str | None = None
     #: The main note's text without its frontmatter, its `## For agents`

@@ -65,9 +65,8 @@ CODING_GUIDE = "_/agent/guides/coding-practices.md"
 #: The guide `open_area` serves whole for an AI-managed repo, beside `CODING_GUIDE` (ledger P464, P471); its path
 #: is an outside dependency in the vault (`_/Outside dependencies.md`), like `AREA_CONVENTIONS_NOTE`'s.
 AI_MANAGED_GUIDE = "_/agent/guides/ai-managed-repos.md"
-#: The section of `CONVENTIONS_NOTE` `open_area` serves for a folder in a git repo, as `decision_markers`, so a
-#: coding agent marks what it writes about what something should be without having read the vault guide (ledger
-#: F444); the context-keep hook gives back the same section after a compaction (its `OPEN_AREA_SERVED`).
+#: The section of `CONVENTIONS_NOTE` `open_area` serves for a folder in an AI-managed repo, as `decision_markers`, so a
+#: coding agent marks its decision records without having read the vault guide (ledger F444, P656); the context-keep hook gives back the same section after a compaction (its `OPEN_AREA_SERVED`).
 DECISION_MARKERS_SECTION = "Decision markers"
 #: The line a repo's own agent rules carry when the owner made it AI-managed (that guide says so).
 AI_MANAGED_LINE = "This repository is AI-managed."
@@ -1396,8 +1395,8 @@ class PathBuilder:
 
     def load_work_repo(self, how: str) -> None:
         """What `open_area(folder=…)` serves when the folder is in a git repo, each read from the vault:
-        coding-practices whole as `repo_guide`, for an AI-managed repo `AI_MANAGED_GUIDE` whole as
-        `ai_managed_repos`, and the section `DECISION_MARKERS_SECTION` of `CONVENTIONS_NOTE` as `decision_markers`."""
+        coding-practices whole as `repo_guide`, and for an AI-managed repo `AI_MANAGED_GUIDE` whole as
+        `ai_managed_repos` and the section `DECISION_MARKERS_SECTION` of `CONVENTIONS_NOTE` as `decision_markers`."""
         if self.snap is None:
             return  # said once already: no PC has written a snapshot
         try:
@@ -1416,6 +1415,8 @@ class PathBuilder:
                 self.push(Piece(f"note:{note}", WORK, f"{how} ({field_name})", self.v.where(note), text))
             else:
                 self.broken.append({"from": f"tool:{SERVER}:open_area", "target": note, "via": f"{field_name}: {why}"})
+        if not repo.ai_managed_in:
+            return
         markers = heading_section(self.v.text(CONVENTIONS_NOTE) or "", DECISION_MARKERS_SECTION)
         place = f"{CONVENTIONS_NOTE}#{DECISION_MARKERS_SECTION}"
         if markers:
@@ -1423,7 +1424,7 @@ class PathBuilder:
                             markers))
         else:
             self.broken.append({"from": f"tool:{SERVER}:open_area", "target": place,
-                                "via": f"decision_markers: {repo.root} is a git repo"})
+                                "via": f"decision_markers: {repo.ai_managed_in} says {AI_MANAGED_LINE!r}"})
 
     def load_tools(self, server: str) -> None:
         if server != SERVER:

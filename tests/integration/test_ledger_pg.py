@@ -1277,7 +1277,7 @@ async def test_open_area_gathers_the_note_folders_entries_and_tasks(sessionmaker
     hidden = next(t for t in result.tasks if t.ref.startswith("Secret"))
     assert hidden.text is None and hidden.status == "TODO"
     assert len(result.instructions) == 4 and "#when" in result.instructions[0]
-    assert "Current position" in result.instructions[1]
+    assert "Under way" in result.instructions[1]
     assert "_/agent/templates/Work note.md" in result.instructions[2]
     assert '"Work notes" in area_conventions' in result.instructions[2]
     # Opening an area may come before get_vault_guide (the vault's session-start hook calls it first): the result
@@ -1430,7 +1430,7 @@ async def test_open_area_on_a_git_repo_serves_coding_practices_and_on_an_ai_mana
     write("Repo rules.\n")
     plain = await open_area_impl(folder="D:\\work\\home-repo")
     assert plain.repo_guide.endswith("\n\nCode.\n") and plain.ai_managed_repos is None
-    assert plain.decision_markers.endswith("- Marked.\n")
+    assert plain.decision_markers is None   # P656: only ai-managed-repos asks for decision records
     by_name = await open_area_impl(area="home")   # opened by name: no folder, so nothing about a repo
     assert by_name.repo_guide is None and by_name.ai_managed_repos is None and by_name.decision_markers is None
 
