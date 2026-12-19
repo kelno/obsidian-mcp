@@ -11701,7 +11701,7 @@ async def fork_move_task_impl(
         if tag is not None:
             notes.append(f"The task now carries #{tag}, the tag of the area whose folder it moved into.")
         if len(block) > 1:
-            notes.append(_moved_under_note(len(block) - 1))
+            notes.append(_moved_under_note(block[1:], src_rel))
         if moved.block_link:
             # With `TASKS_BLOCK_ID` every task has a block id and few have a link to it, so the note comes only
             # when the index knows one, or could not be asked.
@@ -11739,8 +11739,17 @@ def _refuse_block_id_clash(block: list[str], text_: str, note: str, which: str) 
             "and a note never gets two. Nothing was written."))
 
 
-def _moved_under_note(count: int) -> str:
-    return f"The {count} line{'s' if count > 1 else ''} indented under the task moved with it, unchanged."
+def _moved_under_note(under: list[str], src_rel: str | None = None) -> str:
+    """Say how many lines under the task moved, and, for a move to another note, the block ids among them, since a
+    link naming the old note no longer reaches them (the task's own block id has its own note)."""
+    count = len(under)
+    note = f"The {count} line{'s' if count > 1 else ''} indented under the task moved with it, unchanged."
+    ids = sorted(_task_ops.note_block_ids("\n".join(under)))
+    if src_rel is not None and ids:
+        note += (f" Among them, the block id{'s' if len(ids) > 1 else ''} {', '.join('^' + i for i in ids)} moved "
+                 f"too, so a link made before the move still names {src_rel} and no longer reaches "
+                 f"{'them' if len(ids) > 1 else 'it'}: find those links with get_backlinks on {src_rel}.")
+    return note
 
 
 async def _move_within(uid, target, path: str, existing: bytes, text_: str, found, heading,
@@ -11794,7 +11803,7 @@ async def _move_within(uid, target, path: str, existing: bytes, text_: str, foun
                                  task_settings=task_settings, registry=registry, changed=True,
                                  moved_from=f"{target.rel}:{line}")
     if len(block) > 1:
-        later.insert(0, _moved_under_note(len(block) - 1))
+        later.insert(0, _moved_under_note(block[1:]))
     if tag is not None:
         later.insert(0, f"The task now carries #{tag}, the tag of the area whose folder it is in.")
     return _with_notes(result, later)

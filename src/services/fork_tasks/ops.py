@@ -954,6 +954,11 @@ def task_block_end(lines: list[tuple[str, str]], index: int, path: str) -> int:
 
     contents = [c for c, _ in lines]
     end = continuation_block(contents, index)
+    # Upstream counts any deeper quote as belonging, but an unindented `>` ends a list item in CommonMark, so a
+    # callout after the task is not under it.
+    end = next((j for j in range(index + 1, end) if contents[j].startswith(">")), end)
+    while end > index + 1 and not contents[end - 1].strip():
+        end -= 1
     for j in range(index + 1, end):
         stripped = contents[j].lstrip(" \t")
         if stripped.startswith(">"):
@@ -965,7 +970,22 @@ def task_block_end(lines: list[tuple[str, str]], index: int, path: str) -> int:
         raise TaskOpError("invalid_argument", (
             f"line {j + 1} of {path}, under the task, {why}, which move_task does not move, so tell the owner, who "
             "can move the task in Obsidian. Nothing was written."))
+    if unpaired := _unpaired_marker(contents[index + 1:end]):
+        raise TaskOpError("invalid_argument", (
+            f"the lines under the task in {path} hold an unpaired {unpaired}, so moving them would change what "
+            "Obsidian hides or reads as math in both notes. Tell the owner, who can move the task in Obsidian. "
+            "Nothing was written."))
     return end
+
+
+def _unpaired_marker(lines: list[str]) -> str | None:
+    """`%%` or `$$` when `lines` open an Obsidian comment or math block they don't close, which would swallow the
+    lines after them wherever they are written (read as `scan_note` reads them)."""
+    if sum(_toggles_comment(line) for line in lines) % 2:
+        return "`%%` (an Obsidian comment)"
+    if sum(1 for line in lines if (st := line.strip(" \t")).startswith("$$") and st.count("$$") % 2) % 2:
+        return "`$$` (a math block)"
+    return None
 
 
 def detail_lines(details: list[str] | None) -> list[str]:
@@ -992,10 +1012,10 @@ def verify_detail_lines(new_text: str, first: int, count: int, path: str) -> Non
             f"the detail on line {rows[0].line_number} would be read as a task or a near miss "
             f"({rows[0].reason or rows[0].kind}), so write it as a task of its own with create_task, or reword it. "
             "Nothing was written."))
-    if sum(_toggles_comment(c) for c, _ in split_lines(new_text)[first - 1:first - 1 + count]) % 2:
+    if unpaired := _unpaired_marker([c for c, _ in split_lines(new_text)[first - 1:first - 1 + count]]):
         raise TaskOpError("invalid_argument", (
-            "the details hold an unpaired `%%`, which opens an Obsidian comment that hides the rest of the note. "
-            "Nothing was written."))
+            f"the details hold an unpaired {unpaired}, which would swallow the rest of the note. Nothing was "
+            "written."))
 
 
 def verify_moved_lines(old_text: str, old_first: int, new_text: str, new_first: int, count: int,

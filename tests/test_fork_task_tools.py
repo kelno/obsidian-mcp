@@ -1809,6 +1809,9 @@ async def test_moving_out_of_the_inbox_gives_no_reminder(kelno_vault, ids_on_dis
     ("> - [ ] go 🆔 abc123\n", tools._MOVE_NESTED),
     ("- [ ] go 🆔 abc123\n    > quoted\n", "is a quote line"),
     ("- [ ] go 🆔 abc123\n    ```\n    code\n    ```\n", "opens or closes a code fence"),
+    # Review, 2026-12-19: an unpaired `%%` or `$$` would hide or swallow the lines after it in both notes.
+    ("- [ ] go 🆔 abc123\n    %% open\n\nshown later\n%%\nplain after\n", "unpaired `%%`"),
+    ("- [ ] go 🆔 abc123\n    $$\nx\n$$\n", "unpaired `$$`"),
 ])
 async def test_only_a_top_level_task_moves_and_not_with_a_quote_or_fence_under_it(ids_on_disk, text, expected):
     vault = ids_on_disk
@@ -1839,7 +1842,29 @@ async def test_a_move_carries_the_lines_indented_under_the_task(ids_on_disk):
     assert read(vault, "a.md") == "# A\n- [ ] keep\n\n- [ ] stay\n"
     assert read(vault, "b.md") == "## Tasks\n- [ ] there\n" + UNDER + "\n## Done\n"
     assert (result.line, result.moved_from) == (3, "a.md:3")
-    assert "The 6 lines indented under the task moved with it, unchanged." in result.notes
+    assert any(n.startswith("The 6 lines indented under the task moved with it, unchanged. Among them, the block "
+                            "id ^sub111") for n in result.notes)
+
+
+async def test_a_callout_after_the_task_is_not_under_it(ids_on_disk):
+    """An unindented `>` ends the task's list item, even after blank lines (review, 2026-12-19)."""
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n    - its note\n\n> [!note] A callout\n> text\n")
+    note(vault, "b.md", "")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert not result.error, result
+    assert read(vault, "b.md") == "- [ ] go 🆔 abc123\n    - its note\n"
+    assert read(vault, "a.md") == "\n> [!note] A callout\n> text\n"
+
+
+async def test_block_ids_under_a_task_moved_to_another_note_are_named(ids_on_disk):
+    vault = ids_on_disk
+    note(vault, "a.md", "- [ ] go 🆔 abc123\n    - a detail ^det1\n")
+    note(vault, "b.md", "")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert not result.error, result
+    moved = next(n for n in result.notes if n.startswith("The 1 line"))
+    assert "^det1" in moved and "get_backlinks on a.md" in moved
 
 
 async def test_a_move_ends_the_block_at_the_next_line_not_indented(ids_on_disk):
