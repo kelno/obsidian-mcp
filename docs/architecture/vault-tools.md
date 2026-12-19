@@ -1562,7 +1562,11 @@ the pinned wheel — `mcp/server/fastmcp/utilities/func_metadata.py`):
    by that rule, since it has many more, `read_notes`, the task and ledger
    tools and the plugins' among them, and a plugin's register only when it is
    loaded). `LINE_SAFE_JSON_TEXT_TOOLS` is the set installed. The string
-   tools' text is prose and is left alone. It is installed
+   tools' text is prose and is left alone. The page budgets measured on the
+   unescaped JSON (`agent_path`'s `PAGE_CHARS`, `open_area`'s cap, `read_result`'s
+   `_view_cost`) don't count the escape's growth, six characters for one, an
+   accepted limitation, since the escaped characters are rare in notes (a note
+   would need thousands to push a page past the client's cap). It is installed
    unconditionally, not tied to `MCP_REJECT_UNKNOWN_ARGUMENTS`, and
    `_response_size` measures the escaped text. A note whose content really
    holds U+2028 now shows `\u2028` in the text block, with the same decoded

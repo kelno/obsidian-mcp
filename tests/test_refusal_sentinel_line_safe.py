@@ -276,6 +276,20 @@ async def test_content_with_line_separators_keeps_its_value(vault_root, usage, i
     assert invocations
 
 
+async def test_a_fork_tool_text_block_is_line_safe_too(vault_root, usage, invocations):
+    # The fork's rule reaches tools upstream does not have: read_notes here.
+    (vault_root / "a\u2028b.md").write_text("one\u2029two\n", encoding="utf-8")
+    async with h.running_client(mcp, vault_root) as client:
+        message = await _call(client, "read_notes", {"paths": ["a\u2028b.md"]})
+    result = message["result"]
+    text, structured = result["content"][0]["text"], result["structuredContent"]
+    assert "\u2028" not in text and "\u2029" not in text
+    assert "\\u2028" in text and "\\u2029" in text
+    assert json.loads(text) == structured
+    assert structured["notes"][0]["content"] == "one\u2029two\n"
+    assert invocations == ["ReadNotesResult"]
+
+
 async def test_logged_size_matches_the_text_the_client_receives(vault_root, usage, invocations):
     (vault_root / "n.md").write_text("a\u2028b\u2028c\n", encoding="utf-8")
     text, _ = await _read(vault_root, {"path": "n.md"})
@@ -347,10 +361,15 @@ def test_the_installed_set_is_every_model_valued_json_text_tool():
         if t.fn_metadata.output_model is not None and not t.fn_metadata.wrap_output
     }
     # The fork selects them by rule rather than upstream's `{"read_note"}`
-    # (server._is_json_text_tool): read_notes, the task and ledger tools,
-    # index_status, fetch_page and the loaded plugins' tools join it.
-    assert LINE_SAFE_JSON_TEXT_TOOLS == model_valued
-    assert {"read_note", "read_notes", "create_task", "ledger_get"} <= model_valued
+    # (server._is_json_text_tool), so the loaded plugins' tools join it too.
+    # The literal still pins the core's (plugins are off here): a new
+    # model-valued tool fails this test until it is added on purpose.
+    assert LINE_SAFE_JSON_TEXT_TOOLS == model_valued == {
+        "read_note", "read_notes", "fetch_page", "index_status",
+        "create_task", "edit_task", "list_tasks", "move_task", "set_task_status",
+        "ledger_add", "ledger_digest", "ledger_digest_edit", "ledger_get",
+        "ledger_search", "ledger_topic_edit", "ledger_topics", "ledger_update",
+    }
     for tool in mcp._tool_manager.list_tools():
         is_hooked = isinstance(tool.fn_metadata, LineSafeJsonTextMetadata)
         assert is_hooked == (tool.name in LINE_SAFE_JSON_TEXT_TOOLS), tool.name
