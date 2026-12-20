@@ -8,9 +8,11 @@ those tasks. Nothing comes back: an event changed on a phone is set back, one
 deleted there comes back, and ticking happens in the vault. See
 docs/architecture/calendar.md, "The task push", and D-128.
 
-Each task is one short event at `CALDAV_TASKS_TIME` on the day it is meant
-for (scheduled, else due, else start), with a reminder at its start; an
-all-day event with a reminder after its start never fired on the owner's
+Each task is one event on the day it is meant for (scheduled, else due, else
+start), with a reminder at its start: a day's tasks take turns from
+`CALDAV_TASKS_TIME`, `CALDAV_TASKS_SPACING_MINUTES` apart and as long, highest
+priority first, so each has its own notification and is big enough to tap.
+An all-day event with a reminder after its start never fired on the owner's
 phone (D-128). With `CALDAV_TASKS_TIME` empty, an all-day event without one. A
 task whose day has passed is shown today, its own day in front of its title,
 so an undone task keeps coming back rather than sinking into the past. A
@@ -56,7 +58,7 @@ MASS_DELETE_PASSES = 3
 #: How often a skip that goes on is logged again.
 SKIP_RELOG_SECONDS = 3600
 _clock = time.monotonic
-#: A timed event's length: short, since it marks a moment for the reminder rather than booking time.
+#: A timed event's length when the tasks are not spaced: short, since it marks a moment for the reminder.
 EVENT_MINUTES = 15
 
 
@@ -80,6 +82,8 @@ class Wanted:
     description: str
     url: str | None
     categories: tuple[str, ...]
+    #: Its turn among its day's tasks, from 0.
+    slot: int = 0
 
     @property
     def uid(self) -> str:
@@ -208,6 +212,7 @@ def wanted(items: list[SourceTask], today: dt.date, global_filter: str,
            url_for: Callable[[SourceTask], str | None]) -> dict[str, Wanted]:
     """The events the vault wants, by key; a key two tasks share goes to the first, by path and line."""
     out: dict[str, Wanted] = {}
+    order: dict[str, tuple] = {}
     for item in sorted(items, key=lambda i: (i.path, i.line_number)):
         day = _day(item.task)
         if day is None:
@@ -232,11 +237,19 @@ def wanted(items: list[SourceTask], today: dt.date, global_filter: str,
         notes.append(f"In {item.path}")
         out[key] = Wanted(key=key, summary=title, day=day, description="\n".join(notes), url=url_for(item),
                           categories=tags)
+        # Highest priority first; then the longest overdue; then as the vault lists them.
+        order[key] = (getattr(item.task, "priority", "3"), _day(item.task), item.path, item.line_number)
+    turns: dict[dt.date, int] = {}
+    for key in sorted(out, key=lambda k: (out[k].day, order[k])):
+        want = out[key]
+        out[key] = dataclasses.replace(want, slot=turns.get(want.day, 0))
+        turns[want.day] = out[key].slot + 1
     return out
 
 
-def render(want: Wanted, at: dt.time | None, tz: dt.tzinfo, now: dt.datetime) -> str:
-    """The event's iCalendar text: at `at` in `tz` with a reminder at its start, else all-day without one."""
+def render(want: Wanted, at: dt.time | None, spacing: int, tz: dt.tzinfo, now: dt.datetime) -> str:
+    """The event's iCalendar text: at `at` in `tz`, plus `spacing` minutes per earlier task that day, with a
+    reminder at its start; else all-day without one. A turn past the day's end stays at its last slot."""
     calendar = icalendar.Calendar()
     calendar.add("prodid", "-//obsidian-mcp//task push//EN")
     calendar.add("version", "2.0")
@@ -248,9 +261,11 @@ def render(want: Wanted, at: dt.time | None, tz: dt.tzinfo, now: dt.datetime) ->
         event.add("dtstart", want.day)
         event.add("dtend", want.day + dt.timedelta(days=1))
     else:
-        start = dt.datetime.combine(want.day, at, tz)
+        length = spacing or EVENT_MINUTES
+        minutes = min(at.hour * 60 + at.minute + want.slot * spacing, 24 * 60 - length)
+        start = dt.datetime.combine(want.day, dt.time(minutes // 60, minutes % 60), tz)
         event.add("dtstart", start)
-        event.add("dtend", start + dt.timedelta(minutes=EVENT_MINUTES))
+        event.add("dtend", start + dt.timedelta(minutes=length))
     event.add("transp", "TRANSPARENT")
     event.add("description", want.description)
     if want.url:
@@ -374,7 +389,7 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
         for key in sorted(gone):
             await _delete(dav, ours[key], report)
         for key, item in sorted(want.items()):
-            text = render(item, at, tz, now)
+            text = render(item, at, cfg.tasks_spacing_minutes, tz, now)
             existing = ours.get(key)
             try:
                 if existing is None:
@@ -494,9 +509,9 @@ async def push_loop(cfg: config.CalDavSettings,
     """
     state = PushState()
     done = 0
-    logger.info("caldav task push: on, into %r every %d s at %s, leaving out tasks tagged %s", cfg.tasks_calendar,
-                cfg.tasks_interval_seconds, cfg.tasks_time or "no time (all-day)",
-                ", ".join(cfg.tasks_exclude_tags) or "nothing")
+    logger.info("caldav task push: on, into %r every %d s from %s, %d min apart, leaving out tasks tagged %s",
+                cfg.tasks_calendar, cfg.tasks_interval_seconds, cfg.tasks_time or "no time (all-day)",
+                cfg.tasks_spacing_minutes, ", ".join(cfg.tasks_exclude_tags) or "nothing")
     while passes is None or done < passes:
         done += 1
         report = PassReport()

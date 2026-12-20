@@ -939,9 +939,10 @@ serves the deployment, so the tools refuse in multi-user mode. A missing setting
 
 **The task push** (off unless `CALDAV_TASKS_CALENDAR` is set): every few
 minutes the server puts the vault's open tasks that carry a date (start,
-scheduled or due) into a calendar of their own, one way. Each task is a
-short event at `CALDAV_TASKS_TIME` on its scheduled date (else due, else
-start), with a reminder at its start; a task whose day has passed shows today,
+scheduled or due) into a calendar of their own, one way. Each task is an
+event on its scheduled date (else due, else start), with a reminder at its
+start; a day's tasks take turns from `CALDAV_TASKS_TIME`,
+`CALDAV_TASKS_SPACING_MINUTES` apart, highest priority first; a task whose day has passed shows today,
 its own day in front of its title; a repeating task shows its current
 occurrence only. The vault decides: an event changed or deleted in a calendar
 app is set back at the next pass, and only events the push made are touched,
@@ -2462,7 +2463,8 @@ reason.
 | `CALDAV_TIMEOUT_SECONDS` | `60` | How long one calendar tool call may wait on the CalDAV server, all its requests together (up to 120); room for a new session's logins, which take seconds each on a small Nextcloud |
 | `CALDAV_TASKS_CALENDAR` | empty | The calendar the task push keeps in line with the vault's dated tasks, by name or id; one of its own. Empty: no push |
 | `CALDAV_TASKS_EXCLUDE_TAGS` | empty | Tasks whose tags include any of these are not pushed, as the Tasks plugin's `tags do not include` matches (a substring, so `#agent` also covers `#agents`); comma-separated or a JSON list |
-| `CALDAV_TASKS_TIME` | `09:00` | The time of day (HH:MM, in `CALDAV_TIMEZONE`) of each pushed event, a 15-minute event that reminds at its start. Empty: all-day events without a reminder |
+| `CALDAV_TASKS_TIME` | `09:00` | The time of day (HH:MM, in `CALDAV_TIMEZONE`) of a day's first pushed event; each event reminds at its start. Empty: all-day events without a reminder |
+| `CALDAV_TASKS_SPACING_MINUTES` | `30` | The minutes between a day's pushed events, highest priority first, and their length (0 to 720). 0: all at `CALDAV_TASKS_TIME`, 15 minutes long |
 | `CALDAV_TASKS_INTERVAL_SECONDS` | `300` | How often the task push runs (60 to 86400) |
 | `MAIL_IMAP_HOST` / `MAIL_IMAP_PORT` | unset / `993` | With the `mail` plugin: the IMAP server |
 | `MAIL_SMTP_HOST` / `MAIL_SMTP_PORT` | `MAIL_IMAP_HOST` / `465` | The SMTP server that sends |

@@ -56,8 +56,11 @@ class CalDavSettings(BaseSettings):
     tasks_calendar: str = ""
     #: Tasks carrying any of these tags (`#agent`, say) are not pushed.
     tasks_exclude_tags: Annotated[list[str], NoDecode] = []
-    #: The time of day (HH:MM) of each pushed event, which reminds at its start. Empty: all-day, no reminder.
+    #: The time of day (HH:MM) of a day's first pushed event, each reminding at its start. Empty: all-day,
+    #: no reminder.
     tasks_time: str = "09:00"
+    #: The minutes between a day's pushed events, and their length. 0: all at `tasks_time`, 15 minutes long.
+    tasks_spacing_minutes: int = Field(30, ge=0, le=720)
     #: How often the push runs, in seconds.
     tasks_interval_seconds: int = Field(300, ge=60, le=86400)
 

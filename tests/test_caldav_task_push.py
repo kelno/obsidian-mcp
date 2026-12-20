@@ -1,7 +1,7 @@
 """The `caldav` plugin's task push, against the stand-in Nextcloud.
 
 What matters most: the calendar ends up showing exactly the vault's dated
-tasks, each as a short event at 9:00 with a reminder at its start; an event the
+tasks, each as an event of its own, a day's tasks in turns from 9:00, with a reminder at its start; an event the
 push did not make is never touched; an event changed or deleted on a phone is
 set back; a half-read vault never empties the calendar in one pass; and a
 pass that changes nothing writes nothing.
@@ -99,7 +99,7 @@ def test_a_task_becomes_an_event_at_nine_with_its_reminder_at_the_start(server):
     brussels = caldav_config.zone(caldav_config.CalDavSettings())
     assert event["dtstart"].dt == dt.datetime(2026, 12, 28, 9, 0, tzinfo=brussels)
     assert event["dtstart"].params["TZID"] == "Europe/Brussels"
-    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=task_push.EVENT_MINUTES)
+    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=30)
     assert str(event["uid"]) == "vault-task-draps-lit"
     assert "RRULE" not in event   # the vault writes each next occurrence itself
     assert "Repeats: every 2 weeks" in str(event["description"])
@@ -499,3 +499,39 @@ def test_naming_the_push_calendar_in_caldav_calendars_is_not_reported_missing(se
     settings_env.setenv("CALDAV_CALENDARS", "Patipa,Tâches")
     notes = " ".join(asyncio.run(_view()).notes)
     assert "not found" not in notes and "Left out" in notes
+
+
+# ── A day's tasks in turns (owner, 2026-12-20) ───────────────────────────
+
+
+def starts(fake) -> dict[str, dt.time]:
+    return {k: e["dtstart"].dt.time() for k, e in events(fake).items()}
+
+
+def test_a_days_tasks_take_turns_highest_priority_then_longest_overdue_first(server, settings_env):
+    settings_env.setenv("CALDAV_TASKS_TIME", "04:00")
+    asyncio.run(push([
+        item("- [ ] #task Plain 🆔 plain 📅 2026-12-20", number=1),
+        item("- [ ] #task Urgent ⏫ 🆔 urgent 📅 2026-12-20", number=2),
+        item("- [ ] #task Late 🆔 late 📅 2026-12-10", number=3),
+        item("- [ ] #task Later 🆔 later 📅 2026-12-15", number=4),
+        item("- [ ] #task Tomorrow 🆔 tomorrow 📅 2026-12-21", number=5),
+    ]))
+    assert starts(server) == {"urgent": dt.time(4, 0), "late": dt.time(4, 30), "later": dt.time(5, 0),
+                              "plain": dt.time(5, 30), "tomorrow": dt.time(4, 0)}
+    event = events(server)["late"]
+    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=30)
+
+
+def test_turns_past_the_days_end_stay_on_its_last_slot(server, settings_env):
+    settings_env.setenv("CALDAV_TASKS_TIME", "23:00")
+    asyncio.run(push(many(4)))
+    assert sorted(starts(server).values()) == [dt.time(23, 0), dt.time(23, 30), dt.time(23, 30), dt.time(23, 30)]
+
+
+def test_no_spacing_puts_a_days_tasks_together(server, settings_env):
+    settings_env.setenv("CALDAV_TASKS_SPACING_MINUTES", "0")
+    asyncio.run(push(many(3)))
+    assert set(starts(server).values()) == {dt.time(9, 0)}
+    event = next(iter(events(server).values()))
+    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=task_push.EVENT_MINUTES)
