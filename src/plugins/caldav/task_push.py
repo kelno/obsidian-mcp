@@ -8,8 +8,10 @@ those tasks. Nothing comes back: an event changed on a phone is set back, one
 deleted there comes back, and ticking happens in the vault. See
 docs/architecture/calendar.md, "The task push", and D-128.
 
-Each task is one all-day event on the day it is meant for (scheduled, else
-due, else start), with a reminder at `CALDAV_TASKS_REMINDER` on that day. A
+Each task is one short event at `CALDAV_TASKS_TIME` on the day it is meant
+for (scheduled, else due, else start), with a reminder at its start; an
+all-day event with a reminder after its start never fired on the owner's
+phone (D-128). With `CALDAV_TASKS_TIME` empty, an all-day event without one. A
 task whose day has passed is shown today, its own day in front of its title,
 so an undone task keeps coming back rather than sinking into the past. A
 repeating task is shown once, at its current occurrence: the vault writes each
@@ -48,6 +50,8 @@ SUMMARY_MAX_CHARS = 200
 #: notifications when it comes back.
 MASS_DELETE_FLOOR = 6
 MASS_DELETE_PASSES = 3
+#: A timed event's length: short, since it marks a moment for the reminder rather than booking time.
+EVENT_MINUTES = 15
 
 
 @dataclasses.dataclass(frozen=True)
@@ -101,17 +105,17 @@ class PushSkipped(Exception):
     """A pass that ran no request: the reason, logged when it changes."""
 
 
-def reminder_time(cfg: config.CalDavSettings) -> dt.time | None:
-    """`CALDAV_TASKS_REMINDER` as a time, or None for no reminder.
+def event_time(cfg: config.CalDavSettings) -> dt.time | None:
+    """`CALDAV_TASKS_TIME` as a time, or None for all-day events.
 
     Raises:
         ValueError: not `HH:MM`.
     """
-    text = cfg.tasks_reminder.strip()
+    text = cfg.tasks_time.strip()
     if not text:
         return None
-    if not re.fullmatch(r"[0-2][0-9]:[0-5][0-9]", text):
-        raise ValueError(f"CALDAV_TASKS_REMINDER must be a time of day as HH:MM (got {text!r})")
+    if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", text):
+        raise ValueError(f"CALDAV_TASKS_TIME must be a time of day as HH:MM (got {text!r})")
     return dt.time.fromisoformat(text)
 
 
@@ -179,8 +183,8 @@ def wanted(items: list[SourceTask], today: dt.date, global_filter: str,
     return out
 
 
-def render(want: Wanted, reminder: dt.time | None, now: dt.datetime) -> str:
-    """The event's iCalendar text."""
+def render(want: Wanted, at: dt.time | None, tz: dt.tzinfo, now: dt.datetime) -> str:
+    """The event's iCalendar text: at `at` in `tz` with a reminder at its start, else all-day without one."""
     calendar = icalendar.Calendar()
     calendar.add("prodid", "-//obsidian-mcp//task push//EN")
     calendar.add("version", "2.0")
@@ -188,8 +192,13 @@ def render(want: Wanted, reminder: dt.time | None, now: dt.datetime) -> str:
     event.add("uid", want.uid)
     event.add("dtstamp", now.astimezone(dt.timezone.utc))
     event.add("summary", want.summary)
-    event.add("dtstart", want.day)
-    event.add("dtend", want.day + dt.timedelta(days=1))
+    if at is None:
+        event.add("dtstart", want.day)
+        event.add("dtend", want.day + dt.timedelta(days=1))
+    else:
+        start = dt.datetime.combine(want.day, at, tz)
+        event.add("dtstart", start)
+        event.add("dtend", start + dt.timedelta(minutes=EVENT_MINUTES))
     event.add("transp", "TRANSPARENT")
     event.add("description", want.description)
     if want.url:
@@ -197,13 +206,11 @@ def render(want: Wanted, reminder: dt.time | None, now: dt.datetime) -> str:
     if want.categories:
         event.add("categories", list(want.categories))
     event.add(KEY_PROPERTY, want.key)
-    if reminder is not None:
+    if at is not None:
         alarm = icalendar.Alarm()
         alarm.add("action", "DISPLAY")
         alarm.add("description", want.summary)
-        # After the all-day event's start (its midnight): "on the day, at HH:MM".
-        alarm.add("trigger", dt.timedelta(hours=reminder.hour, minutes=reminder.minute),
-                  parameters={"RELATED": "START"})
+        alarm.add("trigger", dt.timedelta(0), parameters={"RELATED": "START"})
         event.add_component(alarm)
     calendar.add_component(event)
     return ical.serialize(calendar)
@@ -249,7 +256,8 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
     from src.plugins.caldav import tools
 
     now = now or dt.datetime.now(dt.timezone.utc)
-    reminder = reminder_time(cfg)
+    at = event_time(cfg)
+    tz = config.zone(cfg)
     want = wanted(items, today, global_filter, url_for)
     report = PassReport()
     async with client.Client(cfg) as dav:
@@ -296,7 +304,7 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
         for key in sorted(gone):
             await _delete(dav, ours[key], report)
         for key, item in sorted(want.items()):
-            text = render(item, reminder, now)
+            text = render(item, at, tz, now)
             existing = ours.get(key)
             try:
                 if existing is None:

@@ -1,7 +1,7 @@
 """The `caldav` plugin's task push, against the stand-in Nextcloud.
 
 What matters most: the calendar ends up showing exactly the vault's dated
-tasks, each as an all-day event with its reminder on the day; an event the
+tasks, each as a short event at 9:00 with a reminder at its start; an event the
 push did not make is never touched; an event changed or deleted on a phone is
 set back; a half-read vault never empties the calendar in one pass; and a
 pass that changes nothing writes nothing.
@@ -90,19 +90,21 @@ SHEETS = "- [ ] #task Changer les draps du lit #area/chez-moi 🆔 draps-lit �
 # ── What an event holds ──────────────────────────────────────────────────
 
 
-def test_a_task_becomes_an_all_day_event_with_its_reminder_on_the_day(server):
+def test_a_task_becomes_an_event_at_nine_with_its_reminder_at_the_start(server):
     report = asyncio.run(push([item(SHEETS)]))
     assert report.created == 1
     event = events(server)["draps-lit"]
     assert str(event["summary"]) == "Changer les draps du lit"
-    assert event["dtstart"].dt == dt.date(2026, 12, 28)
-    assert event["dtend"].dt == dt.date(2026, 12, 29)
+    brussels = caldav_config.zone(caldav_config.CalDavSettings())
+    assert event["dtstart"].dt == dt.datetime(2026, 12, 28, 9, 0, tzinfo=brussels)
+    assert event["dtstart"].params["TZID"] == "Europe/Brussels"
+    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=task_push.EVENT_MINUTES)
     assert str(event["uid"]) == "vault-task-draps-lit"
     assert "RRULE" not in event   # the vault writes each next occurrence itself
     assert "Repeats: every 2 weeks" in str(event["description"])
     assert "Chez moi.md" in str(event["description"])
     [alarm] = list(event.walk("VALARM"))
-    assert alarm["trigger"].dt == dt.timedelta(hours=9)
+    assert alarm["trigger"].dt == dt.timedelta(0)
     assert alarm["trigger"].params.get("RELATED", "START") == "START"
     assert [str(c) for c in event["categories"].cats] == ["area/chez-moi"]
 
@@ -114,14 +116,14 @@ def test_the_day_is_scheduled_else_due_else_start(server):
         item("- [ ] #task C 🆔 c 🛫 2026-12-21", number=3),
     ]
     asyncio.run(push(items))
-    got = {k: e["dtstart"].dt for k, e in events(server).items()}
+    got = {k: e["dtstart"].dt.date() for k, e in events(server).items()}
     assert got == {"a": dt.date(2026, 12, 22), "b": dt.date(2026, 12, 23), "c": dt.date(2026, 12, 21)}
 
 
 def test_a_task_past_its_day_shows_today_with_its_own_day_in_front(server):
     asyncio.run(push([item("- [ ] #task Pay the road tax #needed 🆔 tax ⏳ 2026-12-18")]))
     event = events(server)["tax"]
-    assert event["dtstart"].dt == TODAY
+    assert event["dtstart"].dt.date() == TODAY
     assert str(event["summary"]) == "[2026-12-18] Pay the road tax"
 
 
@@ -138,14 +140,18 @@ def test_links_read_as_their_text_and_a_long_title_is_cut(server):
     assert long in str(got["long"]["description"])
 
 
-def test_no_reminder_when_the_setting_is_empty(server, settings_env):
-    settings_env.setenv("CALDAV_TASKS_REMINDER", "")
+def test_an_empty_time_gives_all_day_events_without_a_reminder(server, settings_env):
+    settings_env.setenv("CALDAV_TASKS_TIME", "")
     asyncio.run(push([item(SHEETS)]))
-    assert not list(events(server)["draps-lit"].walk("VALARM"))
+    event = events(server)["draps-lit"]
+    assert event["dtstart"].dt == dt.date(2026, 12, 28)
+    assert event["dtend"].dt == dt.date(2026, 12, 29)
+    assert not list(event.walk("VALARM"))
 
 
-def test_a_reminder_that_is_not_a_time_skips_the_pass(server, settings_env):
-    settings_env.setenv("CALDAV_TASKS_REMINDER", "9h")
+@pytest.mark.parametrize("text", ["9h", "24:00", "9:00"])
+def test_a_time_that_is_not_hh_mm_skips_the_pass(server, settings_env, text):
+    settings_env.setenv("CALDAV_TASKS_TIME", text)
     with pytest.raises(ValueError, match="HH:MM"):
         asyncio.run(push([item(SHEETS)]))
     assert not server.objects_in(PUSH_CAL)
@@ -166,12 +172,12 @@ def test_a_ticked_task_goes_and_its_next_occurrence_comes(server):
     asyncio.run(push([item(SHEETS)]))
     # Ticked with the task tools: the id moves to the next occurrence, two weeks on.
     asyncio.run(push([item(SHEETS.replace("2026-12-28", "2027-01-11"))]))
-    assert events(server)["draps-lit"]["dtstart"].dt == dt.date(2027, 1, 11)
+    assert events(server)["draps-lit"]["dtstart"].dt.date() == dt.date(2027, 1, 11)
     # Ticked in Obsidian: the done line keeps the id, and the next occurrence has none.
     asyncio.run(push([item("- [ ] #task Changer les draps du lit #area/chez-moi 🔁 every 2 weeks ⏳ 2027-01-25")]))
     got = events(server)
     assert list(got) != ["draps-lit"] and len(got) == 1
-    assert next(iter(got.values()))["dtstart"].dt == dt.date(2027, 1, 25)
+    assert next(iter(got.values()))["dtstart"].dt.date() == dt.date(2027, 1, 25)
 
 
 def test_an_edited_task_rewrites_its_event(server):
