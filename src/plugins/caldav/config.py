@@ -59,8 +59,10 @@ class CalDavSettings(BaseSettings):
     #: The time of day (HH:MM) of a day's first pushed event, each reminding at its start. Empty: all-day,
     #: no reminder.
     tasks_time: str = "09:00"
-    #: The minutes between a day's pushed events, and their length. 0: all at `tasks_time`, 15 minutes long.
+    #: The minutes between a day's pushed events. 0: all at `tasks_time`.
     tasks_spacing_minutes: int = Field(30, ge=0, le=720)
+    #: How long each pushed event is: a little under the spacing, so the events don't touch on the phone.
+    tasks_length_minutes: int = Field(25, ge=5, le=720)
     #: How often the push runs, in seconds.
     tasks_interval_seconds: int = Field(300, ge=60, le=86400)
 

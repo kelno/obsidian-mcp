@@ -2464,7 +2464,8 @@ reason.
 | `CALDAV_TASKS_CALENDAR` | empty | The calendar the task push keeps in line with the vault's dated tasks, by name or id; one of its own. Empty: no push |
 | `CALDAV_TASKS_EXCLUDE_TAGS` | empty | Tasks whose tags include any of these are not pushed, as the Tasks plugin's `tags do not include` matches (a substring, so `#agent` also covers `#agents`); comma-separated or a JSON list |
 | `CALDAV_TASKS_TIME` | `09:00` | The time of day (HH:MM, in `CALDAV_TIMEZONE`) of a day's first pushed event; each event reminds at its start. Empty: all-day events without a reminder |
-| `CALDAV_TASKS_SPACING_MINUTES` | `30` | The minutes between a day's pushed events, highest priority first, and their length (0 to 720). 0: all at `CALDAV_TASKS_TIME`, 15 minutes long |
+| `CALDAV_TASKS_SPACING_MINUTES` | `30` | The minutes between a day's pushed events, highest priority first (0 to 720). 0: all at `CALDAV_TASKS_TIME` |
+| `CALDAV_TASKS_LENGTH_MINUTES` | `25` | How long each pushed event is (5 to 720); a little under the spacing leaves a gap between them |
 | `CALDAV_TASKS_INTERVAL_SECONDS` | `300` | How often the task push runs (60 to 86400) |
 | `MAIL_IMAP_HOST` / `MAIL_IMAP_PORT` | unset / `993` | With the `mail` plugin: the IMAP server |
 | `MAIL_SMTP_HOST` / `MAIL_SMTP_PORT` | `MAIL_IMAP_HOST` / `465` | The SMTP server that sends |

@@ -99,7 +99,7 @@ def test_a_task_becomes_an_event_at_nine_with_its_reminder_at_the_start(server):
     brussels = caldav_config.zone(caldav_config.CalDavSettings())
     assert event["dtstart"].dt == dt.datetime(2026, 12, 28, 9, 0, tzinfo=brussels)
     assert event["dtstart"].params["TZID"] == "Europe/Brussels"
-    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=30)
+    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=25)
     assert str(event["uid"]) == "vault-task-draps-lit"
     assert "RRULE" not in event   # the vault writes each next occurrence itself
     assert "Repeats: every 2 weeks" in str(event["description"])
@@ -520,13 +520,13 @@ def test_a_days_tasks_take_turns_highest_priority_then_longest_overdue_first(ser
     assert starts(server) == {"urgent": dt.time(4, 0), "late": dt.time(4, 30), "later": dt.time(5, 0),
                               "plain": dt.time(5, 30), "tomorrow": dt.time(4, 0)}
     event = events(server)["late"]
-    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=30)
+    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=25)
 
 
 def test_turns_past_the_days_end_stay_on_its_last_slot(server, settings_env):
     settings_env.setenv("CALDAV_TASKS_TIME", "23:00")
     asyncio.run(push(many(4)))
-    assert sorted(starts(server).values()) == [dt.time(23, 0), dt.time(23, 30), dt.time(23, 30), dt.time(23, 30)]
+    assert sorted(starts(server).values()) == [dt.time(23, 0), dt.time(23, 30), dt.time(23, 35), dt.time(23, 35)]
 
 
 def test_no_spacing_puts_a_days_tasks_together(server, settings_env):
@@ -534,4 +534,4 @@ def test_no_spacing_puts_a_days_tasks_together(server, settings_env):
     asyncio.run(push(many(3)))
     assert set(starts(server).values()) == {dt.time(9, 0)}
     event = next(iter(events(server).values()))
-    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=task_push.EVENT_MINUTES)
+    assert event["dtend"].dt - event["dtstart"].dt == dt.timedelta(minutes=25)

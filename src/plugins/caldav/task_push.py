@@ -10,8 +10,9 @@ docs/architecture/calendar.md, "The task push", and D-128.
 
 Each task is one event on the day it is meant for (scheduled, else due, else
 start), with a reminder at its start: a day's tasks take turns from
-`CALDAV_TASKS_TIME`, `CALDAV_TASKS_SPACING_MINUTES` apart and as long, highest
-priority first, so each has its own notification and is big enough to tap.
+`CALDAV_TASKS_TIME`, `CALDAV_TASKS_SPACING_MINUTES` apart and
+`CALDAV_TASKS_LENGTH_MINUTES` long, highest priority first, so each has its own
+notification and is big enough to tap, with a gap between them.
 An all-day event with a reminder after its start never fired on the owner's
 phone (D-128). With `CALDAV_TASKS_TIME` empty, an all-day event without one. A
 task whose day has passed is shown today, its own day in front of its title,
@@ -58,8 +59,6 @@ MASS_DELETE_PASSES = 3
 #: How often a skip that goes on is logged again.
 SKIP_RELOG_SECONDS = 3600
 _clock = time.monotonic
-#: A timed event's length when the tasks are not spaced: short, since it marks a moment for the reminder.
-EVENT_MINUTES = 15
 
 
 @dataclasses.dataclass(frozen=True)
@@ -247,9 +246,10 @@ def wanted(items: list[SourceTask], today: dt.date, global_filter: str,
     return out
 
 
-def render(want: Wanted, at: dt.time | None, spacing: int, tz: dt.tzinfo, now: dt.datetime) -> str:
+def render(want: Wanted, at: dt.time | None, spacing: int, length: int, tz: dt.tzinfo, now: dt.datetime) -> str:
     """The event's iCalendar text: at `at` in `tz`, plus `spacing` minutes per earlier task that day, with a
-    reminder at its start; else all-day without one. A turn past the day's end stays at its last slot."""
+    reminder at its start, `length` minutes long; else all-day without one. A turn past the day's end stays at
+    its last slot."""
     calendar = icalendar.Calendar()
     calendar.add("prodid", "-//obsidian-mcp//task push//EN")
     calendar.add("version", "2.0")
@@ -261,7 +261,6 @@ def render(want: Wanted, at: dt.time | None, spacing: int, tz: dt.tzinfo, now: d
         event.add("dtstart", want.day)
         event.add("dtend", want.day + dt.timedelta(days=1))
     else:
-        length = spacing or EVENT_MINUTES
         minutes = min(at.hour * 60 + at.minute + want.slot * spacing, 24 * 60 - length)
         start = dt.datetime.combine(want.day, dt.time(minutes // 60, minutes % 60), tz)
         event.add("dtstart", start)
@@ -389,7 +388,7 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
         for key in sorted(gone):
             await _delete(dav, ours[key], report)
         for key, item in sorted(want.items()):
-            text = render(item, at, cfg.tasks_spacing_minutes, tz, now)
+            text = render(item, at, cfg.tasks_spacing_minutes, cfg.tasks_length_minutes, tz, now)
             existing = ours.get(key)
             try:
                 if existing is None:
