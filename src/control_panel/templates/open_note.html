@@ -4,9 +4,10 @@
   route checks `target`'s path against an allowlist; autoescaping covers it
   again. Firefox lets the script close a tab opened from a link clicked in
   another app; a browser that refuses leaves the tab with its fallback link.
-  Firefox's "open this link?" prompt takes the page's focus while it waits and
-  gives it back once answered, so a page without focus waits for it rather
-  than close the tab under the prompt (D-117).
+  The browser's "open this link?" prompt (Firefox's and Chromium's) takes the
+  page's focus while it waits and gives it back once answered, so a page
+  without focus waits for it rather than close the tab under the prompt. So
+  does Obsidian when it comes to the front, so the wait has a limit (D-117).
 -#}
 <!doctype html>
 <meta charset="utf-8">
@@ -16,9 +17,11 @@
 <title>Open in Obsidian</title>
 <p><a href="{{ target }}">Open in Obsidian</a></p>
 <script nonce="{{ nonce }}">
+function closeTab() { window.close(); }
 setTimeout(function () {
-  if (document.hasFocus()) { window.close(); return; }
+  if (document.hasFocus()) { closeTab(); return; }
   // Focus comes back once the prompt is answered or the owner returns from Obsidian, and the second lets the launch go out first.
-  window.addEventListener("focus", function () { setTimeout(function () { window.close(); }, 1000); }, { once: true });
-}, 3000);
+  window.addEventListener("focus", function () { setTimeout(closeTab, 1000); }, { once: true });
+}, 5000);
+setTimeout(closeTab, 30000);
 </script>

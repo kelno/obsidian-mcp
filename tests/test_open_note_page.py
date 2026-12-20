@@ -109,9 +109,9 @@ async def test_the_page_closes_its_tab_with_its_one_allowed_script(client, vault
     nonce = re.search(r"script-src 'nonce-([^']+)'", csp).group(1)
     scripts = re.findall(r"<script([^>]*)>(.*?)</script>", r.text, re.DOTALL)
     assert scripts == [(f' nonce="{nonce}"', scripts[0][1])]
-    assert "window.close()" in scripts[0][1] and "3000" in scripts[0][1]
-    # Firefox's "open this link?" prompt holds the page's focus: the tab waits for it to come back (D-117).
-    assert "document.hasFocus()" in scripts[0][1] and '"focus"' in scripts[0][1]
+    assert "window.close()" in scripts[0][1] and "5000" in scripts[0][1]
+    # The browser's "open this link?" prompt holds the page's focus: the tab waits for it to come back, 30 s at most (D-117).
+    assert "document.hasFocus()" in scripts[0][1] and '"focus"' in scripts[0][1] and "30000" in scripts[0][1]
     assert r.headers["cache-control"] == "no-store" and r.headers["referrer-policy"] == "no-referrer"
 
 
