@@ -48,6 +48,7 @@ def settings_env(monkeypatch):
     monkeypatch.setenv("CALDAV_TASKS_CALENDAR", "Tâches")
     caldav_config.current.cache_clear()
     caldav_client.forget_server_state()
+    monkeypatch.setattr(task_push, "STATUS", task_push.PushStatus())
     yield monkeypatch
     caldav_config.current.cache_clear()
     caldav_client.forget_server_state()
@@ -443,3 +444,58 @@ def test_startup_says_when_the_push_is_off(settings_env, monkeypatch, caplog):
     with caplog.at_level(logging.INFO):
         assert caldav_tools.startup() is None
     assert any("task push: off" in r.getMessage() and "CALDAV_URL" in r.getMessage() for r in caplog.records)
+
+
+# ── Second review (2026-12-20) ───────────────────────────────────────────
+
+
+def test_control_characters_never_reach_the_event(server):
+    asyncio.run(push([item("- [ ] #task ctrl\x07char\x1b and\x7f 🆔 n5 📅 2026-12-23")]))
+    report = asyncio.run(push([item("- [ ] #task ctrl\x07char\x1b and\x7f 🆔 n5 📅 2026-12-23")]))
+    assert not report.changes()
+    assert str(events(server)["n5"]["summary"]) == "ctrl char and"
+
+
+def test_the_pushs_own_deletes_skip_the_trash_bin(server):
+    asyncio.run(push([item(SHEETS)]))
+    asyncio.run(push([]))
+    [delete] = [r for r in server.requests if r.method == "DELETE"]
+    assert delete.headers.get("X-NC-CalDAV-No-Trashbin") == "1"
+
+
+def test_of_two_events_for_one_task_the_one_at_the_pushs_name_stays(server):
+    asyncio.run(push([item(SHEETS)]))
+    [(href, text)] = server.objects_in(PUSH_CAL).items()
+    server.put_object(PUSH_CAL, "aaa-copy.ics", text.replace("UID:vault-task-draps-lit", "UID:phone-copy-1"))
+    asyncio.run(push([item(SHEETS)]))
+    assert list(server.objects_in(PUSH_CAL)) == [href]
+
+
+def test_a_bug_that_goes_on_is_logged_once_an_hour(server, monkeypatch, caplog):
+    monkeypatch.setattr(task_push.asyncio, "sleep", _no_sleep)
+    clock = iter([0.0, 10.0, 20.0])
+    monkeypatch.setattr(task_push, "_clock", lambda: next(clock))
+
+    async def source(_cfg):
+        raise RuntimeError("boom")
+
+    with caplog.at_level(logging.INFO, logger=task_push.__name__):
+        asyncio.run(task_push.push_loop(caldav_config.CalDavSettings(), source, passes=3))
+    assert len([r for r in caplog.records if "the pass failed" in r.getMessage()]) == 1
+    assert "RuntimeError" in task_push.status_text() and "Tell the owner" in task_push.status_text()
+
+
+def test_list_calendars_note_carries_the_pushs_state(server, monkeypatch):
+    assert "has not run yet" in " ".join(asyncio.run(_view()).notes)
+    asyncio.run(task_push.push_loop(caldav_config.CalDavSettings(), _sheets, passes=1))
+    assert "last ran at" in " ".join(asyncio.run(_view()).notes)
+
+
+async def _sheets(_cfg):
+    return [item(SHEETS)], TODAY, "#task"
+
+
+def test_naming_the_push_calendar_in_caldav_calendars_is_not_reported_missing(server, settings_env):
+    settings_env.setenv("CALDAV_CALENDARS", "Patipa,Tâches")
+    notes = " ".join(asyncio.run(_view()).notes)
+    assert "not found" not in notes and "Left out" in notes

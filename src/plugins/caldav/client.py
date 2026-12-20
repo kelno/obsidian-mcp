@@ -424,14 +424,19 @@ class Client:
         await self._request("PUT", href, body=data.encode("utf-8"), headers=headers, ok=(200, 201, 204),
                             what="writing the event", event_write=True)
 
-    async def delete(self, href: str, *, etag: str | None) -> None:
+    async def delete(self, href: str, *, etag: str | None, trash: bool = True) -> None:
         """Delete the object at `href`, only if it is still at version `etag` (when given).
+
+        `trash=False` asks Nextcloud to delete it for good rather than keep it in its trash bin
+        (`X-NC-CalDAV-No-Trashbin`; other servers ignore the header).
 
         Raises:
             CalDavError: as `put`, and `not_found`.
         """
-        await self._request("DELETE", href, headers={"If-Match": etag} if etag else None, ok=(200, 204),
-                            what="deleting the event")
+        headers = {"If-Match": etag} if etag else {}
+        if not trash:
+            headers["X-NC-CalDAV-No-Trashbin"] = "1"
+        await self._request("DELETE", href, headers=headers or None, ok=(200, 204), what="deleting the event")
 
 
 async def _opening(session: _Session, method: str, url: str, body: bytes | None, headers: dict[str, str] | None,

@@ -205,8 +205,11 @@ def _view(found: list[client.CalendarInfo], wanted: list[str], push_calendar: st
         pushed = _matching(events, push_calendar.strip())
         if pushed:
             events = [c for c in events if c not in pushed]
+            wanted = [name for name in wanted if not any(c in pushed for c in _matching(pushed, name))]
+            from src.plugins.caldav import task_push
+
             notes.append(f"Left out because the server keeps it in line with the vault's tasks (read them with "
-                         f"list_tasks): {_names(pushed)}.")
+                         f"list_tasks): {_names(pushed)}. {task_push.status_text()}")
     if task_lists:
         notes.append(f"Left out because they hold only tasks, not events: {_names(task_lists)}.")
     if not wanted:

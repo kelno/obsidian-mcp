@@ -108,6 +108,47 @@ class PushState:
     skip_logged_at: float = 0.0
 
 
+@dataclasses.dataclass
+class PushStatus:
+    """The last pass's outcome, for the calendar tools' note on the push's calendar: the calendar is hidden
+    from agents and the push has no tool, so this is how a push that stands still reaches the owner."""
+
+    ran_at: dt.datetime | None = None
+    failed: int = 0
+    skip: str | None = None
+    skipped_since: dt.datetime | None = None
+
+    def ran(self, failed: int) -> None:
+        self.ran_at, self.failed, self.skip, self.skipped_since = _now(), failed, None, None
+
+    def skipped(self, reason: str) -> None:
+        if self.skip is None:
+            self.skipped_since = _now()
+        self.skip = reason
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+
+
+#: This process's push, if it runs.
+STATUS = PushStatus()
+
+
+def status_text() -> str:
+    """One or two sentences on how the push is doing, for an agent to pass on when it is in trouble."""
+    if STATUS.skip is not None:
+        return (f"Its push has been skipped since {STATUS.skipped_since.isoformat()}: {STATUS.skip}. Tell the owner, "
+                "since tasks ticked or added since then are not on their phone.")
+    if STATUS.ran_at is None:
+        return "Its push has not run yet since the server started."
+    text = f"Its push last ran at {STATUS.ran_at.isoformat()}."
+    if STATUS.failed:
+        text += (f" {STATUS.failed} event{'s' if STATUS.failed > 1 else ''} could not be written then; tell the "
+                 "owner if that stays so.")
+    return text
+
+
 class PushSkipped(Exception):
     """A pass that ran no request: the reason, logged when it changes."""
 
@@ -131,12 +172,14 @@ def event_time(cfg: config.CalDavSettings) -> dt.time | None:
 _WIKILINK = re.compile(r"!?\[\[([^\]|#^]*)(?:[#^][^\]|]*)?(?:\|([^\]]*))?\]\]")
 _MDLINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 #: A tag as Obsidian reads one: not all digits, so "Buy #2 pencils" keeps its "#2".
+#: C0 control characters and DEL: an XML answer cannot carry them, and a server strips them on write.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _HASHTAG = re.compile(r"(?:^|(?<=\s))#(?![0-9]+(?![^\s!@#$%^&*(),.?\":{}|<>]))[^\s!@#$%^&*(),.?\":{}|<>]+")
 
 
 def _plain(description: str, global_filter: str) -> tuple[str, tuple[str, ...]]:
     """The task's text as a reader sees it, without tags, and its tags (without `#`)."""
-    text = _WIKILINK.sub(lambda m: m.group(2) or m.group(1).rsplit("/", 1)[-1], description)
+    text = _WIKILINK.sub(lambda m: m.group(2) or m.group(1).rsplit("/", 1)[-1], _CONTROL.sub(" ", description))
     text = _MDLINK.sub(lambda m: m.group(1), text)
     tags = tuple(dict.fromkeys(t[1:] for t in _HASHTAG.findall(text) if t != global_filter))
     text = _HASHTAG.sub("", text)
@@ -306,8 +349,12 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
             if key is None:
                 continue   # not the push's: left alone
             if key in ours:
-                # Two events for one task (a write retried after a lost answer): the extra one goes.
-                await _delete(dav, obj, report)
+                # Two events for one task (a write retried after a lost answer, a copy an app made): the one
+                # at the push's own name stays, so its UID is never left in the trash for a re-creation to meet.
+                own = client.new_object_name(f"{UID_PREFIX}{key}")
+                keep, extra = (obj, ours[key]) if obj.href.endswith("/" + own) else (ours[key], obj)
+                await _delete(dav, extra, report)
+                ours[key] = keep
                 continue
             ours[key] = obj
 
@@ -353,7 +400,9 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
 
 async def _delete(dav: client.Client, obj: client.CalendarObject, report: PassReport) -> None:
     try:
-        await dav.delete(obj.href, etag=obj.etag)
+        # For good, not into Nextcloud's trash bin: a ticked task would sit there a month, and its UID
+        # there may refuse the event's re-creation when the task is unticked.
+        await dav.delete(obj.href, etag=obj.etag, trash=False)
         report.deleted += 1
     except client.CalDavError as exc:
         if exc.code == "calendar_unavailable":
@@ -412,7 +461,10 @@ async def vault_tasks(cfg: config.CalDavSettings) -> tuple[list[SourceTask], dt.
                 out.append(SourceTask(row.file_path, row.line_number, row.line, task))
         return out
 
-    return await asyncio.to_thread(evaluate), today, gf
+    try:
+        return await asyncio.to_thread(evaluate), today, gf
+    except task_ops.TaskOpError as exc:
+        raise PushSkipped(f"the tasks cannot be read as the Tasks plugin would ({exc})") from exc
 
 
 def _url_for(item: SourceTask) -> str | None:
@@ -422,6 +474,16 @@ def _url_for(item: SourceTask) -> str | None:
 
 
 # ── The loop ─────────────────────────────────────────────────────────────
+
+
+def _log_now(state: PushState, reason: str) -> bool:
+    """Whether a pass that did not run is logged: when its reason changes, and again every hour while it lasts,
+    since a skip that goes on leaves ticked tasks on the phone and a log line every pass would bury the rest."""
+    clock = _clock()
+    if reason != state.last_skip or clock - state.skip_logged_at >= SKIP_RELOG_SECONDS:
+        state.last_skip, state.skip_logged_at = reason, clock
+        return True
+    return False
 
 async def push_loop(cfg: config.CalDavSettings,
                     source: Callable[[config.CalDavSettings], Awaitable[tuple[list[SourceTask], dt.date, str]]]
@@ -442,6 +504,7 @@ async def push_loop(cfg: config.CalDavSettings,
         try:
             items, today, gf = await source(cfg)
             await run_pass(cfg, items, today, gf, _url_for, state, report=report)
+            STATUS.ran(report.failed)
             if state.last_skip is not None:
                 logger.info("caldav task push: running again")
                 state.last_skip = None
@@ -455,15 +518,13 @@ async def push_loop(cfg: config.CalDavSettings,
             if report.changes():
                 logger.info("caldav task push: stopped part-way; %d events created, %d changed, %d deleted, %d "
                             "failed", report.created, report.changed, report.deleted, report.failed)
-            reason = getattr(exc, "code", None) or str(exc)
-            clock = _clock()
-            # Again every hour while it lasts: a skip that goes on leaves ticked tasks on the phone.
-            if reason != state.last_skip or clock - state.skip_logged_at >= SKIP_RELOG_SECONDS:
-                logger.warning("caldav task push: pass skipped: %s", getattr(exc, "message", None) or exc)
-                state.last_skip = reason
-                state.skip_logged_at = clock
-        except Exception:  # noqa: BLE001 - a bug in one pass must not stop the push; logged whole
-            logger.exception("caldav task push: the pass failed; the next one tries again")
-            state.last_skip = "error"
+            text = str(getattr(exc, "message", None) or exc)
+            if _log_now(state, getattr(exc, "code", None) or str(exc)):
+                logger.warning("caldav task push: pass skipped: %s", text)
+            STATUS.skipped(text)
+        except Exception as exc:  # noqa: BLE001 - a bug in one pass must not stop the push; logged whole
+            if _log_now(state, f"error: {type(exc).__name__}"):
+                logger.exception("caldav task push: the pass failed; the next one tries again")
+            STATUS.skipped(f"the pass failed ({type(exc).__name__}), which the server's log shows")
         if passes is None or done < passes:
             await asyncio.sleep(cfg.tasks_interval_seconds)
