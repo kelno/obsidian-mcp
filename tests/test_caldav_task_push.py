@@ -1,0 +1,331 @@
+"""The `caldav` plugin's task push, against the stand-in Nextcloud.
+
+What matters most: the calendar ends up showing exactly the vault's dated
+tasks, each as an all-day event with its reminder on the day; an event the
+push did not make is never touched; an event changed or deleted on a phone is
+set back; a half-read vault never empties the calendar in one pass; and a
+pass that changes nothing writes nothing.
+"""
+
+import asyncio
+import datetime as dt
+import logging
+import os
+import tempfile
+
+os.environ.setdefault("SECRET_KEY", "test")
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
+os.environ.setdefault("VAULT_PATH", "/tmp/test-vault")
+os.chdir(tempfile.gettempdir())
+
+import icalendar  # noqa: E402
+import pytest  # noqa: E402
+
+from src.plugins.caldav import client as caldav_client  # noqa: E402
+from src.plugins.caldav import config as caldav_config  # noqa: E402
+from src.plugins.caldav import task_push  # noqa: E402
+from src.plugins.caldav import tools as caldav_tools  # noqa: E402
+from src.services.fork_tasks import format as tf  # noqa: E402
+from src.services.fork_tasks.settings import TasksSettings  # noqa: E402
+from tests import _caldav_fake as fake_server  # noqa: E402
+from tests._caldav_fake import BASE, PASSWORD, ROOT, USER, event_text  # noqa: E402
+
+REGISTRY = tf.StatusRegistry.from_settings(TasksSettings.plugin_defaults())
+TODAY = dt.date(2026, 12, 20)
+NOW = dt.datetime(2026, 12, 20, 15, 0, tzinfo=dt.timezone.utc)
+PUSH_CAL = "taches"
+
+
+@pytest.fixture(autouse=True)
+def settings_env(monkeypatch):
+    for name in list(os.environ):
+        if name.startswith("CALDAV_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("CALDAV_URL", BASE + ROOT)
+    monkeypatch.setenv("CALDAV_USERNAME", USER)
+    monkeypatch.setenv("CALDAV_PASSWORD", PASSWORD)
+    monkeypatch.setenv("CALDAV_TIMEZONE", "Europe/Brussels")
+    monkeypatch.setenv("CALDAV_TASKS_CALENDAR", "Tâches")
+    caldav_config.current.cache_clear()
+    caldav_client.forget_server_state()
+    yield monkeypatch
+    caldav_config.current.cache_clear()
+    caldav_client.forget_server_state()
+
+
+@pytest.fixture
+def server():
+    fake = fake_server.nextcloud_like()
+    fake.add_calendar(PUSH_CAL, "Tâches", components=("VEVENT",))
+    with fake_server.serving(fake):
+        yield fake
+
+
+def item(line: str, path: str = "Areas/Chez moi/Chez moi.md", number: int = 10) -> task_push.SourceTask:
+    task = tf.parse_task_line(line, REGISTRY, global_filter="#task")
+    assert task is not None, line
+    return task_push.SourceTask(path, number, line, task)
+
+
+def no_url(_item):
+    return None
+
+
+async def push(items, state=None, today=TODAY):
+    cfg = caldav_config.CalDavSettings()
+    return await task_push.run_pass(cfg, items, today, "#task", no_url, state or task_push.PushState(), now=NOW)
+
+
+def events(fake) -> dict[str, icalendar.Event]:
+    out = {}
+    for _href, text in fake.objects_in(PUSH_CAL).items():
+        event = icalendar.Calendar.from_ical(text).walk("VEVENT")[0]
+        out[str(event.get("X-VAULT-TASK") or event.get("uid"))] = event
+    return out
+
+
+SHEETS = "- [ ] #task Changer les draps du lit #area/chez-moi 🆔 draps-lit 🔁 every 2 weeks ⏳ 2026-12-28 ^draps-lit"
+
+
+# ── What an event holds ──────────────────────────────────────────────────
+
+
+def test_a_task_becomes_an_all_day_event_with_its_reminder_on_the_day(server):
+    report = asyncio.run(push([item(SHEETS)]))
+    assert report.created == 1
+    event = events(server)["draps-lit"]
+    assert str(event["summary"]) == "Changer les draps du lit"
+    assert event["dtstart"].dt == dt.date(2026, 12, 28)
+    assert event["dtend"].dt == dt.date(2026, 12, 29)
+    assert str(event["uid"]) == "vault-task-draps-lit"
+    assert "RRULE" not in event   # the vault writes each next occurrence itself
+    assert "Repeats: every 2 weeks" in str(event["description"])
+    assert "Chez moi.md" in str(event["description"])
+    [alarm] = list(event.walk("VALARM"))
+    assert alarm["trigger"].dt == dt.timedelta(hours=9)
+    assert alarm["trigger"].params.get("RELATED", "START") == "START"
+    assert [str(c) for c in event["categories"].cats] == ["area/chez-moi"]
+
+
+def test_the_day_is_scheduled_else_due_else_start(server):
+    items = [
+        item("- [ ] #task A 🆔 a 🛫 2026-12-21 ⏳ 2026-12-22 📅 2026-12-23", number=1),
+        item("- [ ] #task B 🆔 b 🛫 2026-12-21 📅 2026-12-23", number=2),
+        item("- [ ] #task C 🆔 c 🛫 2026-12-21", number=3),
+    ]
+    asyncio.run(push(items))
+    got = {k: e["dtstart"].dt for k, e in events(server).items()}
+    assert got == {"a": dt.date(2026, 12, 22), "b": dt.date(2026, 12, 23), "c": dt.date(2026, 12, 21)}
+
+
+def test_a_task_past_its_day_shows_today_with_its_own_day_in_front(server):
+    asyncio.run(push([item("- [ ] #task Pay the road tax #needed 🆔 tax ⏳ 2026-12-18")]))
+    event = events(server)["tax"]
+    assert event["dtstart"].dt == TODAY
+    assert str(event["summary"]) == "[2026-12-18] Pay the road tax"
+
+
+def test_links_read_as_their_text_and_a_long_title_is_cut(server):
+    long = "x" * 300
+    asyncio.run(push([
+        item("- [ ] #task Send [[Areas/Aide sociale/Formulaire 225|the form]] and [[Notes/Other]] 🆔 f 📅 2026-12-23",
+             number=1),
+        item(f"- [ ] #task {long} 🆔 long 📅 2026-12-23", number=2),
+    ]))
+    got = events(server)
+    assert str(got["f"]["summary"]) == "Send the form and Other"
+    assert len(str(got["long"]["summary"])) == task_push.SUMMARY_MAX_CHARS
+    assert long in str(got["long"]["description"])
+
+
+def test_no_reminder_when_the_setting_is_empty(server, settings_env):
+    settings_env.setenv("CALDAV_TASKS_REMINDER", "")
+    asyncio.run(push([item(SHEETS)]))
+    assert not list(events(server)["draps-lit"].walk("VALARM"))
+
+
+def test_a_reminder_that_is_not_a_time_skips_the_pass(server, settings_env):
+    settings_env.setenv("CALDAV_TASKS_REMINDER", "9h")
+    with pytest.raises(ValueError, match="HH:MM"):
+        asyncio.run(push([item(SHEETS)]))
+    assert not server.objects_in(PUSH_CAL)
+
+
+# ── Keeping the calendar in line ─────────────────────────────────────────
+
+
+def test_a_second_pass_with_nothing_changed_writes_nothing(server):
+    asyncio.run(push([item(SHEETS)]))
+    writes = len([r for r in server.requests if r.method in ("PUT", "DELETE")])
+    report = asyncio.run(push([item(SHEETS)]))
+    assert not report.changes()
+    assert len([r for r in server.requests if r.method in ("PUT", "DELETE")]) == writes
+
+
+def test_a_ticked_task_goes_and_its_next_occurrence_comes(server):
+    asyncio.run(push([item(SHEETS)]))
+    # Ticked with the task tools: the id moves to the next occurrence, two weeks on.
+    asyncio.run(push([item(SHEETS.replace("2026-12-28", "2027-01-11"))]))
+    assert events(server)["draps-lit"]["dtstart"].dt == dt.date(2027, 1, 11)
+    # Ticked in Obsidian: the done line keeps the id, and the next occurrence has none.
+    asyncio.run(push([item("- [ ] #task Changer les draps du lit #area/chez-moi 🔁 every 2 weeks ⏳ 2027-01-25")]))
+    got = events(server)
+    assert list(got) != ["draps-lit"] and len(got) == 1
+    assert next(iter(got.values()))["dtstart"].dt == dt.date(2027, 1, 25)
+
+
+def test_an_edited_task_rewrites_its_event(server):
+    asyncio.run(push([item(SHEETS)]))
+    report = asyncio.run(push([item(SHEETS.replace("Changer les draps du lit", "Changer les draps"))]))
+    assert report.changed == 1
+    assert str(events(server)["draps-lit"]["summary"]) == "Changer les draps"
+
+
+def test_an_event_changed_on_the_phone_is_set_back(server):
+    asyncio.run(push([item(SHEETS)]))
+    [(href, text)] = server.objects_in(PUSH_CAL).items()
+    server.objects[href] = (server._etag(text + "x"), text.replace("Changer les draps du lit", "Moved on phone"))
+    report = asyncio.run(push([item(SHEETS)]))
+    assert report.changed == 1
+    assert str(events(server)["draps-lit"]["summary"]) == "Changer les draps du lit"
+
+
+def test_an_event_deleted_on_the_phone_comes_back(server):
+    asyncio.run(push([item(SHEETS)]))
+    server.objects.clear()
+    report = asyncio.run(push([item(SHEETS)]))
+    assert report.created == 1 and "draps-lit" in events(server)
+
+
+def test_events_the_push_did_not_make_are_left_alone(server):
+    server.put_object(PUSH_CAL, "mine.ics", event_text("mine", "The owner's own", "20261222"))
+    asyncio.run(push([item(SHEETS)]))
+    asyncio.run(push([]))
+    assert "mine" in events(server)
+
+
+def test_a_duplicate_event_for_one_task_is_removed(server):
+    asyncio.run(push([item(SHEETS)]))
+    [(href, text)] = server.objects_in(PUSH_CAL).items()
+    server.put_object(PUSH_CAL, "copy.ics", text)
+    asyncio.run(push([item(SHEETS)]))
+    assert len(server.objects_in(PUSH_CAL)) == 1
+
+
+def test_a_conflict_on_one_event_is_left_for_the_next_pass(server):
+    asyncio.run(push([item(SHEETS)]))
+    server.conflict_next_write = True
+    report = asyncio.run(push([item(SHEETS.replace("du lit", "du lit !"))]))
+    assert report.failed == 1
+    report = asyncio.run(push([item(SHEETS.replace("du lit", "du lit !"))]))
+    assert report.changed == 1
+
+
+# ── The mass-delete guard ────────────────────────────────────────────────
+
+
+def many(n):
+    return [item(f"- [ ] #task Task {i} 🆔 t{i} 📅 2026-12-23", number=i) for i in range(n)]
+
+
+def test_most_events_disappearing_at_once_waits_for_the_same_on_three_passes(server):
+    state = task_push.PushState()
+    asyncio.run(push(many(8), state))
+    for _ in range(task_push.MASS_DELETE_PASSES - 1):
+        report = asyncio.run(push(many(1), state))
+        assert report.held_deletes == 7 and report.deleted == 0
+        assert len(events(server)) == 8
+    report = asyncio.run(push(many(1), state))
+    assert report.deleted == 7 and len(events(server)) == 1
+
+
+def test_a_vault_read_whole_again_releases_the_hold(server):
+    state = task_push.PushState()
+    asyncio.run(push(many(8), state))
+    asyncio.run(push([], state))
+    report = asyncio.run(push(many(8), state))
+    assert report.deleted == 0 and state.held_passes == 0 and len(events(server)) == 8
+
+
+def test_a_few_deletions_go_at_once(server):
+    state = task_push.PushState()
+    asyncio.run(push(many(8), state))
+    report = asyncio.run(push(many(6), state))
+    assert report.deleted == 2
+
+
+# ── Settings and failures ────────────────────────────────────────────────
+
+
+def test_an_unknown_push_calendar_writes_nothing(server, settings_env):
+    settings_env.setenv("CALDAV_TASKS_CALENDAR", "Nope")
+    with pytest.raises(caldav_client.CalDavError) as exc:
+        asyncio.run(push([item(SHEETS)]))
+    assert exc.value.code == "calendar_not_configured"
+    assert not [r for r in server.requests if r.method in ("PUT", "DELETE")]
+
+
+def test_a_read_only_push_calendar_is_refused(server):
+    server.calendars[PUSH_CAL].writable = False
+    with pytest.raises(caldav_client.CalDavError) as exc:
+        asyncio.run(push([item(SHEETS)]))
+    assert exc.value.code == "calendar_read_only"
+
+
+def test_the_loop_logs_a_skipped_pass_once_and_goes_on(server, settings_env, monkeypatch, caplog):
+    settings_env.setenv("CALDAV_TASKS_INTERVAL_SECONDS", "60")
+    monkeypatch.setattr(task_push.asyncio, "sleep", _no_sleep)
+    calls = []
+
+    async def source(_cfg):
+        calls.append(1)
+        if len(calls) < 3:
+            raise task_push.PushSkipped("the indexer has no healthy pass to read the tasks from")
+        return [item(SHEETS)], TODAY, "#task"
+
+    with caplog.at_level(logging.INFO, logger=task_push.__name__):
+        asyncio.run(task_push.push_loop(caldav_config.CalDavSettings(), source, passes=3))
+    skipped = [r for r in caplog.records if "pass skipped" in r.getMessage()]
+    assert len(skipped) == 1
+    assert "draps-lit" in events(server)
+    assert PASSWORD not in caplog.text
+
+
+def test_a_bug_in_a_pass_is_logged_and_the_loop_goes_on(server, monkeypatch, caplog):
+    monkeypatch.setattr(task_push.asyncio, "sleep", _no_sleep)
+    calls = []
+
+    async def source(_cfg):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        return [item(SHEETS)], TODAY, "#task"
+
+    with caplog.at_level(logging.INFO, logger=task_push.__name__):
+        asyncio.run(task_push.push_loop(caldav_config.CalDavSettings(), source, passes=2))
+    assert any("the pass failed" in r.getMessage() for r in caplog.records)
+    assert "draps-lit" in events(server)
+
+
+async def _no_sleep(_seconds):
+    return None
+
+
+def test_startup_runs_the_push_only_when_its_calendar_is_set(settings_env, monkeypatch):
+    started = []
+
+    async def fake_loop(cfg, *a, **k):
+        started.append(cfg.tasks_calendar)
+
+    async def fake_warm(cfg):
+        return None
+
+    monkeypatch.setattr(task_push, "push_loop", fake_loop)
+    monkeypatch.setattr(caldav_tools, "keep_warm", fake_warm)
+    asyncio.run(caldav_tools.startup())
+    assert started == ["Tâches"]
+    settings_env.delenv("CALDAV_TASKS_CALENDAR")
+    caldav_config.current.cache_clear()
+    started.clear()
+    asyncio.run(caldav_tools.startup())
+    assert started == []

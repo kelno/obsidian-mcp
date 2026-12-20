@@ -126,7 +126,14 @@ def startup():
         cfg, _tz = _settings()
     except _Refusal:
         return None
-    return keep_warm(cfg)
+    if not cfg.tasks_calendar.strip():
+        return keep_warm(cfg)
+    from src.plugins.caldav import task_push
+
+    async def both():
+        await asyncio.gather(keep_warm(cfg), task_push.push_loop(cfg))
+
+    return both()
 
 
 async def keep_warm(cfg: config.CalDavSettings) -> None:

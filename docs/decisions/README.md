@@ -31,3 +31,4 @@ These records are the fork's own, numbered from D-101 so they never collide with
 - [D-125](D-125.md) Smaller additions to the core
 - [D-126](D-126.md) fetch_page and outbound fetches
 - [D-127](D-127.md) No Dataview rendering and no Obsidian on the server
+- [D-128](D-128.md) The task push: dated tasks into a calendar, one way

@@ -1,0 +1,425 @@
+"""The task push: the vault's dated tasks, one way, into a calendar of their own.
+
+The vault decides. Every `CALDAV_TASKS_INTERVAL_SECONDS` a pass compares the
+open tasks that carry a date (start, scheduled or due), less those tagged with
+one of `CALDAV_TASKS_EXCLUDE_TAGS`, with the events in `CALDAV_TASKS_CALENDAR`,
+and creates, rewrites and deletes events until the calendar shows exactly
+those tasks. Nothing comes back: an event changed on a phone is set back, one
+deleted there comes back, and ticking happens in the vault. See
+docs/architecture/calendar.md, "The task push", and D-128.
+
+Each task is one all-day event on the day it is meant for (scheduled, else
+due, else start), with a reminder at `CALDAV_TASKS_REMINDER` on that day. A
+task whose day has passed is shown today, its own day in front of its title,
+so an undone task keeps coming back rather than sinking into the past. A
+repeating task is shown once, at its current occurrence: the vault writes each
+next occurrence itself when it is ticked, so a repeat rule in the calendar
+would be a second copy of the series.
+
+No state is kept and nothing is written into notes: an event carries the key of
+its task (`X-VAULT-TASK`), the task's 🆔 or, for a task with none, a hash of
+its note and text, and each pass compares the two sides afresh. Only events
+carrying that property are ever changed or deleted.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import datetime as dt
+import hashlib
+import logging
+import re
+from collections.abc import Awaitable, Callable
+
+import icalendar
+
+from src.plugins.caldav import client, config, ical
+
+logger = logging.getLogger(__name__)
+
+#: The property that marks an event as the push's, holding its task's key.
+KEY_PROPERTY = "X-VAULT-TASK"
+#: Titles longer than this are cut; the whole text is in the event's notes.
+SUMMARY_MAX_CHARS = 200
+#: A pass that would delete more than half the push's events (when it has at least this many)
+#: waits for the same deletions on `MASS_DELETE_PASSES` passes in a row before doing them: a
+#: half-read index or vault would otherwise empty the calendar, and fill the phone with
+#: notifications when it comes back.
+MASS_DELETE_FLOOR = 6
+MASS_DELETE_PASSES = 3
+
+
+@dataclasses.dataclass(frozen=True)
+class SourceTask:
+    """One open, dated task as the index holds it."""
+
+    path: str
+    line_number: int
+    line: str
+    task: object  # src.services.fork_tasks.format.Task
+
+
+@dataclasses.dataclass(frozen=True)
+class Wanted:
+    """The event the vault wants for one task."""
+
+    key: str
+    summary: str
+    day: dt.date
+    description: str
+    url: str | None
+    categories: tuple[str, ...]
+
+    @property
+    def uid(self) -> str:
+        return f"vault-task-{self.key}"
+
+
+@dataclasses.dataclass
+class PassReport:
+    created: int = 0
+    changed: int = 0
+    deleted: int = 0
+    held_deletes: int = 0
+    failed: int = 0
+
+    def changes(self) -> bool:
+        return bool(self.created or self.changed or self.deleted or self.held_deletes or self.failed)
+
+
+@dataclasses.dataclass
+class PushState:
+    """What one pass hands the next: only the mass-delete guard's count."""
+
+    held: frozenset[str] = frozenset()
+    held_passes: int = 0
+    last_skip: str | None = None
+
+
+class PushSkipped(Exception):
+    """A pass that ran no request: the reason, logged when it changes."""
+
+
+def reminder_time(cfg: config.CalDavSettings) -> dt.time | None:
+    """`CALDAV_TASKS_REMINDER` as a time, or None for no reminder.
+
+    Raises:
+        ValueError: not `HH:MM`.
+    """
+    text = cfg.tasks_reminder.strip()
+    if not text:
+        return None
+    if not re.fullmatch(r"[0-2][0-9]:[0-5][0-9]", text):
+        raise ValueError(f"CALDAV_TASKS_REMINDER must be a time of day as HH:MM (got {text!r})")
+    return dt.time.fromisoformat(text)
+
+
+# ── From a task to its event ─────────────────────────────────────────────
+
+_WIKILINK = re.compile(r"!?\[\[([^\]|#^]*)(?:[#^][^\]|]*)?(?:\|([^\]]*))?\]\]")
+_MDLINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_HASHTAG = re.compile(r"(?:^|(?<=\s))#[^\s!@#$%^&*(),.?\":{}|<>]+")
+
+
+def _plain(description: str, global_filter: str) -> tuple[str, tuple[str, ...]]:
+    """The task's text as a reader sees it, without tags, and its tags (without `#`)."""
+    text = _WIKILINK.sub(lambda m: m.group(2) or m.group(1).rsplit("/", 1)[-1], description)
+    text = _MDLINK.sub(lambda m: m.group(1), text)
+    tags = tuple(dict.fromkeys(t[1:] for t in _HASHTAG.findall(text) if t != global_filter))
+    text = _HASHTAG.sub("", text)
+    return " ".join(text.split()), tags
+
+
+def _key(item: SourceTask, plain: str) -> str:
+    """The task's 🆔, else a hash of its note and text: stable while the line keeps its words."""
+    task_id = getattr(item.task, "id", "")
+    if task_id:
+        return task_id
+    digest = hashlib.sha256(f"{item.path}\n{plain}".encode()).hexdigest()[:20]
+    return f"h{digest}"
+
+
+def _day(task) -> dt.date | None:
+    """The day the task is meant for: scheduled, else due, else start."""
+    for field in (task.scheduled, task.due, task.start):
+        if field is not None and field.value is not None:
+            return field.value
+    return None
+
+
+def wanted(items: list[SourceTask], today: dt.date, global_filter: str,
+           url_for: Callable[[SourceTask], str | None]) -> dict[str, Wanted]:
+    """The events the vault wants, by key; a key two tasks share goes to the first, by path and line."""
+    out: dict[str, Wanted] = {}
+    for item in sorted(items, key=lambda i: (i.path, i.line_number)):
+        day = _day(item.task)
+        if day is None:
+            continue
+        plain, tags = _plain(item.task.description, global_filter)
+        key = _key(item, plain)
+        if key in out:
+            logger.warning("caldav task push: two tasks share the key %s; only the first is shown (%s)", key,
+                           item.path)
+            continue
+        title = plain or "(task)"
+        if day < today:
+            # Shown today with its own day in front, so an undone task keeps coming back.
+            title = f"[{day.isoformat()}] {title}"
+            day = today
+        if len(title) > SUMMARY_MAX_CHARS:
+            title = title[: SUMMARY_MAX_CHARS - 1] + "…"
+        repeat = getattr(item.task, "recurrence", None)
+        notes = [plain]
+        if repeat:
+            notes.append(f"Repeats: {repeat}")
+        notes.append(f"In {item.path}")
+        out[key] = Wanted(key=key, summary=title, day=day, description="\n".join(notes), url=url_for(item),
+                          categories=tags)
+    return out
+
+
+def render(want: Wanted, reminder: dt.time | None, now: dt.datetime) -> str:
+    """The event's iCalendar text."""
+    calendar = icalendar.Calendar()
+    calendar.add("prodid", "-//obsidian-mcp//task push//EN")
+    calendar.add("version", "2.0")
+    event = icalendar.Event()
+    event.add("uid", want.uid)
+    event.add("dtstamp", now.astimezone(dt.timezone.utc))
+    event.add("summary", want.summary)
+    event.add("dtstart", want.day)
+    event.add("dtend", want.day + dt.timedelta(days=1))
+    event.add("transp", "TRANSPARENT")
+    event.add("description", want.description)
+    if want.url:
+        event.add("url", want.url)
+    if want.categories:
+        event.add("categories", list(want.categories))
+    event.add(KEY_PROPERTY, want.key)
+    if reminder is not None:
+        alarm = icalendar.Alarm()
+        alarm.add("action", "DISPLAY")
+        alarm.add("description", want.summary)
+        # After the all-day event's start (its midnight): "on the day, at HH:MM".
+        alarm.add("trigger", dt.timedelta(hours=reminder.hour, minutes=reminder.minute),
+                  parameters={"RELATED": "START"})
+        event.add_component(alarm)
+    calendar.add_component(event)
+    return ical.serialize(calendar)
+
+
+def _shape(event) -> tuple:
+    """What the push writes and checks: the same tuple for an event as written and as read back."""
+    def text(name):
+        value = event.get(name)
+        return None if value is None else str(value)
+
+    start = event.get("dtstart")
+    end = event.get("dtend")
+    categories = event.get("categories")
+    if categories is not None:
+        lists = categories if isinstance(categories, list) else [categories]
+        categories = tuple(str(c) for item in lists for c in item.cats)
+    alarms = tuple(sorted(
+        (str(a.get("action")), str(a.get("trigger").dt if a.get("trigger") is not None else None),
+         str(a.get("trigger").params.get("RELATED", "START")) if a.get("trigger") is not None else None)
+        for a in event.walk("VALARM")))
+    return (text("summary"), start.dt if start is not None else None, end.dt if end is not None else None,
+            text("description"), text("url"), categories or None, text(KEY_PROPERTY), alarms,
+            text("rrule"), text("transp"))
+
+
+def _parsed_event(data: str):
+    calendar = ical.parse_calendar(data)
+    events = list(calendar.walk("VEVENT"))
+    return events[0] if len(events) == 1 else None
+
+
+# ── One pass ─────────────────────────────────────────────────────────────
+
+async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: dt.date, global_filter: str,
+                   url_for: Callable[[SourceTask], str | None], state: PushState,
+                   now: dt.datetime | None = None) -> PassReport:
+    """Bring `CALDAV_TASKS_CALENDAR` in line with `items`.
+
+    Raises:
+        client.CalDavError: the calendar cannot be listed or found; nothing was written.
+    """
+    from src.plugins.caldav import tools
+
+    now = now or dt.datetime.now(dt.timezone.utc)
+    reminder = reminder_time(cfg)
+    want = wanted(items, today, global_filter, url_for)
+    report = PassReport()
+    async with client.Client(cfg) as dav:
+        found = await dav.calendars()
+        matches = tools._matching(found, cfg.tasks_calendar.strip())
+        if len(matches) != 1:
+            raise client.CalDavError(
+                "calendar_not_configured",
+                f"CALDAV_TASKS_CALENDAR {cfg.tasks_calendar!r} names {len(matches) or 'no'} calendar"
+                f"{'s' if len(matches) > 1 else ''} of this login, so the owner should set it to one calendar's "
+                "name or id")
+        calendar = matches[0]
+        if calendar.writable is False:
+            raise client.CalDavError("calendar_read_only",
+                                     f"CALDAV_TASKS_CALENDAR {calendar.name!r} is read-only for this login")
+        ours: dict[str, client.CalendarObject] = {}
+        for obj in await dav.stored(calendar):
+            try:
+                event = _parsed_event(obj.data)
+            except ical.EventError:
+                continue
+            if event is None or event.get(KEY_PROPERTY) is None:
+                continue   # not the push's: left alone
+            key = str(event.get(KEY_PROPERTY))
+            if key in ours:
+                # Two events for one task (a write retried after a lost answer): the extra one goes.
+                await _delete(dav, obj, report)
+                continue
+            ours[key] = obj
+
+        gone = frozenset(set(ours) - set(want))
+        if len(ours) >= MASS_DELETE_FLOOR and len(gone) * 2 > len(ours):
+            state.held_passes = state.held_passes + 1 if gone == state.held else 1
+            state.held = gone
+            if state.held_passes < MASS_DELETE_PASSES:
+                logger.warning("caldav task push: %d of the %d events would be deleted at once; waiting for the "
+                               "same on %d passes in a row (%d so far)", len(gone), len(ours), MASS_DELETE_PASSES,
+                               state.held_passes)
+                report.held_deletes = len(gone)
+                gone = frozenset()
+        else:
+            state.held, state.held_passes = frozenset(), 0
+
+        for key in sorted(gone):
+            await _delete(dav, ours[key], report)
+        for key, item in sorted(want.items()):
+            text = render(item, reminder, now)
+            existing = ours.get(key)
+            try:
+                if existing is None:
+                    await dav.put(client.object_href(calendar, client.new_object_name(item.uid)), text, create=True)
+                    report.created += 1
+                else:
+                    current = _parsed_event(existing.data)
+                    if current is not None and _shape(current) == _shape(_parsed_event(text)):
+                        continue
+                    await dav.put(existing.href, text, etag=existing.etag)
+                    report.changed += 1
+            except client.CalDavError as exc:
+                if exc.code == "calendar_unavailable":
+                    raise
+                # A conflict (changed on a phone meanwhile) or an event refused: the next pass retries.
+                logger.warning("caldav task push: writing the event for task %s failed (%s)", key, exc.code)
+                report.failed += 1
+    return report
+
+
+async def _delete(dav: client.Client, obj: client.CalendarObject, report: PassReport) -> None:
+    try:
+        await dav.delete(obj.href, etag=obj.etag)
+        report.deleted += 1
+    except client.CalDavError as exc:
+        if exc.code == "calendar_unavailable":
+            raise
+        if exc.code != "not_found":
+            logger.warning("caldav task push: deleting an event failed (%s)", exc.code)
+            report.failed += 1
+
+
+# ── The vault's side ─────────────────────────────────────────────────────
+
+async def vault_tasks(cfg: config.CalDavSettings) -> tuple[list[SourceTask], dt.date, str]:
+    """The open, dated tasks the index holds, less the excluded tags; the owner's today; the global filter.
+
+    Raises:
+        PushSkipped: the indexer is not healthy, or the Tasks settings cannot be applied.
+    """
+    from sqlalchemy import select
+
+    from src.database import async_session
+    from src.mcp_server import tools as core
+    from src.models.db import ForkNoteTask, NoteMetadata
+    from src.services import indexer_health
+    from src.services.fork_tasks import ops as task_ops
+    from src.services.fork_tasks import query as tq
+
+    health = indexer_health.snapshot()
+    if health["status"] == "degraded" or health["last_success_at"] is None:
+        raise PushSkipped("the indexer has no healthy pass to read the tasks from")
+    try:
+        task_settings, registry, today = await core._task_context(None)
+        gf = task_settings.global_filter
+        lines = tq.query_lines(path=None, status="not_done", status_types=None, tags=None,
+                               exclude_tags=cfg.tasks_exclude_tags, area_tag=None, due=None, scheduled=None,
+                               starts=None, happens="has", priority=None, text=None)
+        filters = tq.parse_global_query(task_settings.global_query, today, global_filter=gf)
+        filters += [tq.parse_filter_line(line, today, global_filter=gf) for line in lines]
+    except (task_ops.TaskOpError, tq.QueryError) as exc:
+        raise PushSkipped(f"the tasks cannot be read as the Tasks plugin would ({exc})") from exc
+
+    async with async_session() as session:
+        rows = (await session.execute(
+            select(NoteMetadata.file_path, ForkNoteTask.line_number, ForkNoteTask.line)
+            .join(NoteMetadata, NoteMetadata.id == ForkNoteTask.note_id)
+            .where(core._note_owner_predicate(None), ForkNoteTask.kind == "task")
+        )).all()
+
+    def evaluate() -> list[SourceTask]:
+        out = []
+        for row in rows:
+            task = task_ops.parse_line(row.line, row.file_path, task_settings, registry)
+            if task is None:
+                continue
+            entry = tq.Entry(row.file_path, row.line_number, task, row.line)
+            if all(f.test(entry) for f in filters):
+                out.append(SourceTask(row.file_path, row.line_number, row.line, task))
+        return out
+
+    return await asyncio.to_thread(evaluate), today, gf
+
+
+def _url_for(item: SourceTask) -> str | None:
+    from src.services import open_note_url
+
+    return open_note_url.open_task_url(item.path, item.line, getattr(item.task, "id", "") or None)
+
+
+# ── The loop ─────────────────────────────────────────────────────────────
+
+async def push_loop(cfg: config.CalDavSettings,
+                    source: Callable[[config.CalDavSettings], Awaitable[tuple[list[SourceTask], dt.date, str]]]
+                    = vault_tasks, *, passes: int | None = None) -> None:
+    """Run a pass every `CALDAV_TASKS_INTERVAL_SECONDS`, until cancelled (or `passes` passes, for tests).
+
+    A pass that cannot run is logged when its reason changes, and the next one tries again.
+    """
+    state = PushState()
+    done = 0
+    logger.info("caldav task push: on, into %r every %d s", cfg.tasks_calendar, cfg.tasks_interval_seconds)
+    while passes is None or done < passes:
+        done += 1
+        try:
+            items, today, gf = await source(cfg)
+            report = await run_pass(cfg, items, today, gf, _url_for, state)
+            if state.last_skip is not None:
+                logger.info("caldav task push: running again")
+                state.last_skip = None
+            if report.changes():
+                logger.info("caldav task push: %d tasks; %d events created, %d changed, %d deleted, %d deletions "
+                            "held, %d failed", len(items), report.created, report.changed, report.deleted,
+                            report.held_deletes, report.failed)
+            else:
+                logger.debug("caldav task push: %d tasks, calendar already in line", len(items))
+        except (PushSkipped, client.CalDavError, ValueError) as exc:
+            reason = getattr(exc, "code", None) or str(exc)
+            if reason != state.last_skip:
+                logger.warning("caldav task push: pass skipped: %s", getattr(exc, "message", None) or exc)
+                state.last_skip = reason
+        except Exception:  # noqa: BLE001 - a bug in one pass must not stop the push; logged whole
+            logger.exception("caldav task push: the pass failed; the next one tries again")
+            state.last_skip = "error"
+        if passes is None or done < passes:
+            await asyncio.sleep(cfg.tasks_interval_seconds)

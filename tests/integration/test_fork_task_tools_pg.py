@@ -336,3 +336,34 @@ async def test_move_task_finds_the_task_by_the_index_and_names_the_notes_linking
     assert alone.error is None, alone.error
     assert not any("block id" in n for n in alone.notes or [])
     assert await tools._block_link_holders(None, "Old.md", "abc123") == ["linker.md"]
+
+
+async def test_the_task_push_reads_open_dated_tasks_less_excluded_tags(sessionmaker, vault, monkeypatch):
+    """The `caldav` task push's vault side: the index's open tasks with a date, through the
+    Tasks query lines (global query included), less `CALDAV_TASKS_EXCLUDE_TAGS`; private folders
+    included; nothing read while the indexer has no healthy pass."""
+    from src.plugins.caldav import config as caldav_config
+    from src.plugins.caldav import task_push
+    from src.services import indexer_health
+
+    write(vault, "Areas/Home.md", "\n".join([
+        "- [ ] sheets 🆔 sheets 🔁 every 2 weeks ⏳ 2026-11-02",
+        "- [ ] undated",
+        "- [x] done one 📅 2026-11-01 ✅ 2026-10-30",
+        "- [ ] for an agent #agent 📅 2026-11-03",
+        "- [ ] started 🛫 2026-10-01",
+    ]) + "\n")
+    write(vault, "People (private)/P.md", "- [ ] call back 📅 2026-11-05\n")
+    await indexer.index_vault(user_id=None)
+    cfg = caldav_config.CalDavSettings(url="https://x.test/dav", username="u", password="p",
+                                       tasks_calendar="T", tasks_exclude_tags=["#agent"])
+
+    monkeypatch.setattr(indexer_health, "snapshot", lambda: {"status": "degraded", "last_success_at": "x"})
+    with pytest.raises(task_push.PushSkipped):
+        await task_push.vault_tasks(cfg)
+
+    monkeypatch.setattr(indexer_health, "snapshot", lambda: {"status": "ok", "last_success_at": "x"})
+    items, today, _gf = await task_push.vault_tasks(cfg)
+    assert today == TODAY
+    assert sorted((i.path, i.line_number) for i in items) == [
+        ("Areas/Home.md", 1), ("Areas/Home.md", 5), ("People (private)/P.md", 1)]

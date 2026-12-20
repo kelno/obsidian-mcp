@@ -937,6 +937,23 @@ serves the deployment, so the tools refuse in multi-user mode. A missing setting
 `calendar_not_configured`; the server still starts. See
 [docs/architecture/calendar.md](docs/architecture/calendar.md).
 
+**The task push** (off unless `CALDAV_TASKS_CALENDAR` is set): every few
+minutes the server puts the vault's open tasks that carry a date (start,
+scheduled or due) into a calendar of their own, one way. Each task is an
+all-day event on its scheduled date (else due, else start), with a reminder
+at `CALDAV_TASKS_REMINDER` that day; a task whose day has passed shows today,
+its own day in front of its title; a repeating task shows its current
+occurrence only. The vault decides: an event changed or deleted in a calendar
+app is set back at the next pass, and only events the push made are touched,
+so give it a calendar of its own (shared with the agents' user, with edit
+rights):
+
+```
+CALDAV_TASKS_CALENDAR=Tasks
+# Tasks with any of these tags stay out
+CALDAV_TASKS_EXCLUDE_TAGS=#agent
+```
+
 ### Mail (optional plugin)
 
 With the `mail` plugin loaded (`PLUGINS` includes `mail`) and the `MAIL_*`
@@ -2442,6 +2459,10 @@ reason.
 | `CALDAV_CALENDARS` | empty | The calendars agents see, by name or id, in this order; the first writable one takes new events. Empty: every calendar of the login, with a default only when exactly one is writable |
 | `CALDAV_TIMEZONE` | `TASKS_TIMEZONE` | The IANA zone event times are shown in, and times without an offset are read in |
 | `CALDAV_TIMEOUT_SECONDS` | `60` | How long one calendar tool call may wait on the CalDAV server, all its requests together (up to 120); room for a new session's logins, which take seconds each on a small Nextcloud |
+| `CALDAV_TASKS_CALENDAR` | empty | The calendar the task push keeps in line with the vault's dated tasks, by name or id; one of its own. Empty: no push |
+| `CALDAV_TASKS_EXCLUDE_TAGS` | empty | Tasks carrying any of these tags are not pushed (comma-separated or a JSON list) |
+| `CALDAV_TASKS_REMINDER` | `09:00` | The time (HH:MM) of each pushed event's reminder, on its own day. Empty: no reminder |
+| `CALDAV_TASKS_INTERVAL_SECONDS` | `300` | How often the task push runs (60 to 86400) |
 | `MAIL_IMAP_HOST` / `MAIL_IMAP_PORT` | unset / `993` | With the `mail` plugin: the IMAP server |
 | `MAIL_SMTP_HOST` / `MAIL_SMTP_PORT` | `MAIL_IMAP_HOST` / `465` | The SMTP server that sends |
 | `MAIL_SECURITY` | `tls` | `tls`, `starttls`, or `none`, allowed only to this machine, a private address or a name without a dot (another container) |

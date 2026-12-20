@@ -259,6 +259,11 @@ class FakeCalDav:
             return httpx.Response(500, text="failing on purpose")
         expand = body.find(f".//{{{C}}}expand")
         time_range = body.find(f".//{{{C}}}time-range")
+        if time_range is None:
+            # Every event object as stored, as the task push asks.
+            return _multistatus([(href, self._object_props(href, self._as_served(cal, text)))
+                                 for href, text in sorted(self.objects_in(cal.id).items())
+                                 if "BEGIN:VEVENT" in text])
         start = _utc(time_range.get("start"))
         end = _utc(time_range.get("end"))
         responses = []

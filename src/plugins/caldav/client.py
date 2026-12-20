@@ -356,6 +356,19 @@ class Client:
                                        what=f"listing the events of {calendar.name!r}")
         return await asyncio.to_thread(self._objects, response.content, calendar.href)
 
+    async def stored(self, calendar: CalendarInfo) -> list[CalendarObject]:
+        """Every event object of `calendar`, as stored (no time range, nothing expanded)."""
+        root = ET.Element(_el(C, "calendar-query"))
+        prop = ET.SubElement(root, _el(D, "prop"))
+        ET.SubElement(prop, _el(D, "getetag"))
+        ET.SubElement(prop, _el(C, "calendar-data"))
+        vcalendar = ET.SubElement(ET.SubElement(root, _el(C, "filter")), _el(C, "comp-filter"), name="VCALENDAR")
+        ET.SubElement(vcalendar, _el(C, "comp-filter"), name="VEVENT")
+        response = await self._request("REPORT", calendar.href, body=_body(root),
+                                       headers={"Depth": "1", "Content-Type": "application/xml"},
+                                       what=f"listing the events of {calendar.name!r}")
+        return await asyncio.to_thread(self._objects, response.content, calendar.href)
+
     async def multiget(self, calendar: CalendarInfo, hrefs: list[str]) -> list[CalendarObject]:
         """The stored objects at `hrefs` (paths in `calendar`), as written, in one request."""
         root = ET.Element(_el(C, "calendar-multiget"))

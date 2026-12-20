@@ -48,7 +48,20 @@ class CalDavSettings(BaseSettings):
     #: a new session's logins: Nextcloud on a small home server took 8 and 11 s for the first two.
     timeout_seconds: float = Field(60.0, gt=0, le=120)
 
-    @field_validator("calendars", mode="before")
+    # ── The task push (`task_push.py`): off while `tasks_calendar` is empty ──
+
+    #: The calendar the vault's dated tasks are pushed into, by name or id: one of its own, since
+    #: every event in it that the push did not make is left alone, and every one it made is kept
+    #: in line with the vault. Empty: no push.
+    tasks_calendar: str = ""
+    #: Tasks carrying any of these tags (`#agent`, say) are not pushed.
+    tasks_exclude_tags: Annotated[list[str], NoDecode] = []
+    #: The time of day (HH:MM) of each event's reminder, on the event's own day. Empty: none.
+    tasks_reminder: str = "09:00"
+    #: How often the push runs, in seconds.
+    tasks_interval_seconds: int = Field(300, ge=60, le=86400)
+
+    @field_validator("calendars", "tasks_exclude_tags", mode="before")
     @classmethod
     def _split(cls, value):
         """A JSON list or a comma-separated string; each name stripped, empties dropped."""
