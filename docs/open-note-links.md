@@ -21,7 +21,10 @@ proxy forwards only some paths to the server, forward `/open` too.
 
 - `/open?file=<path>` redirects to `obsidian://open?vault=<name>&file=<path>`,
   with an "Open in Obsidian" link as a fallback, then closes its own tab after
-  3 seconds. Firefox allows that for a tab opened
+  3 seconds. While the browser asks whether to open the link, the page has no
+  focus, so it waits until it has the focus again and closes the tab a second
+  later, so the prompt stays answerable, and a tab left behind when Obsidian took
+  the focus closes when you come back to the browser. Firefox allows the close for a tab opened
   from a link clicked in another app; a browser that refuses leaves the tab
   open.
 - It takes the path as received, percent-encoded or partly raw. The server
