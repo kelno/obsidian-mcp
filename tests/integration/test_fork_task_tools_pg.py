@@ -341,7 +341,7 @@ async def test_move_task_finds_the_task_by_the_index_and_names_the_notes_linking
 async def test_the_task_push_reads_open_dated_tasks_less_excluded_tags(sessionmaker, vault, monkeypatch):
     """The `caldav` task push's vault side: the index's open tasks with a date, through the
     Tasks query lines (global query included), less `CALDAV_TASKS_EXCLUDE_TAGS`; private folders
-    included; nothing read while the indexer has no healthy pass."""
+    included; nothing read while the index itself is in trouble."""
     from src.plugins.caldav import config as caldav_config
     from src.plugins.caldav import task_push
     from src.services import indexer_health
@@ -358,11 +358,11 @@ async def test_the_task_push_reads_open_dated_tasks_less_excluded_tags(sessionma
     cfg = caldav_config.CalDavSettings(url="https://x.test/dav", username="u", password="p",
                                        tasks_calendar="T", tasks_exclude_tags=["#agent"])
 
-    monkeypatch.setattr(indexer_health, "snapshot", lambda: {"status": "degraded", "last_success_at": "x"})
+    monkeypatch.setattr(indexer_health, "index_trouble", lambda: "the index has stalled")
     with pytest.raises(task_push.PushSkipped):
         await task_push.vault_tasks(cfg)
 
-    monkeypatch.setattr(indexer_health, "snapshot", lambda: {"status": "ok", "last_success_at": "x"})
+    monkeypatch.setattr(indexer_health, "index_trouble", lambda: None)
     items, today, _gf = await task_push.vault_tasks(cfg)
     assert today == TODAY
     assert sorted((i.path, i.line_number) for i in items) == [

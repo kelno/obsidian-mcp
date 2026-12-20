@@ -1355,6 +1355,11 @@ CRITICAL line, re-armed when the counter resets. **The HTTP status stays 200**:
 single-user mode an index failure does not skip the embed stage, and
 `cleanup_expired_tokens` runs in the tick's `finally`.
 
+`index_trouble()` is the index-side half of that verdict (task not running,
+a failing index scope, enumeration failures, a stalled index, no successful
+pass yet), for a reader of the derived tables that embedding trouble or a
+quarantined note does not concern: the fork's caldav task push.
+
 ### The poison-note quarantine (#308, D3, D5)
 
 D1/D2/D7 close the routes known today; the quarantine bounds the class, so the

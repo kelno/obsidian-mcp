@@ -335,3 +335,111 @@ def test_startup_runs_the_push_only_when_its_calendar_is_set(settings_env, monke
     started.clear()
     asyncio.run(caldav_tools.startup())
     assert started == []
+
+
+# ── Review findings (2026-12-20) ─────────────────────────────────────────
+
+
+def test_tasks_without_an_id_with_the_same_words_on_two_days_get_two_events(server):
+    asyncio.run(push([
+        item("- [ ] #task Water the plants 📅 2026-12-21", number=1),
+        item("- [ ] #task Water the plants 📅 2026-12-28", number=2),
+    ]))
+    assert sorted(e["dtstart"].dt.date() for e in events(server).values()) == [
+        dt.date(2026, 12, 21), dt.date(2026, 12, 28)]
+
+
+def test_an_event_that_lost_its_key_property_is_still_the_pushs(server):
+    asyncio.run(push([item(SHEETS)]))
+    [(href, text)] = server.objects_in(PUSH_CAL).items()
+    stripped = "\r\n".join(line for line in text.split("\r\n") if not line.startswith("X-VAULT-TASK"))
+    server.objects[href] = (server._etag(stripped), stripped)
+    report = asyncio.run(push([item(SHEETS)]))
+    assert report.changed == 1 and report.failed == 0
+    assert str(events(server)["draps-lit"]["X-VAULT-TASK"]) == "draps-lit"
+
+
+@pytest.mark.parametrize("added", ["STATUS:CANCELLED", "LOCATION:Somewhere", "EXDATE:20261228T090000Z"])
+def test_a_field_an_app_added_is_set_back(server, added):
+    asyncio.run(push([item(SHEETS)]))
+    [(href, text)] = server.objects_in(PUSH_CAL).items()
+    changed = text.replace("\r\nSUMMARY:", f"\r\n{added}\r\nSUMMARY:", 1)
+    server.objects[href] = (server._etag(changed), changed)
+    report = asyncio.run(push([item(SHEETS)]))
+    assert report.changed == 1
+    assert added.split(":")[0] not in events(server)["draps-lit"]
+
+
+def test_a_task_list_of_the_same_name_is_not_the_push_calendar(server, settings_env):
+    settings_env.setenv("CALDAV_TASKS_CALENDAR", "Tasks")   # the fake's VTODO-only list
+    with pytest.raises(caldav_client.CalDavError) as exc:
+        asyncio.run(push([item(SHEETS)]))
+    assert exc.value.code == "calendar_not_configured"
+
+
+def test_a_number_after_a_hash_is_not_a_tag():
+    assert task_push._plain("Buy #2 pencils #area/x", "#task") == ("Buy #2 pencils", ("area/x",))
+
+
+def test_the_calendar_tools_leave_the_push_calendar_out(server):
+    view = asyncio.run(_view())
+    assert "Tâches" not in [c.name for c in view.calendars]
+    assert any("Tâches" in n and "list_tasks" in n for n in view.notes)
+
+
+async def _view():
+    cfg = caldav_config.CalDavSettings()
+    async with caldav_client.Client(cfg) as dav:
+        return await caldav_tools._open_view(dav, cfg)
+
+
+def test_a_pass_stopped_part_way_logs_what_it_did(server, monkeypatch, caplog):
+    monkeypatch.setattr(task_push.asyncio, "sleep", _no_sleep)
+    real_put = caldav_client.Client.put
+    puts = []
+
+    async def put(self, *a, **k):
+        puts.append(1)
+        if len(puts) > 1:
+            raise caldav_client.CalDavError("calendar_unavailable", "gone")
+        return await real_put(self, *a, **k)
+
+    monkeypatch.setattr(caldav_client.Client, "put", put)
+
+    async def source(_cfg):
+        return many(3), TODAY, "#task"
+
+    with caplog.at_level(logging.INFO, logger=task_push.__name__):
+        asyncio.run(task_push.push_loop(caldav_config.CalDavSettings(), source, passes=1))
+    assert any("stopped part-way; 1 events created" in r.getMessage() for r in caplog.records)
+
+
+def test_a_skip_that_goes_on_is_logged_again_each_hour(server, monkeypatch, caplog):
+    monkeypatch.setattr(task_push.asyncio, "sleep", _no_sleep)
+    clock = iter([0.0, 10.0, task_push.SKIP_RELOG_SECONDS + 1.0])
+    monkeypatch.setattr(task_push, "_clock", lambda: next(clock))
+
+    async def source(_cfg):
+        raise task_push.PushSkipped("the task index may be incomplete: the index has stalled")
+
+    with caplog.at_level(logging.INFO, logger=task_push.__name__):
+        asyncio.run(task_push.push_loop(caldav_config.CalDavSettings(), source, passes=3))
+    assert len([r for r in caplog.records if "pass skipped" in r.getMessage()]) == 2
+
+
+def test_startup_says_when_the_push_is_off(settings_env, monkeypatch, caplog):
+    async def fake_warm(cfg):
+        return None
+
+    monkeypatch.setattr(caldav_tools, "keep_warm", fake_warm)
+    settings_env.setenv("CALDAV_TASKS_TIME", "9h")
+    caldav_config.current.cache_clear()
+    with caplog.at_level(logging.INFO):
+        asyncio.run(caldav_tools.startup())
+    assert any("task push: off" in r.getMessage() and "HH:MM" in r.getMessage() for r in caplog.records)
+    caplog.clear()
+    settings_env.delenv("CALDAV_URL")
+    caldav_config.current.cache_clear()
+    with caplog.at_level(logging.INFO):
+        assert caldav_tools.startup() is None
+    assert any("task push: off" in r.getMessage() and "CALDAV_URL" in r.getMessage() for r in caplog.records)

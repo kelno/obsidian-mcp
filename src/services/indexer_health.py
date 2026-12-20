@@ -501,6 +501,25 @@ def _quarantined_notes() -> int:
         return 0
 
 
+def index_trouble() -> str | None:
+    """Why the index itself may be incomplete or stale, or None: the index-side half of `snapshot`'s
+    `degraded`, for a reader of the derived tables (the caldav task push) that embedding trouble or a
+    quarantined note does not concern."""
+    threshold = _threshold()
+    if not _task_running and not _disabled:
+        return "the indexer is not running"
+    if any(max(s.index_consecutive_failures, s.rederive_incomplete, s.walk_incomplete) >= threshold
+           for s in _scopes.values()):
+        return "an index scope is failing"
+    if _enumeration_failures >= threshold:
+        return "the vault cannot be listed"
+    if _index_stalled(_now())[0]:
+        return "the index has stalled"
+    if not any(s.last_success_at is not None for s in _scopes.values()):
+        return "the indexer has no successful pass yet"
+    return None
+
+
 def snapshot() -> dict:
     """The `/health` `indexer` object. Counts only — nothing identifying."""
     threshold = _threshold()

@@ -683,3 +683,23 @@ def test_rechunk_waits_for_every_known_scope():
 def test_rechunk_reads_complete_when_indexing_is_disabled():
     indexer_health.mark_disabled()
     assert indexer_health.snapshot()["rechunk"] == "complete"
+
+
+def test_index_trouble_is_the_index_side_of_degraded_only(threshold):
+    """The caldav task push reads the task index: embedding trouble or a quarantined note does
+    not stop it, a failing index or no pass yet does."""
+    indexer_health.reset()
+    assert indexer_health.index_trouble() == "the indexer has no successful pass yet"
+    indexer_health.record_index(None, True)
+    assert indexer_health.index_trouble() is None
+    for _ in range(threshold):
+        indexer_health.record_embed(None, 1)
+    indexer_health.set_quarantine_count_provider(lambda: 2)
+    try:
+        assert indexer_health.snapshot()["status"] == "degraded"
+        assert indexer_health.index_trouble() is None
+    finally:
+        indexer_health.set_quarantine_count_provider(None)
+    for _ in range(threshold):
+        indexer_health.record_index(None, False)
+    assert indexer_health.index_trouble() == "an index scope is failing"

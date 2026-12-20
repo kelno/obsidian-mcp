@@ -24,6 +24,7 @@ import asyncio
 import dataclasses
 import datetime as dt
 import logging
+import os
 import re
 import uuid
 from dataclasses import dataclass
@@ -124,11 +125,19 @@ def startup():
     are not set up (each call then refuses as it says)."""
     try:
         cfg, _tz = _settings()
-    except _Refusal:
+    except _Refusal as refusal:
+        if os.environ.get("CALDAV_TASKS_CALENDAR", "").strip():
+            logger.warning("caldav task push: off: %s", refusal.message)
         return None
     if not cfg.tasks_calendar.strip():
         return keep_warm(cfg)
     from src.plugins.caldav import task_push
+
+    try:
+        task_push.event_time(cfg)
+    except ValueError as exc:
+        logger.error("caldav task push: off: %s", exc)
+        return keep_warm(cfg)
 
     async def both():
         await asyncio.gather(keep_warm(cfg), task_push.push_loop(cfg))
@@ -186,10 +195,18 @@ def _matching(calendars: list[client.CalendarInfo], given: str) -> list[client.C
     return []
 
 
-def _view(found: list[client.CalendarInfo], wanted: list[str]) -> _View:
+def _view(found: list[client.CalendarInfo], wanted: list[str], push_calendar: str = "") -> _View:
     events = [c for c in found if c.events]
     task_lists = [c for c in found if not c.events]
     notes = []
+    if push_calendar.strip():
+        # The task push's own calendar holds the vault's tasks, private ones included, and is rewritten from
+        # the vault: shown here it would hand their text to any agent, and an agent's change would be undone.
+        pushed = _matching(events, push_calendar.strip())
+        if pushed:
+            events = [c for c in events if c not in pushed]
+            notes.append(f"Left out because the server keeps it in line with the vault's tasks (read them with "
+                         f"list_tasks): {_names(pushed)}.")
     if task_lists:
         notes.append(f"Left out because they hold only tasks, not events: {_names(task_lists)}.")
     if not wanted:
@@ -214,7 +231,7 @@ def _view(found: list[client.CalendarInfo], wanted: list[str]) -> _View:
 
 
 async def _open_view(dav: client.Client, cfg: config.CalDavSettings) -> _View:
-    return _view(await dav.calendars(), cfg.calendars)
+    return _view(await dav.calendars(), cfg.calendars, cfg.tasks_calendar)
 
 
 def _pick(view: _View, given: str) -> client.CalendarInfo:

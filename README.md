@@ -946,7 +946,8 @@ its own day in front of its title; a repeating task shows its current
 occurrence only. The vault decides: an event changed or deleted in a calendar
 app is set back at the next pass, and only events the push made are touched,
 so give it a calendar of its own (shared with the agents' user, with edit
-rights):
+rights). The calendar tools leave that calendar out, since it holds every
+pushed task's text, private folders' included:
 
 ```
 CALDAV_TASKS_CALENDAR=Tasks
@@ -2460,7 +2461,7 @@ reason.
 | `CALDAV_TIMEZONE` | `TASKS_TIMEZONE` | The IANA zone event times are shown in, and times without an offset are read in |
 | `CALDAV_TIMEOUT_SECONDS` | `60` | How long one calendar tool call may wait on the CalDAV server, all its requests together (up to 120); room for a new session's logins, which take seconds each on a small Nextcloud |
 | `CALDAV_TASKS_CALENDAR` | empty | The calendar the task push keeps in line with the vault's dated tasks, by name or id; one of its own. Empty: no push |
-| `CALDAV_TASKS_EXCLUDE_TAGS` | empty | Tasks carrying any of these tags are not pushed (comma-separated or a JSON list) |
+| `CALDAV_TASKS_EXCLUDE_TAGS` | empty | Tasks whose tags include any of these are not pushed, as the Tasks plugin's `tags do not include` matches (a substring, so `#agent` also covers `#agents`); comma-separated or a JSON list |
 | `CALDAV_TASKS_TIME` | `09:00` | The time of day (HH:MM, in `CALDAV_TIMEZONE`) of each pushed event, a 15-minute event that reminds at its start. Empty: all-day events without a reminder |
 | `CALDAV_TASKS_INTERVAL_SECONDS` | `300` | How often the task push runs (60 to 86400) |
 | `MAIL_IMAP_HOST` / `MAIL_IMAP_PORT` | unset / `993` | With the `mail` plugin: the IMAP server |
