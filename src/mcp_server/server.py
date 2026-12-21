@@ -1405,7 +1405,7 @@ async def fetch_page(
     raw: bool = False,
     max_chars: int | None = None,
 ) -> FetchPageResult:
-    """Fetch a public web page and return its text to you. Nothing is saved to the vault.
+    """Open any public web page by its URL and return its text to you. Nothing is saved to the vault.
 
     Use it to read a page you have a URL for, or to get fresh random content:
     for example `https://en.wikipedia.org/wiki/Special:Random` for a random
