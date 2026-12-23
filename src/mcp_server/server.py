@@ -1611,16 +1611,19 @@ async def list_tasks(
         tags: `tags include …` for each, and all must match. Each is a
             case-insensitive substring of any tag on the line, so `#area/x`
             also matches `#area/x-y` and `#area/x/sub`, and `next` matches
-            `#nextweek`. Tags in the note's frontmatter do not count, as in
-            the plugin.
-        exclude_tags: `tags do not include …` for each.
+            `#nextweek`, and the result's `notes` say when a filter matched
+            tasks only through such other tags. An entry written as a regex,
+            `/^#next$/i`, is `tags regex matches …` instead, the plugin's exact
+            form. Tags in the note's frontmatter do not count, as in the
+            plugin.
+        exclude_tags: `tags do not include …` for each, or `tags regex does
+            not match …` for a regex, noted the same way.
         area: an area's tag, given as its slug (`agent-personnel`), tag
             (`#area/agent-personnel`) or main note's name. It is resolved
             through the `area_tag` frontmatter of the area's main note, to
             `tags include #area/<slug>`, which is a substring match as in
-            Obsidian, so `agent` also matches `#area/agent-personnel`, and the
-            result's `notes` say so. The folder never counts. Unknown areas are
-            refused.
+            Obsidian, noted as `tags` is. The folder never counts. Unknown
+            areas are refused.
         due / scheduled / starts / happens: `<field> <phrase>`, the phrase
             being `before`, `after`, `on`, `on or before` or `on or after`
             followed by `YYYY-MM-DD`, `today`, `tomorrow` or `yesterday`

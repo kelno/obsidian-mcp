@@ -13,6 +13,7 @@ implements that line with the plugin's semantics, from its 8.6.0 source:
 | `status.type is[ not] T` | `StatusTypeField` | the status type from the owner's status settings |
 | `path [does not ]include[s] S` | `PathField` / `TextField` | case-insensitive substring of the vault path, `.md` included |
 | `tags [do not ]include S` | `TagsField` / `MultiTextField` | case-insensitive substring of any tag on the line (`#` kept) |
+| `path/description/tags regex matches /R/F`, `… regex does not match /R/F` | `TextField` / `MultiTextField` | `R` found in the value, or in any tag (`#` kept), case-sensitive unless the flags hold `i`; `F` among `imsu` |
 | `description [does not ]include[s] S` | `DescriptionField` | substring, the global filter removed first |
 | `due/scheduled/starts/happens [before/after/on/on or before/on or after] D` | `DateField` | a missing date matches only for `starts`; `happens` = any of start, scheduled, due |
 | `has/no due/scheduled/start/happens date` | `DateField` | the date is present (even if invalid) / absent |
@@ -20,19 +21,24 @@ implements that line with the plugin's semantics, from its 8.6.0 source:
 | `(A) OR (B) …` | boolean combination | any of the parts |
 
 A line outside that set (a natural-language date, `sort by`, `group by`,
-`limit`, regex matching, …) is a `QueryError`, never ignored: a global query
+`limit`, …) is a `QueryError`, never ignored: a global query
 the tool cannot apply would make it answer a different question from the
 plugin's while looking right.
 
 Sorting is the plugin's `Sort.by`: the caller's sorter, then the default
 sorters (`task_format.default_sort_key`). `random` is the server's own shuffle
 and by nature cannot match the plugin's.
+
+A regex is the plugin's JavaScript one run by Python's `re`: the two agree on
+what a tag filter needs (anchors, classes, alternation, escapes), and a
+pattern `re` cannot compile is refused.
 """
 
 from __future__ import annotations
 
 import random
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import PurePosixPath
@@ -102,6 +108,11 @@ _TEXT_LINE = re.compile(
     r"(path|description|tags|tag)\s+(includes|include|does not include|do not include)\s(.*)\Z",
     re.I,
 )
+_REGEX_LINE = re.compile(r"(path|description|tags|tag)\s+regex\s+(matches|does not match)\s+(.+)\Z", re.I)
+#: A regex as the plugin writes one, `/pattern/flags`; also how a `tags` or
+#: `exclude_tags` entry asks for a regex line instead of a substring one.
+_REGEX_LITERAL = re.compile(r"/(.+)/([a-z]*)\Z", re.S)
+_REGEX_FLAGS = {"i": re.I, "m": re.M, "s": re.S, "u": 0}
 _STATUS_TYPE = re.compile(r"status\.type\s+(is|is not)\s+(\S+)\Z", re.I)
 _OR_LINE = re.compile(r"\((.+)\)\Z")
 
@@ -110,6 +121,43 @@ _DATE_ATTR = {"due": "due", "scheduled": "scheduled", "starts": "start", "start"
 
 def _date_of(entry: Entry, field: str) -> tf.TaskDate | None:
     return getattr(entry.task, _DATE_ATTR[field])
+
+
+def _field_value(field: str, global_filter: str) -> Callable[[Entry], list[str]]:
+    """The values a text line tests: the path, the description without the global filter, or every tag."""
+    if field == "path":
+        return lambda e: [e.path]
+    if field == "description":
+        return lambda e: [tf.js_trim(e.task.description.replace(global_filter, "", 1))]
+    return lambda e: list(e.task.tags)
+
+
+def compile_regex(literal: str, line: str) -> re.Pattern:
+    m = _REGEX_LITERAL.match(literal)
+    if not m:
+        raise QueryError(f"{line!r} needs its regex written as the plugin writes one, /pattern/flags")
+    unknown = sorted(set(m.group(2)) - set(_REGEX_FLAGS))
+    if unknown:
+        raise QueryError(f"{line!r} has the regex flag(s) {''.join(unknown)}, where the task tools take i, m, s and u")
+    flags = 0
+    for f in m.group(2):
+        flags |= _REGEX_FLAGS[f]
+    try:
+        return re.compile(m.group(1), flags)
+    except re.error as exc:
+        raise QueryError(f"the regex in {line!r} cannot be read ({exc})") from None
+
+
+def is_regex(tag: str) -> bool:
+    """Whether a `tags` / `exclude_tags` entry is a regex (`/^#next$/i`) rather than a substring."""
+    return bool(_REGEX_LITERAL.match(tag))
+
+
+def tag_line(tag: str, *, exclude: bool) -> str:
+    """The Tasks query line a `tags` (or, with `exclude`, `exclude_tags`) entry stands for."""
+    if is_regex(tag):
+        return f"tags regex {'does not match' if exclude else 'matches'} {tag}"
+    return f"tags {'do not include' if exclude else 'include'} {tag}"
 
 
 def parse_filter_line(line: str, today: date, *, global_filter: str = "") -> Filter:
@@ -132,19 +180,17 @@ def parse_filter_line(line: str, today: date, *, global_filter: str = "") -> Fil
         negate = m.group(1).lower() == "is not"
         return Filter(text, lambda e: (e.task.status.type == wanted) != negate)
 
+    if m := _REGEX_LINE.match(text):
+        value = _field_value(m.group(1).lower(), global_filter)
+        negate = m.group(2).lower() == "does not match"
+        pattern = compile_regex(m.group(3), text)
+        return Filter(text, lambda e: any(pattern.search(v) for v in value(e)) != negate)
+
     if m := _TEXT_LINE.match(text):
         field, operator, needle = m.group(1).lower(), m.group(2).lower(), m.group(3)
         negate = "not" in operator
         lowered_needle = needle.lower()
-        if field == "path":
-            def value(e: Entry) -> list[str]:
-                return [e.path]
-        elif field == "description":
-            def value(e: Entry) -> list[str]:
-                return [tf.js_trim(e.task.description.replace(global_filter, "", 1))]
-        else:
-            def value(e: Entry) -> list[str]:
-                return list(e.task.tags)
+        value = _field_value(field, global_filter)
         return Filter(text, lambda e: any(lowered_needle in v.lower() for v in value(e)) != negate)
 
     if m := _HAS_DATE.match(text):
@@ -195,7 +241,8 @@ def parse_filter_line(line: str, today: date, *, global_filter: str = "") -> Fil
 
     raise QueryError(
         f"the task tools cannot apply the Tasks query line {text!r}. The supported lines are done, not done, "
-        "status.type is …, path/description includes …, tags include …, due/scheduled/starts/happens "
+        "status.type is …, path/description includes …, tags include …, path/description/tags regex "
+        "matches /…/, due/scheduled/starts/happens "
         "before|after|on|on or before|on or after <date>, has/no … date, priority is [above|below|not] …"
     )
 
@@ -245,9 +292,9 @@ def query_lines(
     if area_tag:
         lines.append(f"tags include {area_tag}")
     for tag in tags or ():
-        lines.append(f"tags include {tag}")
+        lines.append(tag_line(tag, exclude=False))
     for tag in exclude_tags or ():
-        lines.append(f"tags do not include {tag}")
+        lines.append(tag_line(tag, exclude=True))
     for name, value in (("due", due), ("scheduled", scheduled), ("starts", starts), ("happens", happens)):
         if value:
             lowered = value.strip().lower()
@@ -262,6 +309,60 @@ def query_lines(
     if text:
         lines.append(f"description includes {text}")
     return lines
+
+
+@dataclass(frozen=True)
+class TagOverlap:
+    """Tasks a substring tag filter decided on only through other tags than the one it names (ledger F544)."""
+
+    #: The filter's needle, as given.
+    needle: str
+    #: The filter left these tasks out (`tags do not include`) rather than kept them.
+    excluded: bool
+    #: How many tasks, among those every other filter keeps.
+    count: int
+    #: The other tags that matched, most frequent first, then by name.
+    tags: tuple[str, ...]
+
+    def exact_regex(self) -> str:
+        """The regex entry matching the named tag and its nested tags alone, case-insensitive like the substring."""
+        name = re.sub(r"([\\^$.|?*+()\[\]{}/])", r"\\\1", self.needle.lstrip("#"))
+        return f"/^#{name}(\\/|$)/i"
+
+
+_SUBSTRING_TAG = re.compile(r"tags (include|do not include) (.+)\Z")
+
+
+def tag_overlaps(entries: list[Entry], filters: list[Filter], own: int) -> list[TagOverlap]:
+    """For each substring tag filter among the last `own` of `filters` (the call's own lines, after the plugin's
+    global query), the tasks it kept or left out only through other tags.
+
+    The plugin's `tags include agent` matches `#area/agent-personnel`, which an
+    agent asking for `#agent` doesn't see in the result, so the caller says it.
+    A tag is the named one when it equals it or is nested under it
+    (`#agent/x`), as Obsidian groups nested tags.
+    """
+    out = []
+    for i, f in enumerate(filters):
+        m = _SUBSTRING_TAG.match(f.line) if i >= len(filters) - own else None
+        if not m:
+            continue
+        excluded = m.group(1) == "do not include"
+        needle = m.group(2).casefold()
+        named = "#" + needle.lstrip("#")
+        others = [g for j, g in enumerate(filters) if j != i]
+        hits: Counter[str] = Counter()
+        count = 0
+        for e in entries:
+            matching = [t for t in e.task.tags if needle in t.casefold()]
+            if not matching or any(t.casefold() == named or t.casefold().startswith(named + "/") for t in matching):
+                continue
+            if all(g.test(e) for g in others):
+                count += 1
+                hits.update(matching)
+        if count:
+            out.append(TagOverlap(m.group(2), excluded, count, tuple(sorted(hits, key=lambda t: (-hits[t], t)))))
+    return out
 
 
 def run_query(
@@ -381,17 +482,6 @@ class AreaIndex:
             where = ", ".join(sorted(d.path for d in hits))
             raise QueryError(f"area {name!r} is ambiguous, because it is declared by {where}")
         return tags.pop()
-
-    def overlapping(self, tag: str) -> list[str]:
-        """Other declared area tags that `tags include #<tag>` also matches.
-
-        The plugin's tag filter is a substring match, so `#area/agent` also
-        selects `#area/agent-personnel`'s tasks. Parity keeps that meaning;
-        this names the overlap so the caller is told.
-        """
-        needle = ("#" + tag).casefold()
-        return sorted(d.tag for d in self._declarations
-                      if d.valid and d.tag != tag and needle in ("#" + d.tag).casefold())
 
     def area_for_path(self, path: str) -> str | None:
         """The area whose folder holds `path` (deepest folder wins), or None.

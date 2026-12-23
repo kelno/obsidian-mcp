@@ -10543,13 +10543,11 @@ async def fork_list_tasks_impl(
     try:
         task_settings, registry, today = await _task_context(uid)
         area_tag = None
-        overlaps: list[str] = []
         if area is not None:
             areas_index = await _area_index(uid)
             resolved = await _area_lookup.lookup(
                 areas_index, area, uid, workaround="pass tags=[\"#area/<slug>\"] instead of area meanwhile")
             area_tag = "#" + resolved
-            overlaps = areas_index.overlapping(resolved)
         lines = _tq.query_lines(
             path=path, status=status, status_types=status_types, tags=tags, exclude_tags=exclude_tags,
             area_tag=area_tag, due=due, scheduled=scheduled, starts=starts, happens=happens,
@@ -10586,10 +10584,10 @@ async def fork_list_tasks_impl(
             entries, filters, sort=sort, limit=limit, today=today, rng=random.SystemRandom()
         )
         problems.sort(key=lambda r: (r.file_path, r.line_number))
-        return page, total, problems
+        return page, total, problems, _tq.tag_overlaps(entries, filters, len(lines))
 
     try:
-        page, total, problems = await asyncio.to_thread(evaluate)
+        page, total, problems, overlaps = await asyncio.to_thread(evaluate)
     except _task_ops.TaskOpError as exc:
         return fail(str(exc), exc.code)
 
@@ -10626,11 +10624,7 @@ async def fork_list_tasks_impl(
         + [f"limit {limit}", "```"]
     )
     notes = []
-    if overlaps:
-        notes.append(
-            f"`tags include {area_tag}` is a substring match, as in Obsidian, so it also matches "
-            f"the tasks of {', '.join('#' + t for t in overlaps)}."
-        )
+    notes += [_tag_overlap_note(o, area_tag) for o in overlaps]
     if task_settings.global_query.strip():
         notes.append("The plugin's global query was applied as well, as Obsidian applies it to every query.")
     if sort == "random":
@@ -10660,6 +10654,25 @@ async def fork_list_tasks_impl(
         settings=task_settings.describe(),
         notes=notes or None,
     )
+
+
+#: How many of the other tags a tag filter matched a tag-overlap note names.
+TAG_OVERLAP_TAGS_SHOWN = 5
+
+
+def _tag_overlap_note(o: "_tq.TagOverlap", area_tag: str | None) -> str:
+    """Says which tasks a substring tag filter decided on only through other tags, and the exact form (F544)."""
+    named = "#" + o.needle.lstrip("#")
+    shown = ", ".join(o.tags[:TAG_OVERLAP_TAGS_SHOWN]) + (
+        f" and {len(o.tags) - TAG_OVERLAP_TAGS_SHOWN} more" if len(o.tags) > TAG_OVERLAP_TAGS_SHOWN else "")
+    tasks = "1 task" if o.count == 1 else f"{o.count} tasks"
+    if o.excluded:
+        return (f"`tags do not include {o.needle}` is a substring match, as in Obsidian, so it also left out {tasks} "
+                f"that carry no {named} and match it only through {shown}. To leave out {named} alone (and its nested tags), give "
+                f"`{o.exact_regex()}` in exclude_tags instead.")
+    where = "in tags instead of area" if o.needle == area_tag else "in tags instead"
+    return (f"`tags include {o.needle}` is a substring match, as in Obsidian, so {tasks} it matched carry no "
+            f"{named} and match it only through {shown}. To match {named} alone (and its nested tags), give `{o.exact_regex()}` {where}.")
 
 
 def _task_write_parameters(tool: str, expected_hash: str | None, path: str):

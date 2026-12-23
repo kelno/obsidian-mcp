@@ -253,6 +253,32 @@ async def test_task_writes_record_attributed_feed_events_and_refresh_upstreams_r
     assert [(r.text.split()[0], r.status_char) for r in upstream_rows] == [("first", "x"), ("second", " ")]
 
 
+async def test_a_tag_filter_matching_other_tags_says_so_and_gives_the_exact_form(sessionmaker, vault):
+    """F544: `exclude_tags=["agent"]` also drops #area/agent-personnel's tasks; the note says how many and gives
+    the regex that drops #agent alone, which keeps them."""
+    write(vault, "Areas/Agent personnel/Agent personnel.md", "---\narea_tag: area/agent-personnel\n---\n"
+          "- [ ] owner's #area/agent-personnel\n- [ ] an agent's #agent #area/agent-personnel\n")
+    write(vault, "Areas/Agent/Agent.md", "---\narea_tag: area/agent\n---\n- [ ] agent area #area/agent\n")
+    await indexer.index_vault(user_id=None)
+
+    dropped = await tools.fork_list_tasks_impl(exclude_tags=["agent"])
+    assert dropped.tasks == []
+    [note] = dropped.notes
+    assert note.startswith("`tags do not include agent` is a substring match, as in Obsidian, so it also left out 2 "
+                           "tasks that carry no #agent and match it only through #area/agent, #area/agent-personnel.")
+    regex = "/^#agent(\\/|$)/i"
+    assert f"give `{regex}` in exclude_tags instead" in note
+    exact = await tools.fork_list_tasks_impl(exclude_tags=[regex])
+    assert sorted(t.description for t in exact.tasks) == ["agent area #area/agent", "owner's #area/agent-personnel"]
+    assert exact.notes is None and f"tags regex does not match {regex}" in exact.query
+
+    by_area = await tools.fork_list_tasks_impl(area="area/agent")
+    assert len(by_area.tasks) == 3
+    assert ("so 2 tasks it matched carry no #area/agent and match it only through #area/agent-personnel. To match "
+            "#area/agent alone "
+            "(and its nested tags), give `/^#area\\/agent(\\/|$)/i` in tags instead of area.") in by_area.notes[0]
+
+
 async def test_list_tasks_reports_a_line_changed_on_disk_as_stale(sessionmaker, vault):
     write(vault, "s.md", "- [ ] before\n")
     await indexer.index_vault(user_id=None)

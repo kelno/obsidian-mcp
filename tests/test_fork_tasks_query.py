@@ -4,6 +4,7 @@ Parity cases: each test names the Tasks query and the tasks the plugin returns
 for it, from the plugin's 8.6.0 filter code.
 """
 
+import re
 from datetime import date
 import random
 
@@ -252,8 +253,71 @@ def test_area_from_folder_deepest_wins_and_root_notes_do_not_claim_the_vault():
     assert idx.area_for_path("elsewhere/z.md") is None
 
 
-def test_area_overlap_is_named():
-    rows = AREA_ROWS + [("projects/Agent/Agent.md", {"area_tag": "area/agent"})]
-    idx = tq.AreaIndex.from_rows(rows)
-    assert idx.overlapping("area/agent") == ["area/agent-personnel", "area/agent-sub"]
-    assert idx.overlapping("area/arret-maladie") == []
+AGENT = [
+    entry("a.md", 1, "- [ ] mine #area/agent-personnel"),
+    entry("a.md", 2, "- [ ] theirs #agent #area/agent-personnel"),
+    entry("a.md", 3, "- [ ] nested #agent/check"),
+    entry("a.md", 4, "- [ ] other #area/agent-personnel #area/agents"),
+    entry("a.md", 5, "- [x] done #area/agent-personnel ✅ 2026-10-01"),
+    entry("a.md", 6, "- [ ] plain"),
+]
+
+
+def overlaps(lines, entries, own=None):
+    filters = [tq.parse_filter_line(line, TODAY) for line in lines]
+    return tq.tag_overlaps(entries, filters, len(lines) if own is None else own)
+
+
+def test_an_exclude_tag_dropping_tasks_only_through_other_tags_is_named():
+    """F544: `tags do not include agent` also drops #area/agent-personnel's tasks; the overlap names them, counting
+    only tasks the other filters keep, and leaves out tasks carrying the tag itself or one nested under it."""
+    [o] = overlaps(["not done", "tags do not include agent"], AGENT)
+    assert (o.needle, o.excluded, o.count) == ("agent", True, 2)
+    assert o.tags == ("#area/agent-personnel", "#area/agents")
+    assert o.exact_regex() == "/^#agent(\\/|$)/i"
+    # The exact form keeps them, as the plugin's `tags regex does not match` would.
+    got, _ = select(["not done", tq.tag_line(o.exact_regex(), exclude=True)], AGENT)
+    assert got == ["mine #area/agent-personnel", "other #area/agent-personnel #area/agents", "plain"]
+
+
+def test_an_include_tag_matching_only_through_other_tags_is_named():
+    [o] = overlaps(["tags include #area/agent"], AGENT)
+    assert (o.excluded, o.count, o.tags[0]) == (False, 4, "#area/agent-personnel")
+    assert o.exact_regex() == "/^#area\\/agent(\\/|$)/i"
+    assert select([tq.tag_line(o.exact_regex(), exclude=False)], AGENT)[0] == []
+
+
+def test_no_overlap_when_every_match_carries_the_tag_and_the_global_query_is_not_the_callers():
+    assert overlaps(["tags include #area/agent-personnel"], AGENT) == []
+    assert overlaps(["tags do not include plain"], AGENT) == []
+    assert overlaps(["tags do not include agent", "not done"], AGENT, own=1) == []   # the global query's line
+
+
+def test_a_regex_entry_becomes_a_regex_line():
+    assert tq.tag_line("/^#next$/", exclude=False) == "tags regex matches /^#next$/"
+    assert tq.tag_line("/^#next$/i", exclude=True) == "tags regex does not match /^#next$/i"
+    assert tq.tag_line("#area/x", exclude=False) == "tags include #area/x"
+
+
+def test_regex_lines_follow_the_plugin():
+    # tags regex matches /#area\/x$/ -> one, five (case-sensitive: not three #Area/X/sub)
+    got, _ = select(["tags regex matches /#area\\/x$/"], ENTRIES)
+    assert sorted(got) == ["five #area/x", "one #area/x"]
+    got, _ = select(["tags regex matches /^#area\\/x(\\/|$)/i"], ENTRIES)
+    assert sorted(got) == ["five #area/x", "one #area/x", "three #Area/X/sub"]
+    got, _ = select(["not done", "tags regex does not match /^#next$/"], ENTRIES)
+    assert sorted(got) == ["one #area/x", "six #nextweek", "three #Area/X/sub", "two #area/x-other"]
+    got, _ = select(["path regex matches /^Tasks/"], ENTRIES)
+    assert len(got) == 4
+    got, _ = select(["description regex does not match /e/"], ENTRIES)
+    assert got == []
+
+
+@pytest.mark.parametrize("line, why", [
+    ("tags regex matches /(/", "cannot be read"),
+    ("tags regex matches /x/g", "flag(s) g"),
+    ("tags regex matches x", "/pattern/flags"),
+])
+def test_a_bad_regex_is_refused(line, why):
+    with pytest.raises(tq.QueryError, match=re.escape(why)):
+        tq.parse_filter_line(line, TODAY)
