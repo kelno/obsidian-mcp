@@ -434,6 +434,21 @@ vector is re-inserted with the new chunk's locator, so a heading inserted above
 a section re-embeds nothing and still records the shifted ordinals. See
 "Heading-aware chunks (#355)" below.
 
+
+### The chunk-vector cache (fork, 2026-12-23, F128, D-122)
+
+Stored-row reuse only sees vectors a note's earlier attempt **stored**, and an attempt stores nothing unless every chunk came back ("No partial row surgery" above). On a slow embedder, a large note's attempt whose 40th slice timed out threw away the 39 vectors before it, and the next pass sent them again, to a server that was already overloaded. So the vectors an attempt computed are kept in process when it ends without storing them, and the next attempt takes them instead of sending those chunks again.
+
+- **Filled slice by slice.** Every provider sends its batch through one loop, `_embed_in_slices`, which calls `on_slice` with each slice's vectors as they come back (a slice whose answer lacks one vector per input is refused whole, so a vector is always attributable to its input). `embed_note` collects them, and on every exit that stores nothing (a provider failure, a cardinality refusal, a generation mismatch, `StaleCertification` or any other exception) puts them in `_CHUNK_VECTOR_CACHE`. A note that is stored puts nothing there and drops the entries it used, since reuse now finds them in `note_embeddings`.
+- **Read where reuse is.** After stored-row reuse, each chunk still to send is looked up; a hit is not sent. Only the certified path uses it, as only it does the reuse lookup.
+- **The key is everything that decides the vector**: the SHA-256 of the exact text sent (prefix, chunk, the document instruction applied), this process's embedding fingerprint, and **when the stored fingerprint was last written** (`indexer_state.updated_at`, read by `_lookup_reusable_vectors` with the fingerprint, only when it is present and equal). Every reset rewrites the fingerprint, even unchanged, so a vector computed before a reset never answers after one, which closes the L1 case (a model re-pulled under the same tag) the way gate 3 does for stored rows.
+- **Re-checked under the lock.** When an attempt took any cached vector, `_generation_matches(cached_under=…)` requires the fingerprint still present, equal, and written at the time the lookup saw; a reset during the provider call refuses with the mismatch disposition, as it does for reused rows. A reset run as a one-off container, in another process, is caught the same way, since it goes through the database.
+- **Bounded**: `CHUNK_VECTOR_CACHE_ENTRIES` (`MAX_CHUNKS_PER_NOTE`, 1,000), least recently used dropped first, stored as `array("d")` like the query-embedding cache (the two share `_VectorLRU`), so about 8 MiB at 1,024 dimensions at most.
+- **Accounting is unchanged**: `on_provider_call` and `chunks_submitted` count the chunks sent, so a retry that sends three of six chunks debits three, and one that needs to send nothing makes no attempt.
+- **Logged**, so the journal shows it: the provider-failure warning says how many of the chunks sent came back and are kept, and an attempt that takes kept vectors logs how many, at INFO.
+
+Limits, accepted (AI suggestion): the cache is lost on a restart (a deploy, a crash), after which the note re-sends every chunk as before; a timed-out request may still be running at the provider, so the retry's first chunk can queue behind it, as before; a kept vector can be pushed out by another failing note's before its own note is retried, if both together exceed the bound. A table in the database would survive a restart at the cost of a migration and a second store of vectors with its own cleanup; with one worker and passes minutes apart, the in-process cache answers the case that was seen.
+
 ## Heading-aware chunks (#355)
 
 **Sectioning.** `chunk_note_bounded` (`src/services/embeddings.py`) splits the

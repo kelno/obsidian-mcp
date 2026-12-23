@@ -37,7 +37,7 @@ class _Provider:
             return list(self.vectors[text])
         return [float(len(text)), 0.25, -0.5]
 
-    async def embed_batch(self, texts, *, kind):
+    async def embed_batch(self, texts, *, kind, on_slice=None):
         return [await self.embed_one(t, kind=kind) for t in texts]
 
 
@@ -179,7 +179,7 @@ async def test_a_hit_is_not_a_pending_query(provider):
 
 
 async def test_the_cache_is_bounded_least_recently_used_first(provider, monkeypatch):
-    monkeypatch.setattr(embeddings, "_QUERY_EMBEDDING_CACHE", embeddings._QueryEmbeddingCache(2))
+    monkeypatch.setattr(embeddings, "_QUERY_EMBEDDING_CACHE", embeddings._VectorLRU(2))
     await embeddings.get_embedding("a", kind="query")
     await embeddings.get_embedding("b", kind="query")
     await embeddings.get_embedding("a", kind="query")  # hit: "a" is now the most recent

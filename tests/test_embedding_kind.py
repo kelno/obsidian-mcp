@@ -67,7 +67,7 @@ def _recording_provider(monkeypatch):
             inputs.append((kind, text))
             return [0.0]
 
-        async def embed_batch(self, texts, *, kind):
+        async def embed_batch(self, texts, *, kind, on_slice=None):
             inputs.extend((kind, t) for t in texts)
             return [[0.0] for _ in texts]
 

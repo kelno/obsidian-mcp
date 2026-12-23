@@ -59,6 +59,7 @@ import enum
 import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -253,6 +254,28 @@ async def get_state(session: AsyncSession, key: str) -> str | None:
         {"key": key},
     )
     return result.scalar_one_or_none()
+
+
+async def get_state_written(
+    session: AsyncSession, key: str
+) -> tuple[str | None, datetime | None]:
+    """`get_state`'s value and the time it was last written, `(None, None)`
+    when no row holds it.
+
+    The write time tells two writes of one value apart: a reset records the
+    fingerprint it already found, so the value alone cannot show that every
+    stored vector was wiped in between, while `set_state` stamps every write.
+    The chunk-vector cache keys its entries by it (see `embeddings.embed_note`).
+    """
+    row = (
+        await session.execute(
+            text("SELECT value, updated_at FROM indexer_state WHERE key = :key"),
+            {"key": key},
+        )
+    ).one_or_none()
+    if row is None:
+        return None, None
+    return row[0], row[1]
 
 
 async def set_state(session: AsyncSession, key: str, value: str) -> None:

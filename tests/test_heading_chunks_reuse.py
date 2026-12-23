@@ -10,6 +10,7 @@ no surface compares chunking versions with `<` or `>`.
 """
 import pathlib
 import re
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -82,11 +83,19 @@ def test_input_digest_is_order_sensitive_and_stable():
 # ── the reuse lookup ───────────────────────────────────────────────────────
 
 
+#: The stored fingerprint's write time, as the stub sessions answer it.
+WRITTEN = datetime(2026, 12, 23, tzinfo=UTC)
+
+
 class _R:
-    def __init__(self, rows=(), scalar=None, rowcount=1):
+    def __init__(self, rows=(), scalar=None, rowcount=1, one=None):
         self._rows = list(rows)
         self._scalar = scalar
+        self._one = one
         self.rowcount = rowcount
+
+    def one_or_none(self):
+        return self._one
 
     def all(self):
         return self._rows
@@ -113,7 +122,7 @@ class _LookupSession:
         if "to_regclass" in sql:
             return _R(scalar="indexer_state")
         if "indexer_state" in sql:
-            return _R(scalar=embedding_fingerprint())
+            return _R(one=(embedding_fingerprint(), WRITTEN))
         if "embedded_chunking_version" in sql and "note_embeddings" not in sql:
             return _R(scalar=self.version)
         return _R(rows=self.rows)
@@ -130,7 +139,8 @@ async def test_the_lookup_keys_on_prefix_and_text_and_skips_null_prefixes():
     found = await embeddings._lookup_reusable_vectors(
         _LookupSession(CHUNKING_VERSION, rows), 5
     )
-    assert found == {("T > H", "chunk"): (1, [0.1], "chunk")}
+    assert found.rows == {("T > H", "chunk"): (1, [0.1], "chunk")}
+    assert found.fingerprint_written == WRITTEN
 
 
 async def test_a_version_1_row_is_keyed_by_its_own_frozen_formatter():
@@ -138,7 +148,7 @@ async def test_a_version_1_row_is_keyed_by_its_own_frozen_formatter():
     it matches a v2 chunk only when no whitespace run longer than 8 is in it."""
     run = "a" + " " * 12 + "b"
     rows = [(1, "plain chunk", "T > H", [0.1]), (2, run, "T > H", [0.2])]
-    found = await embeddings._lookup_reusable_vectors(_LookupSession(1, rows), 5)
+    found = (await embeddings._lookup_reusable_vectors(_LookupSession(1, rows), 5)).rows
     assert ("T > H", embeddings.embedded_text("plain chunk")) in found
     assert ("T > H", embeddings.embedded_text(run)) not in found
     assert found[("T > H", run)] == (2, [0.2], run)
@@ -148,9 +158,9 @@ async def test_a_version_2_row_reuses_across_equal_embedded_inputs():
     """Two raw texts that the v2 formatter maps to one input share a vector;
     the stored text is carried for the under-lock re-check."""
     stored = "a" + " " * 9 + "b"
-    found = await embeddings._lookup_reusable_vectors(
+    found = (await embeddings._lookup_reusable_vectors(
         _LookupSession(2, [(1, stored, "T > H", [0.1])]), 5
-    )
+    )).rows
     assert found[("T > H", embeddings.embedded_text("a" + " " * 20 + "b"))] == (
         1, [0.1], stored
     )
@@ -160,16 +170,21 @@ async def test_a_version_2_row_reuses_across_equal_embedded_inputs():
 async def test_another_chunking_version_never_reuses(version):
     rows = [(1, "chunk", "T > H", [0.1])]
     session = _LookupSession(version, rows)
-    assert await embeddings._lookup_reusable_vectors(session, 5) == {}
+    found = await embeddings._lookup_reusable_vectors(session, 5)
+    assert found.rows == {}
     assert not any("note_embeddings" in s for s in session.statements)
+    # The chunk-vector cache keys on the exact input, not on the stored rows'
+    # version, so the fingerprint still licenses it.
+    assert found.fingerprint_written == WRITTEN
 
 
 # ── the under-lock recheck compares the prefix ─────────────────────────────
 
 
 class _LockSession:
-    def __init__(self, surviving):
+    def __init__(self, surviving, written=WRITTEN):
         self.surviving = surviving
+        self.written = written
 
     async def execute(self, stmt, *_a, **_k):
         sql = str(stmt)
@@ -178,7 +193,7 @@ class _LockSession:
         if "pg_advisory_xact_lock" in sql or "lock_timeout" in sql.lower():
             return _R()
         if "indexer_state" in sql:
-            return _R(scalar=embedding_fingerprint())
+            return _R(one=(embedding_fingerprint(), self.written))
         return _R(rows=self.surviving)
 
 
@@ -192,6 +207,23 @@ async def test_the_recheck_fails_when_a_reused_rows_prefix_changed():
         _LockSession([(1, "chunk", "T > Other")]), note, reused
     ) is False
     assert await embeddings._generation_matches(_LockSession([]), note, reused) is False
+
+
+async def test_the_recheck_refuses_cached_vectors_after_a_fingerprint_rewrite():
+    """F128: vectors from the chunk-vector cache were licensed by the
+    fingerprint as written at the lookup; a reset rewrites it, even unchanged."""
+    note = SimpleNamespace(id=5, file_path="n.md")
+    later = datetime(2026, 12, 24, tzinfo=UTC)
+    assert await embeddings._generation_matches(
+        _LockSession([]), note, {}, cached_under=WRITTEN
+    ) is True
+    assert await embeddings._generation_matches(
+        _LockSession([], written=later), note, {}, cached_under=WRITTEN
+    ) is False
+    # Without cached vectors the write time is not compared.
+    assert await embeddings._generation_matches(
+        _LockSession([], written=later), note, {}
+    ) is True
 
 
 # ── certification stamps ───────────────────────────────────────────────────
@@ -244,7 +276,7 @@ async def test_the_uncertified_path_stamps_too():
         def add(self, row):
             self.added.append(row)
 
-    async def batch(texts, *, kind):
+    async def batch(texts, *, kind, on_slice=None):
         return [[0.0] for _ in texts]
 
     note = SimpleNamespace(id=1, file_path="n.md", title="N", tags=None,

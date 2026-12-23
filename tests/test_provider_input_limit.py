@@ -582,6 +582,9 @@ class _StateResult:
     def scalar_one_or_none(self):
         return None
 
+    def one_or_none(self):
+        return None
+
 
 class _RecordingSession:
     """The minimal `AsyncSession` stand-in `embed_note`'s failure path needs.

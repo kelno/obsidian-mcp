@@ -9,8 +9,9 @@ import time
 from array import array
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import lru_cache
-from typing import Callable, Literal, Protocol
+from typing import Awaitable, Callable, Literal, Protocol
 
 import httpx
 from sqlalchemy import delete, select, text, update
@@ -31,7 +32,7 @@ from src.services.index_state import (
     active_embedding_model,
     compare_fingerprint,
     embedding_fingerprint,
-    get_state,
+    get_state_written,
     state_table_exists,
 )
 from src.services.links import BODY, scan_fences
@@ -1102,14 +1103,58 @@ def note_provider_inputs(
 EmbeddingKind = Literal["query", "document"]
 
 
+#: Called with each slice's vectors as the provider returns them: the offset
+#: of the slice's first input in the batch, and one vector per input of it.
+OnSlice = Callable[[int, list[list[float]]], None]
+
+
 class EmbeddingProvider(Protocol):
     """A provider receives `kind` so a backend with a native input type can map
-    it. The query instruction is applied above this layer, once."""
+    it. The query instruction is applied above this layer, once.
+
+    `embed_batch` sends its texts in slices and calls `on_slice` with each
+    slice's vectors as they come back, so a caller keeps what was computed
+    before a later slice fails (see `embed_note`)."""
 
     async def embed_one(self, text: str, *, kind: EmbeddingKind) -> list[float]: ...
     async def embed_batch(
-        self, texts: list[str], *, kind: EmbeddingKind
+        self,
+        texts: list[str],
+        *,
+        kind: EmbeddingKind,
+        on_slice: OnSlice | None = None,
     ) -> list[list[float]]: ...
+
+
+async def _embed_in_slices(
+    texts: list[str],
+    *,
+    size: int,
+    kind: EmbeddingKind,
+    post: Callable[[list[str]], Awaitable[list[list[float]]]],
+    on_slice: OnSlice | None,
+) -> list[list[float]]:
+    """Every provider's batch loop: consecutive slices of `size` inputs, one
+    `post` each, in order, each waiting first for pending queries ("Queries go
+    first"). A slice's answer must carry one vector per input, or none of it
+    is used, so what `on_slice` receives can always be attributed to its
+    inputs."""
+    out: list[list[float]] = []
+    for start in range(0, len(texts), size):
+        piece = texts[start : start + size]
+        # Outside the slice's own timeout: waiting for queries is not request
+        # time.
+        await _let_queries_go_first(kind)
+        vectors = await post(piece)
+        if len(vectors) != len(piece):
+            raise RuntimeError(
+                f"The provider returned {len(vectors)} vectors for a slice of "
+                f"{len(piece)} inputs"
+            )
+        if on_slice is not None:
+            on_slice(start, vectors)
+        out.extend(vectors)
+    return out
 
 
 def _coerce_keep_alive(value: str):
@@ -1547,7 +1592,11 @@ class OllamaProvider:
         return (await self._embed_inputs([text]))[0]
 
     async def embed_batch(
-        self, texts: list[str], *, kind: EmbeddingKind
+        self,
+        texts: list[str],
+        *,
+        kind: EmbeddingKind,
+        on_slice: OnSlice | None = None,
     ) -> list[list[float]]:
         """Embed in consecutive fixed-size slices, one `/api/embed` request per
         slice. **The per-request timeout is the only deadline, deliberately**
@@ -1574,19 +1623,20 @@ class OllamaProvider:
         Liveness is unaffected: a provider that stops responding still fails
         within one request timeout. Nothing here retries.
         """
-        size = settings.ollama_embed_batch_size
-        results: list[list[float]] = []
-        for start in range(0, len(texts), size):
-            # Outside the slice's `wait_for`: waiting for queries is not
-            # request time.
-            await _let_queries_go_first(kind)
-            results.extend(
-                await asyncio.wait_for(
-                    self._embed_inputs(texts[start : start + size]),
-                    timeout=settings.ollama_request_timeout_seconds,
-                )
+
+        async def post(piece: list[str]) -> list[list[float]]:
+            return await asyncio.wait_for(
+                self._embed_inputs(piece),
+                timeout=settings.ollama_request_timeout_seconds,
             )
-        return results
+
+        return await _embed_in_slices(
+            texts,
+            size=settings.ollama_embed_batch_size,
+            kind=kind,
+            post=post,
+            on_slice=on_slice,
+        )
 
 
 class OpenAIProvider:
@@ -1667,17 +1717,19 @@ class OpenAIProvider:
         return result[0]
 
     async def embed_batch(
-        self, texts: list[str], *, kind: EmbeddingKind
+        self,
+        texts: list[str],
+        *,
+        kind: EmbeddingKind,
+        on_slice: OnSlice | None = None,
     ) -> list[list[float]]:
-        if not texts:
-            return []
-        out: list[list[float]] = []
-        size = settings.openai_embed_batch_size
-        for start in range(0, len(texts), size):
-            sub = texts[start : start + size]
-            await _let_queries_go_first(kind)
-            out.extend(await self._post(sub))
-        return out
+        return await _embed_in_slices(
+            texts,
+            size=settings.openai_embed_batch_size,
+            kind=kind,
+            post=self._post,
+            on_slice=on_slice,
+        )
 
 
 # ── TEI_API_KEY (#426) ──────────────────────────────────────────────────────
@@ -2003,18 +2055,22 @@ class TeiProvider:
         return result[0]
 
     async def embed_batch(
-        self, texts: list[str], *, kind: EmbeddingKind
+        self,
+        texts: list[str],
+        *,
+        kind: EmbeddingKind,
+        on_slice: OnSlice | None = None,
     ) -> list[list[float]]:
         if not texts:
             return []
         await _require_tei_verified()
-        size = settings.tei_embed_batch_size
-        out: list[list[float]] = []
-        for start in range(0, len(texts), size):
-            # Outside the slice deadline: waiting for queries is not slice time.
-            await _let_queries_go_first(kind)
-            out.extend(await self._post_slice(texts[start : start + size]))
-        return out
+        return await _embed_in_slices(
+            texts,
+            size=settings.tei_embed_batch_size,
+            kind=kind,
+            post=self._post_slice,
+            on_slice=on_slice,
+        )
 
 
 # ── Queries go first (fork, 2026-11-19) ─────────────────────────────────────
@@ -2163,8 +2219,9 @@ def _with_instruction(text_input: str, kind: EmbeddingKind) -> str:
 QUERY_EMBEDDING_CACHE_ENTRIES = 256
 
 
-class _QueryEmbeddingCache:
-    """A bounded LRU of query vectors. Stored as `array("d")` when every
+class _VectorLRU:
+    """A bounded LRU of vectors: the query-embedding cache, and the
+    chunk-vector cache of `embed_note`. Stored as `array("d")` when every
     element is a Python float (exact: a float is a double), else as a tuple;
     a hit returns a new list either way."""
 
@@ -2194,11 +2251,44 @@ class _QueryEmbeddingCache:
         while len(self._entries) > self.max_entries:
             self._entries.popitem(last=False)
 
+    def pop(self, key: tuple) -> None:
+        self._entries.pop(key, None)
+
     def clear(self) -> None:
         self._entries.clear()
 
 
-_QUERY_EMBEDDING_CACHE = _QueryEmbeddingCache(QUERY_EMBEDDING_CACHE_ENTRIES)
+_QUERY_EMBEDDING_CACHE = _VectorLRU(QUERY_EMBEDDING_CACHE_ENTRIES)
+
+#: Chunk vectors kept from attempts that stored nothing: one note's worth at
+#: the cap, about 8 MiB at 1,024 dimensions.
+CHUNK_VECTOR_CACHE_ENTRIES = MAX_CHUNKS_PER_NOTE
+
+#: The vectors a note's attempt computed before it failed, so the next attempt
+#: sends only the rest (F128). See "The chunk-vector cache" in
+#: docs/architecture/indexing-and-embeddings.md.
+_CHUNK_VECTOR_CACHE = _VectorLRU(CHUNK_VECTOR_CACHE_ENTRIES)
+
+
+def _chunk_vector_key(
+    provider_input: str, fingerprint: str, fingerprint_written: datetime
+) -> tuple:
+    """Everything that decides a stored chunk's vector: the exact text sent
+    (the document instruction applied, held as its SHA-256), the embedding
+    fingerprint, and when the stored fingerprint was last written, which
+    every reset changes, so a vector computed before a reset never answers
+    after it, even under an unchanged fingerprint (L1)."""
+    sent = _with_instruction(provider_input, "document")
+    return (
+        hashlib.sha256(sent.encode("utf-8", "surrogatepass")).digest(),
+        fingerprint,
+        fingerprint_written,
+    )
+
+
+def clear_chunk_vector_cache() -> None:
+    """Drop every kept chunk vector (tests)."""
+    _CHUNK_VECTOR_CACHE.clear()
 
 
 def _provider_endpoint() -> str:
@@ -2277,10 +2367,10 @@ async def get_embedding(
 
 
 async def get_embeddings_batch(
-    texts: list[str], *, kind: EmbeddingKind
+    texts: list[str], *, kind: EmbeddingKind, on_slice: OnSlice | None = None
 ) -> list[list[float]]:
     return await get_provider().embed_batch(
-        [_with_instruction(t, kind) for t in texts], kind=kind
+        [_with_instruction(t, kind) for t in texts], kind=kind, on_slice=on_slice
     )
 
 
@@ -2523,6 +2613,8 @@ async def _generation_matches(
     session: AsyncSession,
     note: NoteMetadata,
     reused_rows: dict[int, tuple[str, str]] | None = None,
+    *,
+    cached_under: datetime | None = None,
 ) -> bool:
     """Take the generation lock and re-read the embedding fingerprint under it.
 
@@ -2578,12 +2670,19 @@ async def _generation_matches(
     fingerprint (L1). Row ids come from a sequence and `note_embeddings` rows
     are never updated in place, so a surviving id is the same row, carrying
     the same vector.
+
+    **`cached_under`** is the stored fingerprint's write time that licensed
+    the vectors `embed_note` took from the chunk-vector cache, given only when
+    it took any. The same licence, re-established the same way: the
+    fingerprint must still be present and equal, and written at that time, so
+    a reset since the lookup, which rewrites it, refuses.
     """
+    licensed = bool(reused_rows) or cached_under is not None
     if not await state_table_exists(session):
         # Before the lock, deliberately: nothing to compare means nothing to
         # serialise against, and `to_regclass` takes no row or table lock, so
         # the ordering rule is untouched either way.
-        if reused_rows:
+        if licensed:
             # Reuse required a present fingerprint; the table that held it is
             # gone, so nothing licenses the reused vectors any more.
             logger.warning(
@@ -2595,10 +2694,9 @@ async def _generation_matches(
         return True
     await acquire_generation_lock(session)
     current = embedding_fingerprint()
-    verdict = compare_fingerprint(
-        await get_state(session, KEY_EMBEDDING_FINGERPRINT), current
-    )
-    if verdict.status is FingerprintStatus.ABSENT and reused_rows:
+    stored, written = await get_state_written(session, KEY_EMBEDDING_FINGERPRINT)
+    verdict = compare_fingerprint(stored, current)
+    if verdict.status is FingerprintStatus.ABSENT and licensed:
         logger.warning(
             "Refusing to certify %s: its reused vectors were licensed by a "
             "stored fingerprint that is now absent. Nothing was written; a "
@@ -2607,6 +2705,15 @@ async def _generation_matches(
         )
         return False
     if verdict.status in (FingerprintStatus.MATCH, FingerprintStatus.ABSENT):
+        if cached_under is not None and written != cached_under:
+            logger.warning(
+                "Refusing to certify %s: the embedding fingerprint was "
+                "rewritten (a reset) since the vectors it took from the "
+                "chunk-vector cache were licensed. Nothing was written; a "
+                "later pass will embed it.",
+                note.file_path,
+            )
+            return False
         if reused_rows:
             # After the advisory lock, so this SELECT's table lock keeps the
             # lock-first ordering.
@@ -2762,9 +2869,10 @@ async def embed_note(
     # `_lookup_reusable_vectors`. Only the certified path reuses: ending the
     # transaction is only safe for a caller that has already ended its own,
     # which both production callers do before they call this function.
-    reusable: dict[tuple[str, str], tuple[int, object, str]] = {}
+    lookup = _ReuseLookup(rows={}, fingerprint_written=None)
     if certified_hash is not None:
-        reusable = await _lookup_reusable_vectors(session, note.id)
+        lookup = await _lookup_reusable_vectors(session, note.id)
+    reusable = lookup.rows
 
     vectors: list[object | None] = [None] * len(specs)
     #: Stored row id → the `(chunk_text, embed_prefix)` it was looked up with.
@@ -2785,7 +2893,44 @@ async def embed_note(
         # maps both to one input.
         reused_rows[row_id] = (stored_text, prefix)
     reusable.clear()
+
+    # ── The chunk-vector cache (F128) ────────────────────────────────────
+    # What an earlier attempt computed before it failed, keyed by the exact
+    # input and by the stored fingerprint as this lookup licensed it, so the
+    # chunks it already paid for are not sent again. Licensed like reuse,
+    # and re-checked under the generation lock the same way.
+    cache_keys: dict[int, tuple] = {}
+    from_cache: list[int] = []
+    if lookup.fingerprint_written is not None:
+        fingerprint = embedding_fingerprint()
+        still_to_send: list[int] = []
+        for i in to_send:
+            cache_keys[i] = _chunk_vector_key(
+                inputs[i], fingerprint, lookup.fingerprint_written
+            )
+            kept = _CHUNK_VECTOR_CACHE.get(cache_keys[i])
+            if kept is None:
+                still_to_send.append(i)
+            else:
+                vectors[i] = kept
+                from_cache.append(i)
+        to_send = still_to_send
+        if from_cache:
+            logger.info(
+                "Embedding %s: %d chunk vectors computed by an earlier "
+                "attempt are reused, %d chunks to send",
+                note.file_path, len(from_cache), len(to_send),
+            )
     sent = [inputs[i] for i in to_send]
+
+    #: The vectors this attempt computed, by chunk, as each slice returns.
+    #: Kept in the cache if the attempt ends without storing them.
+    computed: dict[int, object] = {}
+
+    def keep_slice(offset: int, slice_vectors: list[list[float]]) -> None:
+        for j, vector in enumerate(slice_vectors):
+            computed[to_send[offset + j]] = vector
+
 
     # ── The accounting boundary, and it is *here* ────────────────────────
     # The caller used to account for the provider call from the returned
@@ -2808,137 +2953,174 @@ async def embed_note(
     # and neither does a note whose every chunk reused a stored vector (#281):
     # it is not an attempt and debits no budget, even if it then loses the
     # generation check. What is debited is the chunks *sent*, not the note's.
-    if sent:
-        if on_provider_call is not None:
-            on_provider_call(len(sent))
-        try:
-            fresh = await get_embeddings_batch(sent, kind="document")
-        except Exception as e:
-            # Swallowed here rather than raised, deliberately:
-            # `_reconcile_exclusions` calls this function too and its declared
-            # convergence exception is that a row whose provider call fails is
-            # left unstamped and retried, so a raise would have to be re-caught
-            # there anyway — and a raise makes a provider blip
-            # indistinguishable from a database error at the call site, which
-            # is the conflation the typed outcome exists to remove. Nothing is
-            # written, so the note's previous vectors survive (#11).
-            #
-            # `refusals.ProviderInputTooLarge` lands here with every other
-            # provider exception, deliberately (#194): the indexer is not a
-            # caller that can shorten its input, so there is nobody to
-            # translate the refusal for. The pass record is the ordinary
-            # `PROVIDER_FAILED` carrying the class name, which is the honest
-            # one — nothing certified, previous vectors intact, the note
-            # retried next pass. Only the search tools translate this
-            # exception into a caller-facing refusal.
-            # The class name too: an httpx timeout's message is empty.
-            logger.warning(
-                f"Failed to embed {note.file_path}: {type(e).__name__}: {e}"
+    stored = False
+    try:
+        if sent:
+            if on_provider_call is not None:
+                on_provider_call(len(sent))
+            try:
+                fresh = await get_embeddings_batch(
+                    sent, kind="document", on_slice=keep_slice
+                )
+            except Exception as e:
+                # Swallowed here rather than raised, deliberately:
+                # `_reconcile_exclusions` calls this function too and its declared
+                # convergence exception is that a row whose provider call fails is
+                # left unstamped and retried, so a raise would have to be re-caught
+                # there anyway — and a raise makes a provider blip
+                # indistinguishable from a database error at the call site, which
+                # is the conflation the typed outcome exists to remove. Nothing is
+                # written, so the note's previous vectors survive (#11).
+                #
+                # `refusals.ProviderInputTooLarge` lands here with every other
+                # provider exception, deliberately (#194): the indexer is not a
+                # caller that can shorten its input, so there is nobody to
+                # translate the refusal for. The pass record is the ordinary
+                # `PROVIDER_FAILED` carrying the class name, which is the honest
+                # one — nothing certified, previous vectors intact, the note
+                # retried next pass. Only the search tools translate this
+                # exception into a caller-facing refusal.
+                # The class name too: an httpx timeout's message is empty.
+                kept = (
+                    f"; {len(computed)} of the {len(sent)} chunk vectors "
+                    "computed before it are kept for the next attempt"
+                    if cache_keys and computed
+                    else ""
+                )
+                logger.warning(
+                    f"Failed to embed {note.file_path}: {type(e).__name__}: {e}"
+                    f"{kept}"
+                )
+                return EmbedNoteResult(
+                    outcome=NoteEmbedOutcome.PROVIDER_FAILED,
+                    chunks_submitted=len(sent),
+                    chunks_embedded=0,
+                    truncated=truncated,
+                    failure=EmbedNoteFailure.capture(e, requested=len(sent)),
+                )
+
+            if len(fresh) != len(sent):
+                # Cardinality is exact over the chunks *sent* — the capped list
+                # minus the reused ones: one vector short is still a refusal.
+                logger.warning(
+                    "Embedding provider returned %d vectors for %d chunks in %s",
+                    len(fresh), len(sent), note.file_path,
+                )
+                return EmbedNoteResult(
+                    outcome=NoteEmbedOutcome.PROVIDER_CARDINALITY_MISMATCH,
+                    chunks_submitted=len(sent),
+                    chunks_embedded=0,
+                    truncated=truncated,
+                    failure=EmbedNoteFailure.cardinality(
+                        requested=len(sent), received=len(fresh)
+                    ),
+                )
+            for i, vector in zip(to_send, fresh):
+                vectors[i] = vector
+
+        # Full coverage of the *requested* list, reused and fresh together. True
+        # by construction above; checked because certifying a hole is the one
+        # outcome this function must never produce.
+        missing = sum(1 for v in vectors if v is None)
+        if missing:
+            raise RuntimeError(
+                f"{missing} of {len(specs)} chunks of {note.file_path} have no "
+                "vector; refusing to certify partial coverage"
             )
+
+        # ── The generation interlock (D7c) ───────────────────────────────────
+        # After the provider call, before the certification, before this
+        # transaction's first row lock. A mismatch certifies nothing, inserts
+        # nothing and deletes nothing — the disposition `StaleCertification`
+        # already has — and is neither an embedded note nor a failure. With
+        # reused vectors it also re-establishes, under the lock, that every reused
+        # row still exists as it was looked up (D16), and with vectors from the
+        # chunk-vector cache, that no reset has happened since the lookup.
+        if not await _generation_matches(
+            session,
+            note,
+            reused_rows,
+            cached_under=lookup.fingerprint_written if from_cache else None,
+        ):
             return EmbedNoteResult(
-                outcome=NoteEmbedOutcome.PROVIDER_FAILED,
+                outcome=NoteEmbedOutcome.GENERATION_MISMATCH,
                 chunks_submitted=len(sent),
                 chunks_embedded=0,
                 truncated=truncated,
-                failure=EmbedNoteFailure.capture(e, requested=len(sent)),
             )
 
-        if len(fresh) != len(sent):
-            # Cardinality is exact over the chunks *sent* — the capped list
-            # minus the reused ones: one vector short is still a refusal.
-            logger.warning(
-                "Embedding provider returned %d vectors for %d chunks in %s",
-                len(fresh), len(sent), note.file_path,
+        # Certify first, then replace. The stamp is the conditional write that
+        # proves the row still records the hash these vectors were built from, and
+        # it takes the row lock that keeps that true for the rest of the
+        # transaction — so nothing is deleted on the strength of a row that has
+        # since moved. It raises rather than returning, and `embed_vault` rolls the
+        # whole note back.
+        if certified_hash is not None:
+            await certify_embedded(
+                session,
+                note.id,
+                certified_hash,
+                certified_path,
+                provider_inputs=inputs,
+                expire_on=note,
             )
-            return EmbedNoteResult(
-                outcome=NoteEmbedOutcome.PROVIDER_CARDINALITY_MISMATCH,
-                chunks_submitted=len(sent),
-                chunks_embedded=0,
-                truncated=truncated,
-                failure=EmbedNoteFailure.cardinality(
-                    requested=len(sent), received=len(fresh)
-                ),
-            )
-        for i, vector in zip(to_send, fresh):
-            vectors[i] = vector
 
-    # Full coverage of the *requested* list, reused and fresh together. True
-    # by construction above; checked because certifying a hole is the one
-    # outcome this function must never produce.
-    missing = sum(1 for v in vectors if v is None)
-    if missing:
-        raise RuntimeError(
-            f"{missing} of {len(specs)} chunks of {note.file_path} have no "
-            "vector; refusing to certify partial coverage"
+        # Only delete the old embeddings once new ones are in hand. If the provider
+        # call above had failed, deleting first would let embed_vault commit the
+        # DELETE and drop good vectors (issue #11). Every row — reused and fresh —
+        # is deleted and re-inserted in document order: no partial row surgery.
+        await session.execute(
+            delete(NoteEmbedding).where(NoteEmbedding.note_id == note.id)
         )
 
-    # ── The generation interlock (D7c) ───────────────────────────────────
-    # After the provider call, before the certification, before this
-    # transaction's first row lock. A mismatch certifies nothing, inserts
-    # nothing and deletes nothing — the disposition `StaleCertification`
-    # already has — and is neither an embedded note nor a failure. With
-    # reused vectors it also re-establishes, under the lock, that every reused
-    # row still exists as it was looked up (D16).
-    if not await _generation_matches(session, note, reused_rows):
+        for i, (spec, prefix, embedding) in enumerate(zip(specs, prefixes, vectors)):
+            session.add(NoteEmbedding(
+                note_id=note.id,
+                chunk_index=i,
+                chunk_text=spec.text,
+                embedding=embedding,
+                heading_path=list(spec.heading_path),
+                section_ordinal=spec.section_ordinal,
+                embed_prefix=prefix,
+            ))
+
+        await session.flush()
+        if certified_hash is None:
+            _stamp_uncertified(note, inputs)
+        stored = True
         return EmbedNoteResult(
-            outcome=NoteEmbedOutcome.GENERATION_MISMATCH,
+            outcome=NoteEmbedOutcome.EMBEDDED,
             chunks_submitted=len(sent),
-            chunks_embedded=0,
+            chunks_embedded=len(specs),
             truncated=truncated,
         )
+    finally:
+        if stored:
+            # Now in `note_embeddings`, where reuse finds them.
+            for i in from_cache:
+                _CHUNK_VECTOR_CACHE.pop(cache_keys[i])
+        elif cache_keys:
+            for i, vector in computed.items():
+                _CHUNK_VECTOR_CACHE.put(cache_keys[i], vector)
 
-    # Certify first, then replace. The stamp is the conditional write that
-    # proves the row still records the hash these vectors were built from, and
-    # it takes the row lock that keeps that true for the rest of the
-    # transaction — so nothing is deleted on the strength of a row that has
-    # since moved. It raises rather than returning, and `embed_vault` rolls the
-    # whole note back.
-    if certified_hash is not None:
-        await certify_embedded(
-            session,
-            note.id,
-            certified_hash,
-            certified_path,
-            provider_inputs=inputs,
-            expire_on=note,
-        )
 
-    # Only delete the old embeddings once new ones are in hand. If the provider
-    # call above had failed, deleting first would let embed_vault commit the
-    # DELETE and drop good vectors (issue #11). Every row — reused and fresh —
-    # is deleted and re-inserted in document order: no partial row surgery.
-    await session.execute(
-        delete(NoteEmbedding).where(NoteEmbedding.note_id == note.id)
-    )
-
-    for i, (spec, prefix, embedding) in enumerate(zip(specs, prefixes, vectors)):
-        session.add(NoteEmbedding(
-            note_id=note.id,
-            chunk_index=i,
-            chunk_text=spec.text,
-            embedding=embedding,
-            heading_path=list(spec.heading_path),
-            section_ordinal=spec.section_ordinal,
-            embed_prefix=prefix,
-        ))
-
-    await session.flush()
-    if certified_hash is None:
-        _stamp_uncertified(note, inputs)
-    return EmbedNoteResult(
-        outcome=NoteEmbedOutcome.EMBEDDED,
-        chunks_submitted=len(sent),
-        chunks_embedded=len(specs),
-        truncated=truncated,
-    )
+@dataclass
+class _ReuseLookup:
+    #: This note's stored vectors that may be reused, keyed by the exact
+    #: embedded input `(embed_prefix, fmt[stamp](chunk_text))`, each with its
+    #: row id, vector and stored `chunk_text`.
+    rows: dict[tuple[str, str], tuple[int, object, str]]
+    #: When the stored fingerprint was last written, if it is present and
+    #: equal to this process's, else None: the licence for the chunk-vector
+    #: cache, and part of its key.
+    fingerprint_written: datetime | None
 
 
 async def _lookup_reusable_vectors(
     session: AsyncSession, note_id: int
-) -> dict[tuple[str, str], tuple[int, object, str]]:
-    """This note's stored vectors that may be reused, keyed by the exact
-    embedded input `(embed_prefix, fmt[stamp](chunk_text))`, each with its row
-    id, vector and stored `chunk_text`.
+) -> _ReuseLookup:
+    """This note's stored vectors that may be reused, and the licence for the
+    chunk-vector cache (`_ReuseLookup`).
 
     Empty — reuse disabled — unless the stored embedding fingerprint is
     **present** and equal to `embedding_fingerprint()` **and** the note's
@@ -2961,13 +3143,15 @@ async def _lookup_reusable_vectors(
     """
     try:
         found: dict[tuple[str, str], tuple[int, object, str]] = {}
+        licensed_at: datetime | None = None
         if await state_table_exists(session):
-            verdict = compare_fingerprint(
-                await get_state(session, KEY_EMBEDDING_FINGERPRINT),
-                embedding_fingerprint(),
+            stored, written = await get_state_written(
+                session, KEY_EMBEDDING_FINGERPRINT
             )
+            verdict = compare_fingerprint(stored, embedding_fingerprint())
             version = None
             if verdict.status is FingerprintStatus.MATCH:
+                licensed_at = written
                 version = (
                     await session.execute(
                         select(NoteMetadata.embedded_chunking_version).where(
@@ -3005,7 +3189,7 @@ async def _lookup_reusable_vectors(
             logger.debug("Rollback after a failed reuse lookup failed", exc_info=True)
         raise
     await session.commit()
-    return found
+    return _ReuseLookup(rows=found, fingerprint_written=licensed_at)
 
 
 def section_of(row, stale: bool) -> dict | None:

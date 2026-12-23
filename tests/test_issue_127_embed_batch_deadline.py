@@ -35,11 +35,12 @@ def test_embed_batch_takes_no_timeout_argument():
     import inspect
 
     params = inspect.signature(embeddings.OllamaProvider.embed_batch).parameters
-    # `kind` (#367) is the only addition: still no deadline parameter.
-    assert list(params) == ["self", "texts", "kind"], params
+    # `kind` (#367) and `on_slice` (F128) are the only additions: still no
+    # deadline parameter.
+    assert list(params) == ["self", "texts", "kind", "on_slice"], params
     assert list(
         inspect.signature(embeddings.get_embeddings_batch).parameters
-    ) == ["texts", "kind"]
+    ) == ["texts", "kind", "on_slice"]
 
 
 @pytest.mark.asyncio

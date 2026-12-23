@@ -49,6 +49,10 @@ class _StateResult:
     def scalar_one_or_none(self):
         return self._value
 
+    def one_or_none(self):
+        # `get_state_written`: the value and its write time.
+        return None if self._value is None else (self._value, None)
+
     def scalar(self):
         # `state_table_exists`'s `to_regclass('indexer_state')`. The fakes
         # answer it separately from the fingerprint read, because the two are

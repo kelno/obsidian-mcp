@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 
+import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy import select, text
@@ -101,7 +102,7 @@ class _Provider:
         self.sent: list[list[str]] = []
         self._during = during
 
-    async def __call__(self, inputs, *, kind):
+    async def __call__(self, inputs, *, kind, on_slice=None):
         # #355: every input is `prefix + "\n\n" + chunk`; this note has no
         # headings, so the prefix is its title alone. Record and "embed" the
         # bare chunk so the reuse assertions below read in chunk terms.
@@ -114,7 +115,10 @@ class _Provider:
         self.sent.append(chunks)
         if self._during is not None:
             await self._during()
-        return [vector_of(c) for c in chunks]
+        vectors = [vector_of(c) for c in chunks]
+        if on_slice is not None:
+            on_slice(0, vectors)
+        return vectors
 
 
 @pytest_asyncio.fixture(loop_scope="module")
@@ -124,6 +128,7 @@ async def world(engines, monkeypatch):
     monkeypatch.setattr(settings, "chunk_overlap", 0, raising=False)
     monkeypatch.setattr(settings, "embedding_provider", "ollama", raising=False)
 
+    embeddings_service.clear_chunk_vector_cache()
     async with maker_a() as session:
         await session.execute(text("DELETE FROM note_embeddings"))
         await session.execute(text("DELETE FROM notes_metadata"))
@@ -394,10 +399,10 @@ async def test_an_all_reuse_note_loses_a_reset_race_without_an_attempt(
     real = embeddings_service._generation_matches
     seen = {}
 
-    async def _reset_then_check(session, note, reused_rows=None):
+    async def _reset_then_check(session, note, reused_rows=None, **kw):
         seen["reused"] = dict(reused_rows or {})
         await asyncio.wait_for(_reset(maker_b), timeout=15)
-        return await real(session, note, reused_rows)
+        return await real(session, note, reused_rows, **kw)
 
     monkeypatch.setattr(
         embeddings_service, "_generation_matches", _reset_then_check
@@ -443,3 +448,141 @@ async def test_reuse_is_the_ordinary_path_after_a_reset_re_embeds(
         c for c in chunks_of(APPENDED) if c not in set(chunks_of(BODY))
     ]
     _assert_vectors(await _rows(maker_a, note_id), chunks_of(APPENDED))
+
+
+# ── The chunk-vector cache (F128) ──────────────────────────────────────────
+
+
+class _OllamaSlices:
+    """The real Ollama provider's slice loop, one input per request (the
+    Atom's `OLLAMA_EMBED_BATCH_SIZE=1`), with its request faked: records each
+    chunk sent and times out on the chunk at `fail_at`, as a loaded embedder
+    does."""
+
+    def __init__(self, fail_at=None, during=None):
+        self.sent: list[str] = []
+        self.fail_at = fail_at
+        self._during = during
+
+    async def __call__(self, inputs):
+        assert len(inputs) == 1
+        _prefix, chunk = inputs[0].split("\n\n", 1)
+        if self.fail_at is not None and len(self.sent) == self.fail_at:
+            raise httpx.ReadTimeout("")
+        self.sent.append(chunk)
+        if self._during is not None:
+            await self._during()
+        return [vector_of(chunk)]
+
+
+def _use_ollama_slices(monkeypatch, fake):
+    monkeypatch.setattr(settings, "ollama_embed_batch_size", 1, raising=False)
+    monkeypatch.setattr(
+        embeddings_service, "get_embeddings_batch",
+        _REAL_GET_EMBEDDINGS_BATCH,
+    )
+    async def _embed_inputs(_self, inputs):
+        return await fake(inputs)
+
+    monkeypatch.setattr(
+        embeddings_service.OllamaProvider, "_embed_inputs", _embed_inputs
+    )
+
+
+_REAL_GET_EMBEDDINGS_BATCH = embeddings_service.get_embeddings_batch
+
+
+async def test_a_note_failing_partway_resends_only_the_chunks_not_yet_computed(
+    engines, world, monkeypatch
+):
+    """F128: a chunk times out after three were computed. Nothing is stored,
+    the note's previous vectors stand, and the next attempt sends only the
+    chunks that were never computed, then stores every vector."""
+    maker_a, maker_b = engines
+    note_id = world["note_id"]
+    # Nothing reusable from stored rows, so every chunk goes to the provider.
+    await _reset(maker_b)
+    chunks = chunks_of(APPENDED)
+    assert len(chunks) > 4
+
+    failing = _OllamaSlices(fail_at=3)
+    _use_ollama_slices(monkeypatch, failing)
+    await _set_hash(maker_a, note_id, APPENDED)
+    first = await _embed(maker_a, note_id, APPENDED)
+
+    assert first.outcome is NoteEmbedOutcome.PROVIDER_FAILED
+    assert failing.sent == chunks[:3]
+    assert await _rows(maker_a, note_id) == []
+    assert await _stamp(maker_a, note_id) is None
+
+    healthy = _OllamaSlices()
+    _use_ollama_slices(monkeypatch, healthy)
+    acc, outcome, budget = _accounting()
+    second = await _embed(maker_a, note_id, APPENDED, acc)
+
+    assert second.outcome is NoteEmbedOutcome.EMBEDDED
+    assert healthy.sent == chunks[3:], "only the chunks not yet computed are sent"
+    assert second.chunks_submitted == len(chunks) - 3
+    assert budget.chunks_submitted == len(chunks) - 3
+    assert outcome.attempted == 1
+    _assert_vectors(await _rows(maker_a, note_id), chunks)
+    assert await _stamp(maker_a, note_id) == content_hash(APPENDED)
+    # Stored now, so the cache gives them up.
+    assert len(embeddings_service._CHUNK_VECTOR_CACHE) == 0
+
+
+async def test_kept_vectors_do_not_survive_a_reset(engines, world, monkeypatch):
+    """A reset between the two attempts rewrites the fingerprint, even
+    unchanged (L1), so the kept vectors no longer answer: every chunk is
+    sent again."""
+    maker_a, maker_b = engines
+    note_id = world["note_id"]
+    await _reset(maker_b)
+    chunks = chunks_of(APPENDED)
+    _use_ollama_slices(monkeypatch, _OllamaSlices(fail_at=3))
+    await _set_hash(maker_a, note_id, APPENDED)
+    assert (await _embed(maker_a, note_id, APPENDED)).outcome is (
+        NoteEmbedOutcome.PROVIDER_FAILED
+    )
+
+    await _reset(maker_b)
+    healthy = _OllamaSlices()
+    _use_ollama_slices(monkeypatch, healthy)
+    second = await _embed(maker_a, note_id, APPENDED)
+
+    assert second.outcome is NoteEmbedOutcome.EMBEDDED
+    assert healthy.sent == chunks
+    _assert_vectors(await _rows(maker_a, note_id), chunks)
+
+
+async def test_a_reset_during_an_attempt_using_kept_vectors_refuses(
+    engines, world, monkeypatch
+):
+    """The kept vectors were licensed at the lookup; a reset that commits
+    while the rest is at the provider rewrites the fingerprint, so the
+    under-lock check refuses and nothing is written."""
+    maker_a, maker_b = engines
+    note_id = world["note_id"]
+    await _reset(maker_b)
+    chunks = chunks_of(APPENDED)
+    _use_ollama_slices(monkeypatch, _OllamaSlices(fail_at=3))
+    await _set_hash(maker_a, note_id, APPENDED)
+    assert (await _embed(maker_a, note_id, APPENDED)).outcome is (
+        NoteEmbedOutcome.PROVIDER_FAILED
+    )
+
+    resets = []
+
+    async def _reset_once():
+        if not resets:
+            resets.append(True)
+            await asyncio.wait_for(_reset(maker_b), timeout=15)
+
+    during = _OllamaSlices(during=_reset_once)
+    _use_ollama_slices(monkeypatch, during)
+    second = await asyncio.wait_for(_embed(maker_a, note_id, APPENDED), timeout=30)
+
+    assert during.sent == chunks[3:]
+    assert second.outcome is NoteEmbedOutcome.GENERATION_MISMATCH
+    assert await _rows(maker_a, note_id) == []
+    assert await _stamp(maker_a, note_id) is None
