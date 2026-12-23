@@ -59,7 +59,7 @@ class Provider:
     def __init__(self):
         self.documents: list[str] = []
 
-    async def batch(self, texts, *, kind):
+    async def batch(self, texts, *, kind, on_slice=None):
         assert kind == "document"
         self.documents.extend(texts)
         return [vector_of(t) for t in texts]

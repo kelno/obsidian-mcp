@@ -76,7 +76,7 @@ class Provider:
                 return list(vec)
         return vector_of(text_in)
 
-    async def batch(self, texts, *, kind):
+    async def batch(self, texts, *, kind, on_slice=None):
         assert kind == "document"
         if self.delay:
             await asyncio.sleep(self.delay)
