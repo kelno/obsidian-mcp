@@ -1260,6 +1260,9 @@ class PathBuilder:
         `events` is the surface's `hook_events`, the events whose hooks speak to this kind of agent: a session's
         SubagentStart hooks speak to its subagents, never to it. A surface without it runs no hooks (claude.ai). An
         event no surface lists is under `not_followed`, so a new kind of hook isn't left off every path unsaid."""
+        if events is None and self.claude_code():
+            self.not_followed.append(f"what hooks say at other events, because {STARTING_POINTS_PATH} names no "
+                                     f"`hook_events` for {self.start.surface}")
         if events is None or self.snap is None or self.snap.hook_messages is None:
             return
         known = {e for f in self.surfaces.values() for e in f.get("hook_events", [])}
@@ -1304,8 +1307,9 @@ class PathBuilder:
     def on_bridge(self) -> bool:
         """Whether this agent has the voice bridge connected: every claude.ai chat (the bridge is one of the account's
         connectors, and memory's lines tell a chat how to use it), the chief, and a Claude Code session the
-        bridge starts (for the messenger or the chief)."""
-        return self.start.surface == "claude-ai" or (self.start.surface == "claude-code" and (
+        bridge starts (for the messenger or the chief), and a subagent of one of these, which has its parent's
+        connectors."""
+        return self.start.surface == "claude-ai" or (self.claude_code() and (
             self.start.started_by in ("messenger", "chief") or (self.start.role or "").lower() == "chief"))
 
     def load_bridge(self) -> None:
@@ -1401,9 +1405,10 @@ class PathBuilder:
         the tool's own instruction lines as served."""
         name, asked = self.work.area, "work.area"
         home = self.snap.home if self.snap else None
-        if (not name and self.start.folder and self.v.rel(self.start.folder) is None
+        if (not name and self.start.folder and self.v.rel(self.start.folder) is None and not self.subagent()
                 and pc_norm(self.start.folder).lower() != (home or "").lower()):
-            # The session-start hook has it open the area that lists its folder.
+            # The session-start hook has it open the area that lists its folder. A subagent runs no such hook: its
+            # parent opened the area, and that result stays in the parent [F392].
             name, asked = self.start.folder, "start.folder"
         if not name:
             return

@@ -2130,3 +2130,25 @@ def test_reached_by_names_the_typical_subagent_for_the_machines_rules(vault):
     assert hits[0]["surface"] == "claude-code-subagent"
     by_number = path(PathStart(typical=3))
     assert "hook:SubagentStart/area-start.py" in ids(by_number)
+
+
+def test_a_subagent_does_not_open_its_folders_area(vault):
+    """Its parent opened the area, at its own start; nothing has the subagent call open_area (review, F392)."""
+    _with_subagent_hooks(vault)
+    found = ids(path(PathStart(**SUBAGENT)))
+    assert "section:Areas/Repo/Repo.md#For agents" not in found
+    assert not any(i.startswith("tool:obsidian-mcp:open_area#") or "open_area" in i and i.startswith("note:")
+                   for i in found)
+    # Given the area as its work, it gets it, as any agent does.
+    assert "section:Areas/Repo/Repo.md#For agents" in ids(path(PathStart(**SUBAGENT), PathWork(area="Repo")))
+
+
+def test_a_claude_code_surface_naming_no_hook_events_says_so(vault):
+    _with_subagent_hooks(vault)
+    (vault / ap.STARTING_POINTS_PATH).write_text(STARTING_POINTS.replace(
+        'hook_events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]\n', ""),
+        encoding="utf-8")
+    result = path(PathStart(surface="claude-code", folder="D:/work/repo"))
+    assert "hook:PreToolUse/guard.py#1" not in ids(result)
+    assert any(line.startswith("what hooks say at other events, because") and "claude-code" in line
+               for line in result.structure.not_followed)
