@@ -228,6 +228,8 @@ class ReachMap:
     keep_made: frozenset[str] = frozenset()
     #: How many paths this update drew again (all of them on a whole drawing).
     redrawn: int = 0
+    #: How many others only took a note's new text (`_Kept.retexted`).
+    retexted: int = 0
     #: Why every path was drawn again, on a whole drawing (`_Kept.cause`); empty on an update.
     cause: str = ""
 
@@ -428,6 +430,9 @@ class _Kept:
         self.runs = [self._draw(label, s, w) for label, s, w in ap.run_starts(self.setup)]
         self.extra: dict[tuple, _KeptRun] = {}
         self.redrawn, self.seconds = len(self.runs), round(time.monotonic() - began, 1)
+        #: Paths an update didn't draw again but gave a note's new text, in a piece whose pointers aren't followed
+        #: (`Trace.leaves`).
+        self.retexted = 0
         #: Why this drawing is a whole one (set by `_kept`), then why the next must be (`refresh`); empty on an
         #: update. Logged with the reach map, so the journal shows what forces whole drawings.
         self.cause = ""
@@ -486,8 +491,9 @@ class _Kept:
                 f" and {len(setup) - 5} more" if len(setup) > 5 else "")
             return False
         self.cause = ""
+        self.retexted = 0
         if not touched:
-            self.redrawn = 0
+            self.redrawn, self.seconds = 0, round(time.monotonic() - began, 1)
             return True
         v = self.setup.vault
         for p in changed:
@@ -499,12 +505,19 @@ class _Kept:
             return (any(r.trace.changed_by(p, t) for p, t in changed.items())
                     or any(r.trace.new_file_counts(p) for p in moved))
 
+        def retext(r: _KeptRun) -> bool:
+            return any([r.b.retext(p, t) for p, t in changed.items() if p.lower() in r.trace.leaves])
+
         self.redrawn = 0
         for i, r in enumerate(self.runs):
             if stale(r):
                 self.runs[i] = self._draw(r.label, r.start, r.work)
                 self.redrawn += 1
+            elif retext(r):
+                self.retexted += 1
         self.extra = {k: r for k, r in self.extra.items() if not stale(r)}
+        for r in self.extra.values():
+            retext(r)
         self.seconds = round(time.monotonic() - began, 1)
         self.map_due = True
         return True
@@ -555,7 +568,8 @@ class _Kept:
                           r.trace) for r in self.runs)
         return ReachMap(dict(self.setup.vault.by_rel), inputs, self.setup_inputs,
                         frozenset(ap.registered_hook_scripts(self.setup)), runs, self.seconds, _peak_kib(),
-                        self.setup_trace, self.keep_made, self.redrawn, cause=self.cause)
+                        self.setup_trace, self.keep_made, self.redrawn, self.retexted,
+                       cause=self.cause)
 
 
 #: The kept drawings of this process, by vault root and snapshot choice (`machine`, None for the default).
@@ -715,8 +729,9 @@ class _Drawer:
             self.failure = result
             return
         self.map, self.failure = result, ""
-        logger.info("agent paths: reach map drawn in %.1f s (redrew %d of %d paths%s), drawing process peak memory "
-                    "%d MiB", result.seconds, result.redrawn, len(result.runs),
+        logger.info("agent paths: reach map drawn in %.1f s (redrew %d of %d paths%s%s), drawing process peak "
+                    "memory %d MiB", result.seconds, result.redrawn, len(result.runs),
+                    f", {result.retexted} more with a note's new text" if result.retexted else "",
                     f": {result.cause}" if result.cause else "", result.peak_kib // 1024)
 
     async def _draw(self, uid) -> None:

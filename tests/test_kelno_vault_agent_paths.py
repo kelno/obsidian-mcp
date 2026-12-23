@@ -1136,8 +1136,18 @@ def test_a_rule_section_is_checked_by_its_own_place(writing):
     added = asyncio.run(tools.edit_note_impl("Notes/Lonely.md", "\n## For agents\n\n- Be kind. [P3]\n",
                                              append=True))
     assert "\n- section:Notes/Lonely.md#For agents\n" in added.split("reached_by_no_path:")[1]
-    # In a note some path reads (a rule line links it), a new rule section isn't guessed.
-    linked = asyncio.run(tools.edit_note_impl("Notes/Some note.md", "\n## For agents\n\n- Be kind. [P3]\n",
+    # In a note a rule line only mentions (no reading verb), a new rule section is no more reached: the path
+    # never read the note.
+    mentioned = asyncio.run(tools.edit_note_impl("Notes/Some note.md", "\n## For agents\n\n- Be kind. [P3]\n",
+                                                 append=True))
+    assert "\n- section:Notes/Some note.md#For agents\n" in mentioned.split("reached_by_no_path:")[1]
+    # In a note some path reads (a rule line says to read it), a new rule section isn't guessed.
+    _write(writing, "Notes/Read me.md", "Read me.\n")
+    common = writing / "_/agent/Common-rules.md"
+    common.write_text(common.read_text(encoding="utf-8") + "- When stuck, read [[Notes/Read me]].\n",
+                      encoding="utf-8")
+    draw_now()
+    linked = asyncio.run(tools.edit_note_impl("Notes/Read me.md", "\n## For agents\n\n- Be kind. [P3]\n",
                                               append=True))
     assert "reached_by_no_path: not checked (the agent paths are being drawn again" in linked
     # A heading the path tools don't read as a rule section (case, a closing `#`) is no place of theirs.
@@ -1262,6 +1272,39 @@ def test_a_touched_malformed_snapshot_beside_a_good_one_is_no_error(vault):
     st = bad.stat()
     os.utime(bad, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
     _same_as_fresh()
+
+
+def test_a_note_read_for_its_rule_sections_takes_an_edit_elsewhere_without_drawing_again(vault):
+    """Journal, 2026-12-22: area main notes and task notes, read by every path for their rule sections or only
+    mentioned, were read whole, so each task edit drew every path again (37-40 s on the server)."""
+    common = vault / "_/agent/Common-rules.md"
+    common.write_text(common.read_text(encoding="utf-8") + "- When stuck, read [[Notes/Read me]].\n",
+                      encoding="utf-8")
+    _write(vault, "Notes/Read me.md", "Read me.\n\n## For agents\n\n- When stuck, read [[_/agent/Stuck]].\n")
+    _write(vault, "_/agent/Stuck.md", "Stuck rules.\n")
+    _same_as_fresh()
+
+    def kept():
+        path(PathStart(typical=2))
+        (k,) = apt._KEPT.values()
+        return k
+    # Outside its rule section: the piece takes the new text, no path is drawn again.
+    _write(vault, "Notes/Read me.md", "Read me, edited.\n\n## For agents\n\n- When stuck, read [[_/agent/Stuck]].\n")
+    k = kept()
+    assert k.redrawn == 0 and k.retexted > 0
+    assert k.reach_map().retexted == k.retexted
+    _same_as_fresh()
+    # A note only mentioned ("See also … for fun"): nothing is read, nothing changes.
+    _write(vault, "Notes/Some note.md", "Just a note, edited.\n")
+    k = kept()
+    assert k.redrawn == 0 and k.retexted == 0
+    _same_as_fresh()
+    # In its rule section: the paths reading it are drawn again.
+    _write(vault, "Notes/Read me.md", "Read me, edited.\n\n## For agents\n\n- Be kind.\n")
+    k = kept()
+    assert k.redrawn > 0
+    _same_as_fresh()
+    assert "note:_/agent/Stuck.md" not in _all_answers()[1]
 
 
 def test_an_update_draws_again_only_the_paths_a_change_touches(drawing):

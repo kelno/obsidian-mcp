@@ -366,11 +366,17 @@ class Trace:
     #: Notes it read only for one section (`Vault.section_of`): `(path, heading)` to that section's digest, None
     #: when the note had none. A change elsewhere in such a note cannot change this path.
     sections: dict[tuple[str, str], str | None] = field(default_factory=dict)
+    #: Notes whose whole text is a piece whose pointers aren't followed (`Vault.leaf_text`): a note that isn't a
+    #: rule file, read for its rule sections, whose sections are in `sections`. A change elsewhere in such a note
+    #: changes only that piece's text, put in place without drawing the path again (`PathBuilder.retext`): task
+    #: notes such as an area's main note are edited all day, and drawing every path again after each edit took
+    #: 37-40 s on the server, a few minutes apart (journal, 2026-12-22).
+    leaves: set[str] = field(default_factory=set)
 
     def reads(self, path: str) -> bool:
         """Whether this path read the note at `path`, whole or for a section."""
         low = path.lower()
-        return low in self.texts or any(p == low for p, _h in self.sections)
+        return low in self.texts or low in self.leaves or any(p == low for p, _h in self.sections)
 
     def new_file_counts(self, path: str) -> bool:
         """Whether a note created at `path` could change this path: it looked for that path or name, or matched it."""
@@ -480,6 +486,20 @@ class Vault:
         if r not in self._texts:
             self._texts[r] = self._read(r)
         return self._texts[r]
+
+    def leaf_text(self, r: str) -> str | None:
+        """Note `r`'s whole text, for a piece whose pointers aren't followed (`Trace.leaves`): the trace keeps the
+        note's rule sections, which the path follows, not its whole text."""
+        if r not in self._texts:
+            self._texts[r] = self._read(r)
+        text = self._texts[r]
+        if self.trace is not None:
+            low = r.lower()
+            self.trace.leaves.add(low)
+            for h in self.rule_headings:
+                body = section(text or "", h)
+                self.trace.sections[(low, h)] = digest(body) if body else None
+        return text
 
     def section_of(self, r: str, heading: str) -> str | None:
         """One rule section of note `r` (`section`), the note read for that section only: the trace keeps the
@@ -658,6 +678,15 @@ class PathBuilder:
         self.again = False
 
     # --- queueing -----------------------------------------------------------------------------------------
+    def retext(self, path: str, text: str | None) -> bool:
+        """Put `path`'s new text into the piece of its whole note whose pointers aren't followed (`Trace.leaves`),
+        as drawing the path again would; False when the path holds no such piece."""
+        pid, done = f"note:{path}".lower(), False
+        for i, piece in self.pieces.items():
+            if i.lower() == pid and not piece.rule:
+                piece.text, done = text or "", True
+        return done
+
     def push(self, piece: Piece) -> None:
         """Earliest arrival wins; at the same stage, a pointer that says when beats one that doesn't."""
         self.seq += 1
@@ -864,19 +893,23 @@ class PathBuilder:
         if heading and heading in self.v.rule_headings and (moment == "unplaced" or (shaped is None and self.bound(p))):
             # A link to a rule section (`[[Areas/X/X#For agents]]`) is read as one to a rule note.
             return
-        text = self.v.text(r) or ""
-        rule_sections = [h for h in self.v.rule_headings if section(text, h)] if reads else []
+        if not reads:
+            # A mention, its text not read (a change to it changes no path), unless it names a rule section.
+            if heading and heading in self.v.rule_headings:
+                self.push(Piece(f"section:{r}#{heading}", stage, arrives, self.v.where(r),
+                                self.v.section_of(r, heading), via, moment, p.id, always))
+            return
+        text = self.v.leaf_text(r) or ""
+        rule_sections = [h for h in self.v.rule_headings if section(text, h)]
         if heading and heading in self.v.rule_headings:
             rule_sections = [heading]
-        if reads:
-            if heading and not rule_sections:
-                txt = section(text, heading)
-                if txt:
-                    self.push(Piece(f"section:{r}#{heading}", stage, arrives, self.v.where(r), txt, via, moment,
-                                    p.id, always, rule=False))
-                    return
-            self.push(Piece(f"note:{r}", stage, arrives, self.v.where(r), text, via, moment, p.id, always,
-                            rule=False))
+        if heading and not rule_sections:
+            txt = self.v.section_of(r, heading)
+            if txt:
+                self.push(Piece(f"section:{r}#{heading}", stage, arrives, self.v.where(r), txt, via, moment,
+                                p.id, always, rule=False))
+                return
+        self.push(Piece(f"note:{r}", stage, arrives, self.v.where(r), text, via, moment, p.id, always, rule=False))
         for h in rule_sections:
             self.push(Piece(f"section:{r}#{h}", stage, arrives, self.v.where(r), section(text, h), via, moment,
                             p.id, always))
@@ -919,7 +952,7 @@ class PathBuilder:
                 if to_rules:
                     self.push(self.note_piece(r, stage, arrives, p.id, via, moment, always))
             elif reads:
-                text = self.v.text(r) or ""
+                text = self.v.leaf_text(r) or ""
                 self.push(Piece(f"note:{r}", stage, arrives, self.v.where(r), text, via, moment, p.id, always,
                                 rule=False))
                 for h in self.v.rule_headings:
