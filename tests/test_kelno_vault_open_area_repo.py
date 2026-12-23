@@ -79,6 +79,22 @@ def test_a_snapshot_tells_a_repo_its_root_and_whether_it_is_ai_managed():
         snap.repo("D:/work/notes/new-repo")
 
 
+def test_a_clone_nested_in_a_repo_gets_its_own_answer(vault):
+    """F556: the PC snapshot holds each repo nested in a held repo (a clone, a worktree), so a folder in it is in
+    that repo, AI-managed or not, never in the outer one."""
+    nested = {"D:/work/plain/tests": entry("D:/work/plain/tests", {"root": "D:/work/plain/tests", "agents_md": []},
+                                           "D:/work/plain/CLAUDE.md", "D:/work/plain/tests/CLAUDE.md")}
+    files = {"file:D:/work/plain/tests/CLAUDE.md": "This repository is AI-managed.\n"}
+    snap = ap.Snapshot.parse(json.dumps(snapshot(folders=FOLDERS | nested, files=FILES | files)))
+    assert snap.repo("D:/work/plain/tests/unit") == ap.Repo("D:/work/plain/tests", "D:/work/plain/tests",
+                                                            "D:/work/plain/tests/CLAUDE.md")
+    assert snap.repo("D:/work/plain/src").ai_managed_in is None        # the outer repo's own folders stay its own
+    write_snapshot(vault, folders=FOLDERS | nested, files=snapshot(files=FILES | files)["files"])
+    texts = oa._open_area_repo("D:\\work\\plain\\tests", None, [])
+    assert "is in the git repo D:/work/plain/tests" in texts.repo_guide
+    assert texts.ai_managed_repos and texts.decision_markers
+
+
 
 @pytest.fixture
 def vault(tmp_path, monkeypatch):
