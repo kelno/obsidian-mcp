@@ -2953,7 +2953,7 @@ async def embed_note(
     # and neither does a note whose every chunk reused a stored vector (#281):
     # it is not an attempt and debits no budget, even if it then loses the
     # generation check. What is debited is the chunks *sent*, not the note's.
-    stored = False
+    stored = refused = False
     try:
         if sent:
             if on_provider_call is not None:
@@ -3094,9 +3094,20 @@ async def embed_note(
             chunks_embedded=len(specs),
             truncated=truncated,
         )
+    except StaleCertification:
+        raise
+    except Exception:
+        # Storing them failed (a vector the database refuses, or the database
+        # itself), so none of them is kept, those taken from the cache
+        # included: a kept vector the database refuses would be taken again
+        # and refused again on every pass, where asking the provider again
+        # lets a bad answer heal. A changed note (`StaleCertification`) keeps
+        # them, like a provider failure.
+        refused = True
+        raise
     finally:
-        if stored:
-            # Now in `note_embeddings`, where reuse finds them.
+        if stored or refused:
+            # Stored: now in `note_embeddings`, where reuse finds them.
             for i in from_cache:
                 _CHUNK_VECTOR_CACHE.pop(cache_keys[i])
         elif cache_keys:

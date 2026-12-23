@@ -586,3 +586,37 @@ async def test_a_reset_during_an_attempt_using_kept_vectors_refuses(
     assert second.outcome is NoteEmbedOutcome.GENERATION_MISMATCH
     assert await _rows(maker_a, note_id) == []
     assert await _stamp(maker_a, note_id) is None
+
+
+async def test_vectors_the_database_refuses_are_not_kept(engines, world, monkeypatch):
+    """A provider answer of the right count that storing refuses (a vector of the wrong width, as from a
+    misconfigured gateway) keeps nothing: kept, it would be taken again and refused again on every pass, where
+    asking the provider again lets a bad answer heal."""
+    maker_a, maker_b = engines
+    note_id = world["note_id"]
+    await _reset(maker_b)
+    chunks = chunks_of(APPENDED)
+    _use_ollama_slices(monkeypatch, _OllamaSlices(fail_at=3))
+    await _set_hash(maker_a, note_id, APPENDED)
+    assert (await _embed(maker_a, note_id, APPENDED)).outcome is (
+        NoteEmbedOutcome.PROVIDER_FAILED
+    )
+    assert len(embeddings_service._CHUNK_VECTOR_CACHE) == 3
+
+    class _TooShort(_OllamaSlices):
+        async def __call__(self, inputs):
+            return [v[:-1] for v in await super().__call__(inputs)]
+
+    bad = _TooShort()
+    _use_ollama_slices(monkeypatch, bad)
+    with pytest.raises(Exception):
+        await _embed(maker_a, note_id, APPENDED)
+    assert bad.sent == chunks[3:]
+    assert len(embeddings_service._CHUNK_VECTOR_CACHE) == 0
+
+    healthy = _OllamaSlices()
+    _use_ollama_slices(monkeypatch, healthy)
+    third = await _embed(maker_a, note_id, APPENDED)
+    assert third.outcome is NoteEmbedOutcome.EMBEDDED
+    assert healthy.sent == chunks
+    _assert_vectors(await _rows(maker_a, note_id), chunks)
