@@ -22,9 +22,11 @@ class PathStart(BaseModel):
 
     typical: int | None = Field(default=None, description=(
         "A typical agent by number, given alone: 1 a claude.ai chat, 2 the messenger passing on a request, 3 a "
-        "Claude Code digger in a repo, 4 a Claude Code digger in the vault, 5 the chief, 6 the shaman."))
-    surface: Literal["claude-code", "claude-ai"] | None = Field(default=None, description=(
-        "claude-ai includes the messenger."))
+        "Claude Code digger in a repo, 4 a Claude Code digger in the vault, 5 the chief, 6 the shaman, 7 a subagent of "
+        "a Claude Code digger in a repo."))
+    surface: Literal["claude-code", "claude-code-subagent", "claude-ai"] | None = Field(default=None, description=(
+        "claude-ai includes the messenger; claude-code-subagent is a subagent a Claude Code session starts, not a "
+        "fork."))
     folder: str | None = Field(default=None, description="Claude Code's start folder on the PC, home by default.")
     started_by: Literal["owner", "messenger", "chief"] | None = None
     role: Literal["digger", "chief", "shaman", "messenger"] | None = Field(default=None, description=(

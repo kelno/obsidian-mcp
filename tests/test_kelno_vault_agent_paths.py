@@ -61,6 +61,12 @@ STARTING_POINTS = """
 [surface.claude-code]
 loads = ["user_claude_md", "folder_claude_md", "session_start_hooks"]
 tools = ["obsidian-mcp"]
+hook_events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]
+
+[surface.claude-code-subagent]
+loads = ["user_claude_md", "folder_claude_md", "subagent_start_hooks"]
+tools = ["obsidian-mcp"]
+hook_events = ["SubagentStart", "PreToolUse", "PostToolUse"]
 
 [surface.claude-ai]
 loads = ["memory"]
@@ -2029,3 +2035,98 @@ def test_one_note_says_which_structure_lists_are_cut():
     st.cut = ["broken_pointers", "unplaced_pointers"]
     apt._note_cut(notes, st)
     assert notes == ["x", f"{apt._CUT_NOTE} (broken_pointers, unplaced_pointers)."]
+
+
+# ── a subagent's path (F392) ───────────────────────────────────────────────
+
+MACHINE_LINES = ("This session runs on PC. Here are the rules for working on it, from the `## For agents` section of "
+                 "D:\\vault\\Reference\\Servers\\PC\\PC.md:\n- Ask for the slot first.")
+
+
+def _with_subagent_hooks(vault, *, sampled=True, more_messages=None):
+    """The snapshot as a PC whose SubagentStart hook gives subagents the machine's rules: run on a sample subagent
+    start in each folder (`subagent_start`) when `sampled`, and a guard at PreToolUse."""
+    folders = {k: {**v, **({"subagent_start": [{"id": "hook:SubagentStart/area-start.py", "matcher": "",
+                                                "hash": ap.digest(MACHINE_LINES), "text": MACHINE_LINES}]}
+                           if sampled else {})}
+               for k, v in SNAPSHOT["folders"].items()}
+    snap = {**SNAPSHOT, "format": 2, "folders": folders, "hooks": [*SNAPSHOT["hooks"], {
+        "event": "SubagentStart", "matcher": "", "command": "python",
+        "args": ["D:/vault/_/claude-code-hooks/area-start.py", "subagent"]}], "hook_messages": {
+        "hook:PreToolUse/guard.py": {"event": "PreToolUse", "matcher": "Bash", "messages": [
+            {"when": "before a Bash command naming a rule note", "text": "Refused.", "hash": ap.digest("Refused.")}]},
+        "hook:UserPromptSubmit/keep.py": {"event": "UserPromptSubmit", "matcher": "", "messages": [
+            {"when": "at each prompt", "text": "Kept.", "hash": ap.digest("Kept.")}]},
+        **(more_messages or {})}}
+    (vault / f"{ap.SNAPSHOT_FOLDER}/PC.json").write_text(json.dumps(snap), encoding="utf-8")
+    (vault / "Reference/Servers/PC").mkdir(parents=True, exist_ok=True)
+    (vault / "Reference/Servers/PC/PC.md").write_text("The PC.\n\n## For agents\n\n- Ask for the slot first.\n",
+                                                      encoding="utf-8")
+
+
+SUBAGENT = dict(surface="claude-code-subagent", folder="D:/work/repo")
+
+
+def test_a_subagent_loads_the_claude_md_files_and_its_start_hooks_and_no_session_start(vault):
+    _with_subagent_hooks(vault)
+    result = path(PathStart(**SUBAGENT))
+    assert result.error is None
+    by_id = {p.id: p for p in result.pieces}
+    eng = drawn(PathStart(**SUBAGENT))
+    # What Claude Code loads in its folder, as for a session there.
+    assert {"file:C:/Users/me/.claude/CLAUDE.md", "note:_/agent/Common-rules.md", "file:D:/work/repo/CLAUDE.md"} <= set(by_id)
+    # The SubagentStart hook's message at the start, with the machine's section it copies.
+    hook = by_id["hook:SubagentStart/area-start.py"]
+    assert always(hook) and eng[hook.id].stage == ap.HOOK and hook.text == MACHINE_LINES
+    assert eng[hook.id].arrives.startswith("SubagentStart hook (matcher any), run on a sample subagent start")
+    machine = by_id["section:Reference/Servers/PC/PC.md#For agents"]
+    assert always(machine) and eng[machine.id].arrives.startswith("copied into hook:SubagentStart/area-start.py")
+    # No session start: neither its hook nor the role notes it points to.
+    assert not any(i.startswith("hook:SessionStart/") for i in by_id)
+    assert not any(i.startswith("note:_/agent/roles/") for i in by_id)
+    # Hooks on its tool calls reach it; one at a session's prompt doesn't.
+    assert "hook:PreToolUse/guard.py#1" in by_id and "hook:UserPromptSubmit/keep.py#1" not in by_id
+    assert any(line.startswith("a fork, which starts from its parent's context") for line in result.structure.not_followed)
+
+
+def test_a_sessions_path_holds_no_subagent_start_message(vault):
+    """A session's SubagentStart hooks speak to its subagents, never to it (F392), even from a snapshot that lists
+    their messages among the other events' (as one did before it ran them on a sample start)."""
+    _with_subagent_hooks(vault, more_messages={"hook:SubagentStart/area-start.py": {
+        "event": "SubagentStart", "matcher": "", "messages": [
+            {"when": "when a subagent starts", "text": MACHINE_LINES, "hash": ap.digest(MACHINE_LINES)}]}})
+    result = path(PathStart(surface="claude-code", folder="D:/work/repo", role="digger"))
+    found = ids(result)
+    assert not any(i.startswith("hook:SubagentStart/") for i in found)
+    assert "hook:SessionStart/area-start.py" in found and "hook:UserPromptSubmit/keep.py#1" in found
+    assert "section:Reference/Servers/PC/PC.md#For agents" not in found
+
+
+def test_a_hook_at_an_event_no_surface_names_is_said_not_followed(vault):
+    _with_subagent_hooks(vault, more_messages={"hook:Mystery/odd.py": {
+        "event": "Mystery", "matcher": "", "messages": [{"when": "now", "text": "Odd.", "hash": ap.digest("Odd.")}]}})
+    result = path(PathStart(surface="claude-code", folder="D:/work/repo"))
+    assert "hook:Mystery/odd.py#1" not in ids(result)
+    assert any(line.startswith("what hook:Mystery/odd.py says, because") and "hook_events" in line
+               for line in result.structure.not_followed)
+
+
+def test_a_snapshot_that_does_not_run_subagent_hooks_says_so(vault):
+    _with_subagent_hooks(vault, sampled=False)
+    result = path(PathStart(**SUBAGENT))
+    assert not any(i.startswith("hook:SubagentStart/") for i in ids(result))
+    assert any("SubagentStart hooks say at a subagent's start" in line for line in result.structure.not_followed)
+
+
+def test_reached_by_names_the_typical_subagent_for_the_machines_rules(vault):
+    _with_subagent_hooks(vault)
+    (vault / ap.STARTING_POINTS_PATH).write_text(STARTING_POINTS + (
+        '\n[[typical]]\nname = "a subagent of a digger in a repo"\nsurface = "claude-code-subagent"\n'
+        'folder = "D:/work/repo"\n'), encoding="utf-8")
+    reached = asyncio.run(apt.agent_path_reached_by_impl("Reference/Servers/PC/PC.md#For agents", None, None))
+    assert reached.error is None
+    hits = [hit for hit in reached.reached_by if "a subagent of a digger in a repo" in hit["agents"]]
+    assert hits and hits[0]["via"][0] == "hook:SubagentStart/area-start.py"
+    assert hits[0]["surface"] == "claude-code-subagent"
+    by_number = path(PathStart(typical=3))
+    assert "hook:SubagentStart/area-start.py" in ids(by_number)

@@ -78,6 +78,8 @@ OPEN_AREA_ID = "open_area:"
 VAULT_IDS = ("note:", "section:", OPEN_AREA_ID)
 #: The server these tools run in, in tool piece ids (`tool:<server>:<tool>`).
 SERVER = "obsidian-mcp"
+#: The starting points' surface for a subagent a Claude Code session starts (not a fork) [F392].
+SUBAGENT_SURFACE = "claude-code-subagent"
 #: The voice bridge, in its pieces' ids, its texts read from the PC's snapshot (`bridge`).
 BRIDGE_SERVER = "claude-voice"
 
@@ -1011,8 +1013,7 @@ class PathBuilder:
             loader()
         self.drain()
         self.load_work()
-        if self.start.surface == "claude-code":
-            self.load_hook_messages()
+        self.load_hook_messages(surface.get("hook_events"))
         self.drain()
         for server in surface.get("tools", []):
             self.load_tools(server)
@@ -1189,20 +1190,34 @@ class PathBuilder:
         return pc_norm(pid.removeprefix("file:"))
 
     def load_session_start_hooks(self) -> None:
+        self.load_start_hooks("session_start", "SessionStart", "a sample startup")
+
+    def load_subagent_start_hooks(self) -> None:
+        """What a subagent gets in place of a session's start hooks: the SubagentStart hooks, as the snapshot ran
+        them on a sample subagent start in each folder (`subagent_start`) [F392]."""
+        if self.snap is not None and not any("subagent_start" in f for f in self.snap.folders.values()):
+            self.not_followed.append(f"what SubagentStart hooks say at a subagent's start, because "
+                                     f"{self.snap.machine}'s snapshot doesn't run them on a sample start")
+            return
+        self.load_start_hooks("subagent_start", "SubagentStart", "a sample subagent start")
+
+    def load_start_hooks(self, key: str, event: str, sample: str) -> None:
+        """The hooks that speak when the agent starts, as the snapshot ran them in its folder (`key` in the folder's
+        entry), each message a piece on the path from the start."""
         if self.snap is None:
             return
         folder = pc_norm(self.start.folder or self.snap.home)
         source = self.hook_source(folder)
         scripts = {posixpath.basename(a.replace("\\", "/")): a for h in self.snap.hooks for a in h.get("args", [])
                    if str(a).endswith(".py")}
-        for hook in (self.snap.folders[source.lower()].get("session_start", []) if source else []):
+        for hook in (self.snap.folders[source.lower()].get(key, []) if source else []):
             if not hook.get("text"):
                 continue  # a hook that prints nothing puts nothing in front of the agent
             script = hook["id"].rsplit("/", 1)[-1]
             matcher = hook.get("matcher") or ""
-            text, how = hook["text"], f"SessionStart hook (matcher {matcher or 'any'}), run on a sample startup"
+            text, how = hook["text"], f"{event} hook (matcher {matcher or 'any'}), run on {sample}"
             if source.lower() != folder.lower():
-                text = self.hook_text_here(hook["id"], text, source, folder)
+                text = self.hook_text_here(hook["id"], text, source, folder, key)
                 how += f" in {source}, with this folder's path in place of that one (the snapshot doesn't hold {folder})"
             self.push(Piece(hook["id"], HOOK, how, scripts.get(script, script), text))
 
@@ -1225,24 +1240,29 @@ class PathBuilder:
         pick = max(above, key=len) if above else min(others) if others else None
         return snap.folder_names.get(pick, pick) if pick else None
 
-    def hook_text_here(self, hid: str, text: str, source: str, folder: str) -> str:
+    def hook_text_here(self, hid: str, text: str, source: str, folder: str, key: str = "session_start") -> str:
         """A hook's message in a folder the snapshot doesn't hold, from its message in `source`: what it says in the
         home folder (what it says everywhere: the role, the machine's rules), then what it adds in `source`, with that
         folder's path replaced by this one's there only (the machine's rules may name `source` too). The area-start
         hook's message differs between folders outside the vault by the folder's path alone."""
         home = self.snap.folders.get(self.snap.home.lower(), {})
-        base = next((h.get("text") or "" for h in home.get("session_start", []) if h.get("id") == hid), "")
+        base = next((h.get("text") or "" for h in home.get(key, []) if h.get("id") == hid), "")
         start, rest = (base, text[len(base):]) if base and text.startswith(base) else ("", text)
         for a, b in ((source, folder), (source.replace("/", BACKSLASH), folder.replace("/", BACKSLASH))):
             rest = rest.replace(a, b)
         return start + rest
 
-    def load_hook_messages(self) -> None:
-        """What the PC's hooks say at events other than a session's start (the snapshot's `hook_messages`), each
+    def load_hook_messages(self, events: list[str] | None) -> None:
+        """What the PC's hooks say at events other than the agent's start (the snapshot's `hook_messages`), each
         message a piece waiting on its moment, `hook:<event>/<script>#<n>`. Not a rule file: its links aren't
-        followed. A script that can't say its messages is listed under `not_followed`."""
-        if self.snap is None or self.snap.hook_messages is None:
+        followed. A script that can't say its messages is listed under `not_followed`.
+
+        `events` is the surface's `hook_events`, the events whose hooks speak to this kind of agent: a session's
+        SubagentStart hooks speak to its subagents, never to it. A surface without it runs no hooks (claude.ai). An
+        event no surface lists is under `not_followed`, so a new kind of hook isn't left off every path unsaid."""
+        if events is None or self.snap is None or self.snap.hook_messages is None:
             return
+        known = {e for f in self.surfaces.values() for e in f.get("hook_events", [])}
         scripts = {}
         for h in self.snap.hooks:
             for a in h.get("args", []):
@@ -1252,6 +1272,11 @@ class PathBuilder:
             if not isinstance(entry, dict):
                 continue
             event = entry.get("event") or key.removeprefix("hook:").split("/", 1)[0]
+            if event not in events:
+                if event not in known:
+                    self.not_followed.append(f"what {key} says, because {STARTING_POINTS_PATH} names {event} for "
+                                             "no surface (`hook_events`)")
+                continue
             script = key.rsplit("/", 1)[-1]
             messages = entry.get("messages")
             if messages is None:
@@ -1264,6 +1289,13 @@ class PathBuilder:
                 self.push(Piece(f"{key}#{n}", LATER, f"{how}: {m.get('when') or 'when its event comes'}",
                                 scripts.get((event, script), script), m["text"], None, m.get("when") or "unplaced",
                                 always=False, rule=False))
+
+    def claude_code(self) -> bool:
+        """A Claude Code session or one of its subagents."""
+        return self.start.surface.startswith("claude-code")
+
+    def subagent(self) -> bool:
+        return self.start.surface == SUBAGENT_SURFACE
 
     def messenger(self) -> bool:
         """The messenger: a claude.ai chat handed the relay notes."""
@@ -1300,7 +1332,7 @@ class PathBuilder:
         def text(entry) -> str:
             return entry.get("text") or "" if isinstance(entry, dict) else ""
 
-        claude_code = self.start.surface == "claude-code"
+        claude_code = self.claude_code()
         tools_arrive = DEFERRED_TOOLS if claude_code else STAGE_NAMES[TOOLS]
         if text(b.get("instructions")):
             self.push(Piece(f"instructions:{BRIDGE_SERVER}", TOOLS, "handed to the client when it connects to the "
@@ -1464,7 +1496,7 @@ class PathBuilder:
             self.not_followed.append(f"tool texts of {server}")
             return
         served = self.setup.served
-        deferred = self.start.surface == "claude-code"
+        deferred = self.claude_code()
         how = DEFERRED_TOOLS if deferred else STAGE_NAMES[TOOLS]
         self.push(Piece(f"instructions:{SERVER}", TOOLS, "handed to the client when it connects (claude.ai is "
                         "reported to drop them)", f"{SERVER}: the server instructions", served.instructions,
@@ -1488,11 +1520,15 @@ class PathBuilder:
 
     def note_not_followed(self) -> None:
         nf = self.not_followed
-        if self.start.surface == "claude-code":
+        if self.claude_code():
             if self.snap is None or self.snap.hook_messages is None:  # a snapshot from before `hook_messages`
                 events = sorted({h.get("event", "") for h in (self.snap.hooks if self.snap else [])} - {"SessionStart"})
                 nf.append("hook messages at other events" + (f" ({', '.join(events)})" if events else "")
                           + ": they print only when their moment comes, in code")
+        if self.subagent():
+            nf.append("a fork, which starts from its parent's context instead, and Claude Code's built-in web-fetch "
+                      "subagent, which runs no plugin hook")
+        elif self.claude_code():
             nf.append("what the Claude desktop app adds at a session's start (its own SessionStart context)")
         if self.on_bridge() and not (self.snap and self.snap.bridge_known):  # a snapshot from before `bridge`
             nf.append("the voice bridge's tool texts and guide, and its note under each relayed message (in its code)")

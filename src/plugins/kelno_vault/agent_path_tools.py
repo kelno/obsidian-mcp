@@ -1337,7 +1337,8 @@ def _start_of(start: PathStart, points: ap.StartingPoints) -> ap.Start:
                               f"{', '.join(str(t.number) for t in points.typical)}.")
         return hit
     if start.surface is None:
-        raise _SetupError("start needs a surface (claude-code or claude-ai), or a typical agent's number.")
+        raise _SetupError("start needs a surface (claude-code, claude-code-subagent or claude-ai), or a typical "
+                          "agent's number.")
     return ap.Start(start.surface, start.folder, start.started_by, start.role, list(_ROLE_EXTRAS.get(start.role, [])))
 
 
