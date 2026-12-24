@@ -738,8 +738,9 @@ selectable windows is how two pages start disagreeing about what "7d" means.
 
 ## Search result telemetry (#161)
 
-The search tools record three more `params` keys — `result_count`,
-`result_paths` and (`find_related` only) `source_path` — through the same
+The search tools record more `params` keys — `result_count`, `result_paths`,
+`private_hidden` (only when it isn't 0) and (`find_related` only)
+`source_path` — through the same
 `timing` holder the phase timings ride on. The contract, the byte budget and
 why the budget is enforced at the record site rather than downstream are
 written down in [search](search.md); what belongs here is what they mean for
@@ -747,7 +748,7 @@ this table.
 
 - **They are reserved keys with declared types**, for the reason `embed_ms`,
   `db_ms` and `over_quota` are: a reader casts and unnests them.
-  `result_count` is an int, `result_paths` a JSON array of strings,
+  `result_count` and `private_hidden` are ints, `result_paths` a JSON array of strings,
   `source_path` a string. A writer with something else to say about a result
   set uses a different key.
 - **The reader guards its casts anyway.** The performance page's casts are

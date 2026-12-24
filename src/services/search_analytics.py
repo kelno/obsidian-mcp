@@ -117,6 +117,10 @@ _RESULT_COUNT = (
     "THEN (ul.params->>'result_count')::bigint END"
 )
 
+#: The search left matches in private folders out and said so
+#: (`tools._private_hidden_suffix`): an empty page there is not an absence.
+_PRIVATE_HIDDEN = "COALESCE(ul.params->>'private_hidden', '0') !~ '^0*$'"
+
 #: The unnest guard. `jsonb_array_elements_text` raises on a non-array, which
 #: on this path would be a 500 for the whole window rather than one missing row.
 _PATHS_ARRAY = "jsonb_typeof(ul.params->'result_paths') = 'array'"
@@ -197,7 +201,8 @@ async def _grouped(
             SELECT
                 ul.user_id                 AS user_id,
                 ul.params->>'{key}'        AS grp,
-                {_RESULT_COUNT}            AS result_count
+                {_RESULT_COUNT}            AS result_count,
+                {_PRIVATE_HIDDEN}          AS private_hidden
             FROM usage_logs ul
             WHERE {_WINDOW_CLAUSE}{_scope(user_id)}
               AND ul.tool = :tool
@@ -211,7 +216,7 @@ async def _grouped(
                 count(*)                                        AS calls,
                 count(result_count)                             AS measured,
                 avg(result_count)                               AS mean_results,
-                count(*) FILTER (WHERE result_count = 0)        AS zero_calls
+                count(*) FILTER (WHERE result_count = 0 AND NOT private_hidden) AS zero_calls
             FROM calls
             GROUP BY user_id, grp
         )
@@ -261,7 +266,8 @@ async def zero_result_queries(
 ) -> list[dict]:
     """The window's calls for `tool` that came back empty, most-empty first.
 
-    Every row here is a search that ran to completion and found nothing: the
+    Every row here is a search that ran to completion and found nothing, not
+    even in the private folders it leaves out (`_PRIVATE_HIDDEN`): the
     error-marked rows — including `find_related`'s missing and not-yet-embedded
     sources — are already excluded by `analysable_sql`.
     """

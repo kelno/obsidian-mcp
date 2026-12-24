@@ -2352,6 +2352,9 @@ async def search_notes_impl(
 def _private_hidden_suffix(counts: dict) -> str:
     """The last line of a search that left private notes out, or nothing (P98)."""
     hidden = counts.get("private_hidden", 0)
+    if hidden:
+        # An empty page isn't "the vault doesn't hold it" then: the search analytics read this.
+        timing.record("private_hidden", int(hidden))
     return "\n\n" + private_folders.hidden_line(hidden) if hidden else ""
 
 

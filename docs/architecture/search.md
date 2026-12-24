@@ -1365,6 +1365,9 @@ the caller was handed and not what the overfetch scanned.
   list. A path that does not fit is dropped whole, never cut: a truncated path
   names a note that does not exist, and it would land in the coverage ranking
   as a real retrieval.
+- **`private_hidden`** — an int, only when the search left matches in private
+  folders out: how many. The zero-result view leaves such a call out, since the
+  vault does hold what was asked for.
 - **`source_path`** (`find_related` only) — the grouping key for that tool's
   analytics, recorded before anything can return so that the two failure
   branches carry it too. The full path when it is at most

@@ -111,6 +111,8 @@ further down a result list than the log keeps.
             was asked for and does not hold. Calls that failed before producing
             a result set are excluded: a refused call, and for related-notes a
             source that is missing or not yet embedded, are not the same fact.
+            Neither is a search whose only matches were left out because they are
+            in private folders.
         </p>
     </div>
     <div class="table-scroll">
@@ -246,7 +248,8 @@ further down a result list than the log keeps.
                 Indexed notes that appear in no logged result of this window.
                 An <strong class="u-color-text-2">upper bound</strong> on
                 what retrieval is missing, not a list of dead notes — the longer
-                the window, the closer it gets.
+                the window, the closer it gets. A note in a private folder is
+                listed too when no search asked for private notes.
             </p>
         </div>
         <div class="table-scroll">
