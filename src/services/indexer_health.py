@@ -501,6 +501,10 @@ def _quarantined_notes() -> int:
         return 0
 
 
+#: `index_trouble`'s answer between a start and its first complete pass.
+NO_PASS_YET = "the indexer has no successful pass yet"
+
+
 def index_trouble() -> str | None:
     """Why the index itself may be incomplete or stale, or None: the index-side half of `snapshot`'s
     `degraded`, for a reader of the derived tables (the caldav task push) that embedding trouble or a
@@ -516,7 +520,7 @@ def index_trouble() -> str | None:
     if _index_stalled(_now())[0]:
         return "the index has stalled"
     if not any(s.last_success_at is not None for s in _scopes.values()):
-        return "the indexer has no successful pass yet"
+        return NO_PASS_YET
     return None
 
 

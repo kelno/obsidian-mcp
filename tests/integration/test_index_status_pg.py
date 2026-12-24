@@ -22,7 +22,7 @@ from src.auth.session import current_user_id
 from src.config import settings
 from src.mcp_server import tools
 from src.mcp_server.auth import current_permission
-from src.services import indexer, ledger_embed
+from src.services import indexer, indexer_health, ledger_embed
 from src.services import vault as vault_service
 import _harness
 
@@ -156,3 +156,17 @@ async def test_nothing_embedded_lately_has_no_estimate_and_says_why(vault, sessi
     assert result.progress.estimated_minutes_left is None and result.progress.last_embedded_at is None
     assert "Nothing was embedded in the last hour." in result.summary
     assert any("none was embedded in the last hour" in n for n in result.notes)
+
+
+async def test_a_failing_index_reaches_the_answer(vault):
+    indexer_health.reset()
+    try:
+        for _ in range(settings.indexer_degraded_after_failures):
+            indexer_health.record_loop_progress()
+            indexer_health.record_index(None, False)
+        out = await tools.index_status_impl()
+        assert out.health.index_trouble == "an index scope is failing"
+        assert "an index scope is failing" in out.summary
+        assert any("Tell the owner" in note for note in out.notes)
+    finally:
+        indexer_health.reset()

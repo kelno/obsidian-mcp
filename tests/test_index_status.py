@@ -85,3 +85,27 @@ def test_summary_and_notes_follow_the_state():
     dead = tools._index_status_notes(counts(), progress(), health(task_running=False, status="degraded"))
     assert any("not running" in n for n in dead)
     assert tools._index_status_notes(counts(), progress(), health(task_running=False, status="disabled")) == []
+
+
+def test_a_failing_index_is_said_before_the_counts_are_trusted():
+    """The counts come from the index, so when it stops following the vault they still add up."""
+    failing = health(status="degraded", index_trouble="an index scope is failing")
+    summary = tools._index_status_summary(counts(), NO_LEDGER, progress(), failing)
+    assert "up to date" not in summary and "an index scope is failing" in summary
+    (note,) = tools._index_status_notes(counts(), progress(), failing)
+    assert "an index scope is failing" in note and note.endswith("Tell the owner.")
+
+
+def test_an_index_trouble_with_its_own_note_is_said_once():
+    stopped = health(status="degraded", task_running=False, index_trouble="the indexer is not running")
+    assert len(tools._index_status_notes(counts(), progress(), stopped)) == 1
+    stalled = health(status="degraded", index_stalled=True, index_trouble="the index has stalled")
+    assert len(tools._index_status_notes(counts(), progress(), stalled)) == 1
+
+
+def test_a_server_just_started_is_no_reason_to_alarm_the_owner():
+    from src.services import indexer_health
+
+    fresh = health(index_trouble=indexer_health.NO_PASS_YET)
+    (note,) = tools._index_status_notes(counts(), progress(), fresh)
+    assert "Call again in a few minutes" in note and "if it still says so, tell the owner" in note

@@ -13025,6 +13025,8 @@ def _index_status_summary(vault: _ISNoteCounts, ledger_: _ISLedgerCounts, progre
     if never:
         parts.append(f", {never:,} never embedded (excluded or empty)")
     text_ = "".join(parts) + "."
+    if health is not None and health.index_trouble:
+        text_ += f" The index may be behind the vault, because {health.index_trouble}."
     if vault.pending:
         if progress.paused:
             text_ += " Indexing is paused."
@@ -13033,7 +13035,7 @@ def _index_status_summary(vault: _ISNoteCounts, ledger_: _ISLedgerCounts, progre
         else:
             text_ += (f" {progress.embedded_last_hour:,} embedded in the last hour, so about "
                       f"{_duration_words(progress.estimated_minutes_left)} to go at that rate.")
-    else:
+    elif health is None or not health.index_trouble:
         text_ += " Every note that can be embedded is up to date."
     if ledger_.pending:
         text_ += f" {ledger_.pending:,} of {ledger_.entries:,} agent-ledger entries are pending."
@@ -13051,6 +13053,11 @@ def _index_status_notes(vault: _ISNoteCounts, progress: _ISProgress, health: _IS
     if not health.task_running and health.status != "disabled":
         notes.append("The indexer's background task is not running, so nothing is indexed or embedded until the "
                      "server restarts. Tell the owner.")
+    if health.index_trouble and health.task_running and not health.index_stalled:
+        notes.append(f"The index may be behind the vault, because {health.index_trouble}, so searches, listings, links "
+                     "and these counts may miss new and edited notes, or still show deleted ones. "
+                     + ("Call again in a few minutes, and if it still says so, tell the owner."
+                        if health.index_trouble == _indexer_health.NO_PASS_YET else "Tell the owner."))
     if health.embedding_failing:
         notes.append("Embedding is failing, because the embedding server has failed repeatedly (for this vault or "
                      "another on this server) and may be down. Tell the owner.")
@@ -13106,6 +13113,7 @@ async def index_status_impl(folder: str | None = None) -> IndexStatusResult:
         embedding_failing=snap["embedding_failing_scopes"] > 0, embedding_stalled=snap["embedding_stalled"],
         index_stalled=snap["index_stalled"], quarantined_notes=snap["quarantined_notes"],
         embedding_stuck=snap["embedding_stuck_scopes"] > 0,
+        index_trouble=_indexer_health.index_trouble() if snap["status"] != "disabled" else None,
     )
     vault_counts = _ISNoteCounts(**_asdict(vault))
     ledger_counts = _ISLedgerCounts(**_asdict(ledger_))

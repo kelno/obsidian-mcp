@@ -65,6 +65,9 @@ class Health(BaseModel):
     embedding_stalled: bool
     #: No indexing stage has finished for a long time (new and edited notes are not picked up).
     index_stalled: bool
+    #: Why the index may be behind the vault, so that these counts, the searches and the listings may
+    #: miss recent changes; null when it follows the vault.
+    index_trouble: str | None = None
     #: Notes set aside because the database refused them; absent from the index until they change.
     quarantined_notes: int
 
