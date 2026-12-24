@@ -144,3 +144,10 @@ async def test_a_private_backlink_shows_no_link_text(indexed, monkeypatch):
     out = str(await tools.get_backlinks_impl("Someone.md"))
     assert "`Diary (private)/d.md`" in out and "secret" not in out
     assert "a friend" in out
+
+
+async def test_a_neighborhood_is_truncated_only_when_a_note_is_left_out(indexed):
+    await indexed({"Hub.md": "x\n", **{f"n{i}.md": "[[Hub]]\n" for i in range(3)}})
+    assert "truncated" not in str(await tools.get_neighborhood_impl("Hub.md", depth=2, limit=3))
+    cut = str(await tools.get_neighborhood_impl("Hub.md", depth=2, limit=2))
+    assert "2 notes, truncated" in cut

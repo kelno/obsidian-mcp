@@ -5557,11 +5557,11 @@ async def get_neighborhood_impl(path: str, depth: int = 1, limit: int = 50) -> s
                 # Walk both directions.
                 for from_id, to_id in ((src_id, tgt_id), (tgt_id, src_id)):
                     if from_id in seen and to_id not in seen:
-                        seen[to_id] = {"distance": d, "via": from_id}
-                        next_frontier.append(to_id)
                         if len(seen) - 1 >= limit:
                             truncated = True
                             break
+                        seen[to_id] = {"distance": d, "via": from_id}
+                        next_frontier.append(to_id)
                 if truncated:
                     break
             frontier = next_frontier
