@@ -350,8 +350,8 @@ async def keyword_search(
         query: Keywords or phrase to match (websearch tsquery syntax: "foo bar", "foo OR bar", "-bar").
         folder: Optional folder prefix (e.g. "Cards/", "Projects/").
         limit: Maximum number of results (default 20).
-        tags: Optional list of tag names; only notes carrying ALL listed tags match, in any case,
-            nested ones (`a/b`) with their parent (e.g. ["project", "active"]).
+        tags: Optional list of tag names; only notes carrying ALL listed tags match (e.g. ["project", "active"]).
+            Letter case doesn't matter, and `a` also matches `a/b`.
         frontmatter: Optional dict of frontmatter key/value pairs; only notes whose JSONB
             frontmatter contains every pair match. Strict type matching — string "0" does
             not match integer 0 (e.g. {"status": "draft"}).
@@ -457,8 +457,8 @@ async def list_notes(
         folder: Vault-relative folder prefix (e.g. "Cards/", "Projects/"; without its final "/" it also matches
             "Cards 2/"). Empty for vault root.
         limit: Maximum number of results (default 50).
-        tags: Optional list of tag names; only notes carrying ALL listed tags match, in any case,
-            nested ones (`a/b`) with their parent (e.g. ["idea"]).
+        tags: Optional list of tag names; only notes carrying ALL listed tags match (e.g. ["idea"]).
+            Letter case doesn't matter, and `a` also matches `a/b`.
         frontmatter: Optional dict of frontmatter key/value pairs; strict type match
             (e.g. {"status": "active"}).
         since: Optional UTC lower bound, inclusive: `YYYY-MM-DD` (that whole UTC
@@ -510,8 +510,8 @@ async def get_recent(
     Args:
         limit: Number of recent notes to return (default 20).
         folder: Optional folder prefix to filter (e.g. "Projects/").
-        tags: Optional list of tag names; only notes carrying ALL listed tags match, in any case,
-            nested ones (`a/b`) with their parent (e.g. ["meeting"]).
+        tags: Optional list of tag names; only notes carrying ALL listed tags match (e.g. ["meeting"]).
+            Letter case doesn't matter, and `a` also matches `a/b`.
         frontmatter: Optional dict of frontmatter key/value pairs; strict type match
             (e.g. {"status": "active"}).
         since: Optional UTC lower bound, inclusive: `YYYY-MM-DD` (that whole UTC
@@ -599,8 +599,8 @@ async def semantic_search(
         query: Natural language description of what you're looking for.
         limit: Maximum number of distinct notes to return (default 15).
         folder: Optional folder prefix (e.g. "Projects/").
-        tags: Optional list of tag names; only notes carrying ALL listed tags match, in any case,
-            nested ones (`a/b`) with their parent (e.g. ["product"]).
+        tags: Optional list of tag names; only notes carrying ALL listed tags match (e.g. ["product"]).
+            Letter case doesn't matter, and `a` also matches `a/b`.
         frontmatter: Optional dict of frontmatter key/value pairs; strict type matching —
             string "0" does not match integer 0 (e.g. {"status": "active"}).
         rerank: Reorder the fetched candidates with the deployment's reranker
@@ -2690,8 +2690,8 @@ async def hybrid_search(
         query: What you are looking for — words, a phrase or a question.
         limit: Maximum number of results (default 10, at most 50).
         folder: Optional folder prefix (e.g. "Projects/").
-        tags: Optional list of tag names; only notes carrying ALL listed tags match, in any case,
-            nested ones (`a/b`) with their parent.
+        tags: Optional list of tag names; only notes carrying ALL listed tags match.
+            Letter case doesn't matter, and `a` also matches `a/b`.
         frontmatter: Optional dict of frontmatter key/value pairs; strict type matching —
             string "0" does not match integer 0 (e.g. {"status": "active"}).
         rerank: Reorder the first 50 fused candidates with the deployment's
