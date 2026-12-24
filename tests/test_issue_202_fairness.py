@@ -230,7 +230,7 @@ def test_a_budget_stop_makes_the_loop_retick_promptly():
     """`record_embed_outcome` notes a budget stop, and only a budget stop,
     for the loop's next-tick delay."""
     indexer.take_embed_backlog_left()
-    stopped = indexer.EmbedPassResult(stopped=indexer.EmbedStop.BUDGET)
+    stopped = indexer.EmbedPassResult(embedded=1, stopped=indexer.EmbedStop.BUDGET)
     indexer.record_embed_outcome(None, stopped)
     assert indexer.take_embed_backlog_left() is True
     assert indexer.take_embed_backlog_left() is False, "not cleared once taken"

@@ -9133,6 +9133,9 @@ def record_embed_outcome(
         isinstance(result, EmbedPassResult)
         and result.stopped is EmbedStop.BUDGET
         and not result.provider_failure_streak
+        # Nothing stored (the database refused every vector, say): coming back
+        # within seconds would spend the whole budget again, for ever.
+        and result.embedded
     ):
         _embed_backlog_left.add(user_id)
 

@@ -263,7 +263,7 @@ def _drive_loop(monkeypatch, embed_result, *, ticks=2):
 def test_a_budget_stop_shortens_the_next_sleep(monkeypatch):
     delays = _drive_loop(
         monkeypatch,
-        lambda: indexer.EmbedPassResult(stopped=indexer.EmbedStop.BUDGET),
+        lambda: indexer.EmbedPassResult(embedded=1, stopped=indexer.EmbedStop.BUDGET),
     )
     assert delays == [indexer.EMBED_BACKLOG_RETICK_SECONDS] * 3
 
