@@ -354,23 +354,9 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
         if calendar.writable is False:
             raise client.CalDavError("calendar_read_only",
                                      f"CALDAV_TASKS_CALENDAR {calendar.name!r} is read-only for this login")
-        ours: dict[str, client.CalendarObject] = {}
-        for obj in await dav.stored(calendar):
-            try:
-                key = _push_key(obj.data)
-            except ical.EventError:
-                continue
-            if key is None:
-                continue   # not the push's: left alone
-            if key in ours:
-                # Two events for one task (a write retried after a lost answer, a copy an app made): the one
-                # at the push's own name stays, so its UID is never left in the trash for a re-creation to meet.
-                own = client.new_object_name(f"{UID_PREFIX}{key}")
-                keep, extra = (obj, ours[key]) if obj.href.endswith("/" + own) else (ours[key], obj)
-                await _delete(dav, extra, report)
-                ours[key] = keep
-                continue
-            ours[key] = obj
+        ours, extras = await asyncio.to_thread(_by_task, await dav.stored(calendar))
+        for extra in extras:
+            await _delete(dav, extra, report)
 
         gone = frozenset(set(ours) - set(want))
         if len(ours) >= MASS_DELETE_FLOOR and len(gone) * 2 > len(ours):
@@ -387,20 +373,12 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
 
         for key in sorted(gone):
             await _delete(dav, ours[key], report)
-        for key, item in sorted(want.items()):
-            text = render(item, at, cfg.tasks_spacing_minutes, cfg.tasks_length_minutes, tz, now)
-            existing = ours.get(key)
+        for key, existing, name, text in await asyncio.to_thread(_to_write, cfg, want, ours, at, tz, now):
             try:
                 if existing is None:
-                    await dav.put(client.object_href(calendar, client.new_object_name(item.uid)), text, create=True)
+                    await dav.put(client.object_href(calendar, name), text, create=True)
                     report.created += 1
                 else:
-                    try:
-                        current = _parsed_event(existing.data)
-                    except ical.EventError:
-                        current = None
-                    if current is not None and _shape(current) == _shape(_parsed_event(text)):
-                        continue
                     await dav.put(existing.href, text, etag=existing.etag)
                     report.changed += 1
             except client.CalDavError as exc:
@@ -410,6 +388,51 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
                 logger.warning("caldav task push: writing the event for task %s failed (%s)", key, exc.code)
                 report.failed += 1
     return report
+
+
+# Reading and rendering events takes milliseconds each, and there is one of each per task: these two run in a
+# thread, or every call the server is answering would wait for them.
+
+def _by_task(stored: list[client.CalendarObject]) -> tuple[dict[str, client.CalendarObject],
+                                                           list[client.CalendarObject]]:
+    """The push's own events by task key, and the ones to delete because their task has two."""
+    ours: dict[str, client.CalendarObject] = {}
+    extras = []
+    for obj in stored:
+        try:
+            key = _push_key(obj.data)
+        except ical.EventError:
+            continue
+        if key is None:
+            continue   # not the push's: left alone
+        if key in ours:
+            # Two events for one task (a write retried after a lost answer, a copy an app made): the one
+            # at the push's own name stays, so its UID is never left in the trash for a re-creation to meet.
+            own = client.new_object_name(f"{UID_PREFIX}{key}")
+            obj, extra = (obj, ours[key]) if obj.href.endswith("/" + own) else (ours[key], obj)
+            extras.append(extra)
+        ours[key] = obj
+    return ours, extras
+
+
+def _to_write(cfg: config.CalDavSettings, want: dict[str, Wanted], ours: dict[str, client.CalendarObject],
+              at: dt.time | None, tz: dt.tzinfo, now: dt.datetime
+              ) -> list[tuple[str, client.CalendarObject | None, str, str]]:
+    """`(task key, its event if it has one, the event's object name, its text)` for each task whose event is
+    missing or no longer says what it should."""
+    out = []
+    for key, item in sorted(want.items()):
+        text = render(item, at, cfg.tasks_spacing_minutes, cfg.tasks_length_minutes, tz, now)
+        existing = ours.get(key)
+        if existing is not None:
+            try:
+                current = _parsed_event(existing.data)
+            except ical.EventError:
+                current = None
+            if current is not None and _shape(current) == _shape(_parsed_event(text)):
+                continue
+        out.append((key, existing, client.new_object_name(item.uid), text))
+    return out
 
 
 async def _delete(dav: client.Client, obj: client.CalendarObject, report: PassReport) -> None:

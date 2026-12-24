@@ -12,6 +12,7 @@ import datetime as dt
 import logging
 import os
 import tempfile
+import threading
 
 os.environ.setdefault("SECRET_KEY", "test")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
@@ -167,6 +168,22 @@ def test_a_second_pass_with_nothing_changed_writes_nothing(server):
     report = asyncio.run(push([item(SHEETS)]))
     assert not report.changes()
     assert len([r for r in server.requests if r.method in ("PUT", "DELETE")]) == writes
+
+
+def test_reading_and_rendering_the_events_leaves_the_event_loop_free(server, monkeypatch):
+    # On the loop, a pass over a hundred tasks held up every call the server was answering.
+    loop_thread, seen = threading.get_ident(), set()
+    for name in ("render", "_parsed_event", "_push_key"):
+        real = getattr(task_push, name)
+
+        def noted(*args, name=name, real=real, **kwargs):
+            seen.add((name, threading.get_ident() == loop_thread))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(task_push, name, noted)
+    asyncio.run(push([item(SHEETS)]))
+    asyncio.run(push([item(SHEETS)]))
+    assert seen == {("render", False), ("_parsed_event", False), ("_push_key", False)}
 
 
 def test_a_ticked_task_goes_and_its_next_occurrence_comes(server):
