@@ -459,3 +459,11 @@ def test_the_listing_descriptions_name_the_content_change_call():
         description = tools_by_name[name].description
         assert 'order_by="content_changed"' in description, name
         assert "`since`" in description, name
+
+
+@pytest.mark.parametrize("value", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-01:00"])
+def test_a_bound_past_the_calendar_in_utc_is_refused(value):
+    from src.services import change_feed
+
+    with pytest.raises(change_feed.BoundError):
+        change_feed.parse_utc_bound(value, "since")

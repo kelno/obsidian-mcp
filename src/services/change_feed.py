@@ -706,7 +706,10 @@ def parse_utc_bound(value: str, role: str, *, tool: str = "get_recent") -> _dt.d
         raise BoundError(f"{tool}: `{role}` is not an ISO 8601 datetime: {raw!r}.") from None
     if parsed.tzinfo is None:  # pragma: no cover - the regex guarantees one
         raise BoundError(f"{tool}: `{role}` has no UTC offset.")
-    return parsed.astimezone(_dt.timezone.utc)
+    try:
+        return parsed.astimezone(_dt.timezone.utc)
+    except OverflowError:  # the first or last day of the calendar, past it in UTC
+        raise BoundError(f"{tool}: `{role}` is out of range: {raw!r}.") from None
 
 
 def parse_window(since: str | None, until: str | None, *, tool: str):
