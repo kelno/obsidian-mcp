@@ -11651,8 +11651,8 @@ async def set_task_status_impl(
                 written.notes.append(
                     f"The {under} line{'s' if under > 1 else ''} indented under the task stayed under the done one, at "
                     f"{at}, as the Tasks plugin leaves them, so the next occurrence has none. What it still needs "
-                    f"(its context, its subtasks), move right under line {next_line} unchanged, in one edit_note call covering both places, since a "
-                    "subtask's line added or removed on its own is refused.")
+                    f"(its context, its subtasks), move right under line {next_line} unchanged, in one edit_note call covering both places: removed "
+                    "first in an edit of its own, a subtask's line may be refused when you add it back.")
             upcoming = result[change.next_index]
             ticked = located.task
             if settings.tasks_always_id:
