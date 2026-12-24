@@ -11426,6 +11426,8 @@ async def set_task_status_impl(
                     by_line, named_path)
             result = list(change.tasks)
             under = _task_ops.lines_under_end(located.lines, located.index) - located.index - 1
+            if under and not result:
+                raise _task_ops.delete_with_lines_under(line, under)
             if settings.tasks_always_id and result:
                 # Every task carries an id. A recurring task ticked done hands
                 # its id to its next occurrence, so the id keeps naming the

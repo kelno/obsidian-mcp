@@ -1839,7 +1839,8 @@ async def set_task_status(
     Requires write permission.
     Adds or removes the done (✅) and cancelled (❌) dates as the owner's Tasks
     settings say, with today's date in the owner's time zone. A task with
-    `🏁 delete` is removed when it is done (`removed: true`). If the line
+    `🏁 delete` is removed when it is done (`removed: true`), but refused
+    while lines are indented under it (`content_unsafe`). If the line
     cites agent-ledger entries (`[F12]`), the result lists them as they stand
     now, and when this closes the last open task citing feedback, its `notes`
     say whether to close that entry as handled.

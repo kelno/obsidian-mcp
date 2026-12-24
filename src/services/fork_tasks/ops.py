@@ -959,6 +959,19 @@ def lines_under_end(lines: list[tuple[str, str]], index: int) -> int:
     return end
 
 
+def delete_with_lines_under(line: int, count: int) -> TaskOpError:
+    """The refusal for ticking a `🏁 delete` task that has lines under it.
+
+    The plugin removes the task's line alone, and its context and subtasks then read as those of the task above.
+    Removing them too would lose text the plugin keeps, so what they are still worth is asked before anything goes.
+    """
+    at = f"line {line + 1}" if count == 1 else f"lines {line + 1}-{line + count}"
+    return TaskOpError("content_unsafe", (
+        f"🏁 delete would remove this task's line and leave what is indented under it ({at}) to the item above. To keep "
+        "the task with those lines once done, first set on_completion=\"none\" on it with edit_task. To let them go, "
+        "first delete them with edit_note. Then tick it again. Nothing was written."))
+
+
 def task_block_end(lines: list[tuple[str, str]], index: int, path: str) -> int:
     """`lines_under_end` of the top-level task at `index`, for moving its block.
 

@@ -384,6 +384,14 @@ async def test_on_completion_delete_removes_the_line(vault):
     assert result.removed is True
 
 
+async def test_on_completion_delete_never_hands_the_tasks_lines_to_the_task_above(vault):
+    line = "- [ ] return parcel 🏁 delete"
+    text = f"- [ ] pay rent\n{line}\n    - code 4411\n    - [ ] print label\n"
+    result = await status(vault, text, 2, line, status="done")
+    assert code(result) == "content_unsafe" and "lines 3-4" in result.error
+    assert read(vault, "n.md") == text
+
+
 async def test_on_completion_delete_of_the_last_unterminated_line(vault):
     await status(vault, "- [ ] b\n- [ ] a 🏁 delete", 2, "- [ ] a 🏁 delete", status="done")
     assert read(vault, "n.md") == "- [ ] b"
