@@ -35,10 +35,14 @@ def changed_lines(old: str | None, new: str) -> set[int]:
 
 
 def frontmatter_lines(lines: list[str]) -> int:
-    """How many leading lines a YAML frontmatter block takes (0 when there is none)."""
+    """How many leading lines a YAML frontmatter block takes (0 when there is none).
+
+    Spaces after the closing `---` still close it, as `vault.parse_frontmatter_diagnose` reads it: a rewrite that
+    took the block for body text could break its YAML.
+    """
     if not lines or lines[0].lstrip("﻿").rstrip("\r") != "---":
         return 0
     for i, line in enumerate(lines[1:], start=1):
-        if line.rstrip("\r") in ("---", "..."):
+        if line.rstrip(" \t\r") in ("---", "..."):
             return i + 1
     return 0
