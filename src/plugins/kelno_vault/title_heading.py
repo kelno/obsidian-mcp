@@ -42,7 +42,7 @@ def strip(old: str | None, new: str, path: str) -> tuple[str, str | None]:
         text, removed = strip(old.replace("\r", "\n") if old is not None else None, new.replace("\r", "\n"), path)
         return text.replace("\n", "\r"), removed
     lines = new.split("\n")
-    i = frontmatter_lines(lines)
+    head = i = frontmatter_lines(lines)
     while i < len(lines) and not lines[i].strip():
         i += 1
     if i >= len(lines):
@@ -59,9 +59,10 @@ def strip(old: str | None, new: str, path: str) -> tuple[str, str | None]:
     # When the heading ran to the end, keep the line break after what precedes
     # it (a CRLF note would otherwise end on a bare CR).
     kept = lines[:i] + (lines[end:] or [""])
-    if frontmatter_lines(kept) != frontmatter_lines(lines):
-        # Removing it would bring a later `---` line up to the top, turning
-        # the body above the next `---` into a frontmatter block: left alone.
+    if not head and kept[0].rstrip() == "---":
+        # Removing it would bring a `---` rule up to the first line, where it
+        # opens a frontmatter block: the body above the next `---`, or, with
+        # none, a broken block that section edits refuse. Left alone.
         return new, None
     return "\n".join(kept), line
 

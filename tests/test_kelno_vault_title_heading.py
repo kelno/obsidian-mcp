@@ -60,3 +60,10 @@ def test_review_cases():
 def test_a_heading_whose_removal_would_make_a_frontmatter_block_stays():
     new = "# Dog food\n\n---\n\nIntro\n\n---\n\nMore\n"
     assert th.strip(None, new, "Dog food.md") == (new, None)
+
+
+def test_a_heading_above_a_lone_rule_stays_so_the_rule_opens_no_broken_frontmatter():
+    new = "# Dog food\n\n---\n\nIntro\n"
+    assert th.strip(None, new, "Dog food.md") == (new, None)
+    under_a_block = "---\na: 1\n---\n# Dog food\n---\nIntro\n"
+    assert th.strip(None, under_a_block, "Dog food.md")[0] == "---\na: 1\n---\n---\nIntro\n"
