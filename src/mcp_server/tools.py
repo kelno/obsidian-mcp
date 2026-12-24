@@ -8423,8 +8423,16 @@ async def set_frontmatter_impl(
         # prefix into active frontmatter.
         original_fm = copy.deepcopy(fm)
 
+        written = frontmatter_edit.keys_as_written(diagnosis)
+
+        def _key(name: str):
+            parsed = written.get(name)
+            return parsed if name not in fm and name in written and parsed in original_fm else name
+
         set_keys: list[str] = []
-        for k, v in updates.items():
+        changed: set = set()
+        for name, v in updates.items():
+            k = _key(name)
             # Only an *effective* set is named in the summary. `==` alone
             # conflates `True` with `1` and `False` with `0`, which would
             # report a real type change as a no-op and leave the note carrying
@@ -8432,14 +8440,16 @@ async def set_frontmatter_impl(
             if k in fm and frontmatter_edit.same_value(fm[k], v):
                 continue
             fm[k] = v
-            set_keys.append(k)
+            set_keys.append(name)
+            changed.add(k)
         removed_keys: list[str] = []
         # Documented precedence: every update is applied first, then every
         # removal — so a key named in both ends up removed.
-        for k in remove:
+        for name in remove:
+            k = _key(name)
             if k in fm:
                 del fm[k]
-                removed_keys.append(k)
+                removed_keys.append(name)
 
         if frontmatter_edit.same_value(original_fm, fm):
             # No NET change, so nothing is serialized. This is the guard that
@@ -8452,7 +8462,7 @@ async def set_frontmatter_impl(
 
         try:
             new_raw = frontmatter_edit.apply(
-                raw, diagnosis, fm, {k for k in set_keys if k in fm}, _dominant_eol(raw))
+                raw, diagnosis, fm, {k for k in changed if k in fm}, _dominant_eol(raw))
         except frontmatter_edit.NotEditable as e:
             return _body_refusal(
                 f"set_frontmatter: the frontmatter of {path} cannot be changed one key at a time: {e}. "

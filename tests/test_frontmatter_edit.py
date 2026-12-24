@@ -73,7 +73,7 @@ def test_a_changed_value_is_replaced_whole_and_the_comment_below_it_stays(vault,
 
 def test_an_indented_block_and_a_quoted_or_doubled_key(vault):
     after, _ = change(vault, '---\n  "a": 1\n  b: 2\n  "a": 3\n---\nx', updates={"a": 4, "c": 5})
-    assert after == "---\n  a: 4\n  b: 2\n  c: 5\n---\nx"
+    assert after == "---\n  \"a\": 4\n  b: 2\n  c: 5\n---\nx"
 
 
 def test_a_block_without_one_key_per_line_is_refused(vault):
@@ -86,3 +86,22 @@ def test_a_block_without_one_key_per_line_is_refused(vault):
 def test_a_block_added_to_a_crlf_note_has_its_line_endings(vault):
     after, _ = change(vault, "one\r\ntwo\r\n", updates={"a": 1})
     assert after == "---\r\na: 1\r\n---\r\none\r\ntwo\r\n"
+
+
+@pytest.mark.parametrize("old", [
+    '"x\n  # y"',
+    "\n  k: |\n    # H1\n    # H2",
+    "\n  - |\n    x\n    # text",
+])
+def test_nothing_of_the_old_value_stays_behind_as_a_comment(vault, old):
+    after, _ = change(vault, f"---\na: {old}\n  # about a\nb: 012\n---\nx", updates={"a": "k"})
+    assert after == "---\na: k\n  # about a\nb: 012\n---\nx"
+
+
+@pytest.mark.parametrize("key", ["on", "no", "2026", "2026-01-01", "0x1F"])
+def test_a_key_yaml_reads_as_something_else_is_changed_where_it_stands(vault, key):
+    """`on` was added a second time, quoted, beside the `on:` already there."""
+    after, result = change(vault, f"---\n{key}: a\nb: 1\n---\nx", updates={key: "z"})
+    assert after == f"---\n{key}: z\nb: 1\n---\nx" and f"set: {key}" in result
+    after, result = change(vault, f"---\n{key}: a\nb: 1\n---\nx", remove=[key])
+    assert after == "---\nb: 1\n---\nx" and f"removed: {key}" in result

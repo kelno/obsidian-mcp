@@ -167,8 +167,8 @@ def test_removing_an_absent_key_writes_nothing(vault):
 
 
 def test_a_remove_that_removed_nothing_does_not_drop_an_empty_block(vault):
-    """The guard's whole reason for existing. `serialize_frontmatter({}, body)`
-    emits no fences at all, so a remove-of-nothing on an empty-block note would
+    """The guard's whole reason for existing. An empty mapping
+    is written with no fences at all, so a remove-of-nothing on an empty-block note would
     delete the block — and on this note the body's own mapping-shaped fenced
     prefix would then BECOME the frontmatter."""
     original = "---\n---\n---\npromoted: yes\n---\nbody text\n"

@@ -119,6 +119,21 @@ def apply(raw: str, diagnosis: FrontmatterDiagnosis, target: dict, changed: set,
     return candidate
 
 
+def keys_as_written(diagnosis: FrontmatterDiagnosis) -> dict[str, object]:
+    """The parsed key of each top-level key YAML 1.1 doesn't read as its own text: `on` gives True, `2026` a number.
+
+    A caller names the key it sees in the note, so without this `on` would be
+    added a second time beside the `on:` already there.
+    """
+    if not diagnosis.valid or not diagnosis.yaml_text.strip():
+        return {}
+    try:
+        spans, _ = _key_spans(diagnosis.yaml_text)
+    except NotEditable:
+        return {}
+    return {source: key for key, _, source, _ in spans if not isinstance(key, str)}
+
+
 def _same_as_written(got, wanted) -> bool:
     """A tuple a caller passes is dumped, and read back, as a list."""
     return same_value(got, list(wanted) if isinstance(wanted, tuple) else wanted)
@@ -133,21 +148,22 @@ def _edit(text: str, target: dict, changed: set, nl: str) -> str:
     spans, indent = _key_spans(text)
     out = [text[:spans[0][1]]]
     placed = set()
-    for i, (key, start, value) in enumerate(spans):
+    for i, (key, start, source, value) in enumerate(spans):
         segment = text[start:spans[i + 1][1] if i + 1 < len(spans) else len(text)]
         if key in target and key not in changed:
             out.append(segment)
             continue
         if key in target and key not in placed:
-            out.append(_dump({key: target[key]}, nl, indent))
+            # Under the key as the note spells it: `on:` parses as True and would be dumped as `true:`.
+            out.append(indent + source + _dump({"k": target[key]}, nl, indent)[len(indent) + 1:])
             placed.add(key)
-        out.append(_trailing(segment, value))
+        out.append(_trailing(segment, _value_end(value) - start))
     out += [_dump({k: v}, nl, indent) for k, v in target.items() if k in changed and k not in placed]
     return "".join(out)
 
 
-def _key_spans(text: str) -> tuple[list[tuple[object, int, yaml.Node]], str]:
-    """`(key, offset of its first line, value node)` for each top-level key, and their indentation."""
+def _key_spans(text: str) -> tuple[list[tuple[object, int, str, yaml.Node]], str]:
+    """`(key, offset of its first line, key as written, value node)` for each top-level key, and their indentation."""
     loader = yaml.SafeLoader(text)
     try:
         node = loader.get_single_node()
@@ -157,7 +173,8 @@ def _key_spans(text: str) -> tuple[list[tuple[object, int, yaml.Node]], str]:
         for key_node, value_node in node.value:
             at = key_node.start_mark.index
             line = max(text.rfind("\n", 0, at), text.rfind("\r", 0, at)) + 1
-            spans.append((loader.construct_object(key_node, deep=True), line, value_node))
+            source = text[at:key_node.end_mark.index]
+            spans.append((loader.construct_object(key_node, deep=True), line, source, value_node))
     except yaml.YAMLError as exc:
         raise NotEditable(f"its keys cannot be told apart ({exc})") from exc
     finally:
@@ -166,19 +183,28 @@ def _key_spans(text: str) -> tuple[list[tuple[object, int, yaml.Node]], str]:
     return spans, first[:len(first) - len(first.lstrip(" "))]
 
 
-def _trailing(segment: str, value: yaml.Node) -> str:
+def _value_end(node: yaml.Node) -> int:
+    """The offset where a value's last scalar ends. A block collection's own end mark is past the comments below it."""
+    seen = set()
+    while isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value and id(node) not in seen:
+        seen.add(id(node))
+        last = node.value[-1]
+        node = last[1] if isinstance(last, tuple) else last
+    return node.end_mark.index
+
+
+def _trailing(segment: str, value_end: int) -> str:
     """The blank and comment lines below a value, which stay when it is replaced or removed.
 
-    Under a block scalar (`|`, `>`) an indented `#` line is the value's text,
-    so only a comment at column 0 stays there.
+    A `#` line before `value_end` is the value's own text, as in a block
+    scalar (`|`) or a quoted value over several lines.
     """
-    scalar_block = isinstance(value, yaml.ScalarNode) and value.style in ("|", ">")
     lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", segment)
-    keep = len(lines)
+    keep, at = len(lines), len(segment)
     while keep > 1:
         line = lines[keep - 1]
-        is_comment = line.startswith("#") if scalar_block else line.lstrip().startswith("#")
-        if line.strip() and not is_comment:
+        at -= len(line)
+        if line.strip() and (at < value_end or not line.lstrip().startswith("#")):
             break
         keep -= 1
     return "".join(lines[keep:])

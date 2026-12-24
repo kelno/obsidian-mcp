@@ -676,8 +676,8 @@ write to the filesystem.
 The MCP server SHALL expose a tool `move_note(from_path: str, to_path:
 str, rewrite_links: bool = False) -> str` that moves the note at
 `from_path` to `to_path`, updates `notes_metadata.file_path` for the
-moved note, and updates `note_links.target_path` for every row whose
-prior `target_path` was `from_path`. Rename and move SHALL be the same
+moved note, and resolves again every link whose text ends with the old or
+the new name. Rename and move SHALL be the same
 operation (a rename is a move whose `to_path` differs only in basename).
 
 #### Scenario: Move within the vault
@@ -688,8 +688,9 @@ operation (a rename is a move whose `to_path` differs only in basename).
 - **THEN** the file SHALL be moved on disk via atomic rename
 - **AND** `notes_metadata.file_path` for that note SHALL be updated to
   `Cards/B.md`
-- **AND** every `note_links` row whose `target_path` was `Cards/A.md`
-  SHALL have `target_path` updated to `Cards/B.md`
+- **AND** every `note_links` row whose link names another note or none
+  after the move SHALL have `target_note_id` updated accordingly, its
+  `target_path` staying the link's own text
 - **AND** outgoing-link rows authored by the moved note SHALL continue to
   resolve from it without further DB mutation (the moved note's primary
   key is unchanged, so `note_links.source_note_id` foreign keys remain
@@ -849,10 +850,9 @@ The MCP server SHALL expose a tool `delete_note(path: str, permanent: bool = Fal
 The MCP server SHALL expose a tool `set_frontmatter(path: str, updates:
 dict, remove: list[str] = []) -> str` that parses the note's YAML
 frontmatter, merges in `updates` (overwriting matching keys, adding new
-ones), removes the keys listed in `remove`, and re-serializes the
-frontmatter using `yaml.safe_dump(default_flow_style=False,
-sort_keys=False, allow_unicode=True)`. The note body SHALL NOT be
-modified.
+ones), and removes the keys listed in `remove`. Only the lines of the
+keys set or removed SHALL change; every other line of the block, and the
+note body, SHALL stay as written.
 
 #### Scenario: Update existing keys
 
