@@ -480,6 +480,13 @@ def apply(component, changes: Changes, tz: dt.tzinfo, now: dt.datetime) -> list[
     return changed
 
 
+def fixed_reminders(component) -> bool:
+    """Whether a reminder of the event is set at a moment of its own rather than so long before the start, so moving
+    the event leaves it behind."""
+    return any(alarm.get("action") != "NONE" and isinstance(getattr(alarm.get("trigger"), "dt", None), dt.datetime)
+               for alarm in component.walk("VALARM"))   # Apple writes NONE, dated 1976, for "no default reminder"
+
+
 def texts(component) -> dict[str, str | None]:
     """The title, place and notes of an event, to compare its occurrences' with."""
     return {name: _text(component, name) for name in ("summary", "location", "description")}

@@ -730,6 +730,9 @@ async def update_event_impl(event: str, occurrence: str | None = None, all_occur
         if dropped:
             notes.append(f"{dropped} occurrence{'s' if dropped > 1 else ''} changed earlier fell after the series' "
                          f"new end and {'were' if dropped > 1 else 'was'} removed.")
+        if "start" in changed and ical.fixed_reminders(component):
+            notes.append("A reminder of this event is set at a fixed time, which did not move with it, so tell the owner "
+                         "to set it again in their calendar app.")
         if not changed and not carried:
             notes.append("Nothing differed from the event as it is, so nothing was written.")
         return EventWriteResult(action="updated", event=entry, changed=changed, notes=notes or None)

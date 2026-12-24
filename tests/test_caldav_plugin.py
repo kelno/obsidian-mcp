@@ -724,6 +724,15 @@ async def test_moving_an_event_keeps_its_length_and_its_phone_fields(owner_event
     assert put.headers["if-match"]
 
 
+@pytest.mark.parametrize(("trigger", "said"), [("TRIGGER;VALUE=DATE-TIME:20261117T074500Z", True),
+                                               ("TRIGGER:-PT15M", False)])
+async def test_a_reminder_that_does_not_follow_a_moved_event_is_said(server, trigger, said):
+    server.put_object(SHARED, "vet.ics", PHONE_WITH_ALARM.replace("TRIGGER:-PT15M", trigger))
+    result = await call("update_event")(event=f"{SHARED}/vet.ics", start="2026-11-24T09:00")
+    assert result.error is None
+    assert any("reminder" in n for n in result.notes or []) is said
+
+
 async def test_an_empty_string_clears_location_and_description(owner_events):
     result = await call("update_event")(event=f"{SHARED}/dentist.ics", location="", description="")
     assert sorted(result.changed) == ["description", "location"]
