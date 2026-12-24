@@ -2906,6 +2906,7 @@ async def vault_page(
         "note_content": note_content,
         "note_title": note_title,
         "note_tags": note_tags,
+        "folder_missing": bool(folder) and not base.is_dir(),
     }))
 
 

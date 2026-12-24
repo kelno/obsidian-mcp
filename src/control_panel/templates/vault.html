@@ -56,7 +56,7 @@
             <a href="/admin/vault" class="vault-crumb">Root</a>
             {% for crumb in breadcrumbs %}
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><polyline points="3,2 7,5 3,8"/></svg>
-            <a href="/admin/vault?folder={{ crumb.path }}" class="vault-crumb">{{ crumb.name }}</a>
+            <a href="/admin/vault?folder={{ crumb.path | urlencode }}" class="vault-crumb">{{ crumb.name }}</a>
             {% endfor %}
         </div>
     </div>
@@ -74,6 +74,10 @@
     </div>
     {% endif %}
 
+    {% if folder_missing %}
+    <div class="alert alert-warning anim-1">The vault has no folder “{{ current_folder }}”.</div>
+    {% endif %}
+
     <div class="vault-grid">
 
         <!-- File tree -->
@@ -82,7 +86,7 @@
             <div class="u-padding-14px-16px-10px">
                 <div class="vault-section-label">Folders</div>
                 {% for f in folders %}
-                <a href="/admin/vault?folder={{ f.path }}" class="vault-row vault-link">
+                <a href="/admin/vault?folder={{ f.path | urlencode }}" class="vault-row vault-link">
                     <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.6">
                         <path d="M1 2.5 Q1 1 2.5 1 L5 1 L6 2 L11.5 2 Q12 2 12 2.5 L12 10.5 Q12 12 11 12 L2 12 Q1 12 1 10.5Z"/>
                     </svg>
@@ -96,7 +100,7 @@
             <div class="u-padding-14px-16px u-flex-1 u-overflow-y-auto">
                 <div class="vault-section-label">Notes <span class="u-color-text-3">({{ notes | length }})</span></div>
                 {% for n in notes %}
-                <a href="/admin/vault?folder={{ current_folder }}&note={{ n.path }}"
+                <a href="/admin/vault?folder={{ current_folder | urlencode }}&amp;note={{ n.path | urlencode }}"
                    class="vault-row vault-row-note {% if selected_note == n.path %}vault-link-selected{% else %}vault-link{% endif %}">
                     <svg width="11" height="13" viewBox="0 0 11 13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.6" class="u-flex-shrink-0">
                         <path d="M1.5 1.5 L7.5 1.5 L9.5 3.5 L9.5 11.5 Q9.5 12 9 12 L2 12 Q1.5 12 1.5 11.5Z"/>
