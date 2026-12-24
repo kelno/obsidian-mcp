@@ -2154,3 +2154,10 @@ async def test_a_line_flagged_twice_keeps_both_reasons(ctx):
     line = (await tools.ledger_digest_impl("v", with_ids=True)).lines[0]
     assert len(line["review_reason"]) == ledger.REASON_MAX
     assert line["review_reason"].endswith(f"…; {b.ref} changed: the newest")
+
+
+async def test_every_word_of_a_long_title_counts_towards_similar_entries(ctx):
+    old = await add_quirk("Syncthing conflict files")
+    long = "When the agent asks for the page with the old link and the user is away, a Syncthing conflict stays"
+    added = await add_quirk(long)
+    assert [s["ref"] for s in added.similar or ()] == [old.ref], added.notes

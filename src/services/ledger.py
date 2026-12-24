@@ -905,7 +905,7 @@ def text_regconfig():
 def tsquery_for(query: str, *, any_word: bool = False):
     """The query as a tsquery under every configured FTS config (OR-ed)."""
     if any_word:
-        words = re.findall(r"\w{3,}", query)[:12]
+        words = dict.fromkeys(re.findall(r"\w{3,}", query.lower()))
         query = " or ".join(words) if words else query
     parts = [func.websearch_to_tsquery(literal(cfg).cast(text_regconfig()), query) for cfg in settings.fts_configs]
     return reduce(lambda a, b: a.op("||")(b), parts)
