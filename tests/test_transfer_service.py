@@ -1390,6 +1390,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/slow":
             time.sleep(2)
             status, body, headers = 200, b"late", {}
+        elif self.path == "/cut":
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"half")
+            self.close_connection = True
+            return
         else:
             status, body, headers = routes.get(self.path, (404, b"?", {}))
 
@@ -1463,6 +1470,14 @@ def recording_transport(monkeypatch):
 
     monkeypatch.setattr(transfer, "PinnedTransport", Recording)
     return seen
+
+
+async def test_a_body_cut_part_way_is_a_refusal_not_a_library_error(local_http):
+    with pytest.raises(SSRFError, match="part-way"):
+        async with fetch_url_guarded(
+            f"{local_http}/cut", allow_http=True, max_bytes=1_000_000, policy=loopback_policy
+        ) as fetched:
+            [chunk async for chunk in fetched.chunks]
 
 
 async def test_local_fetch_pins_the_address_and_keeps_the_identity(

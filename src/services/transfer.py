@@ -2603,6 +2603,16 @@ async def fetch_url_guarded(
         ) from None
 
 
+async def _body(response: httpx.Response) -> AsyncIterator[bytes]:
+    """The response's body; a connection cut part-way is the same refusal as one that failed to open, since a caller
+    knows this module's errors only."""
+    try:
+        async for chunk in response.aiter_bytes():
+            yield chunk
+    except httpx.HTTPError as exc:
+        raise SSRFError(f"Fetch failed part-way: {exc}") from None
+
+
 async def _fetch_hops(
     current: str,
     *,
@@ -2678,7 +2688,7 @@ async def _fetch_hops(
                     raise SSRFError("Malformed Content-Length in response") from None
 
             yield FetchResult(
-                chunks=response.aiter_bytes(),
+                chunks=_body(response),
                 final_url=parts.url,
                 content_type=response.headers.get("content-type"),
                 cache_control=parse_cache_control(
