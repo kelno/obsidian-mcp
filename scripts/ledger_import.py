@@ -10,7 +10,8 @@ settings, so it assumes no deploy path.
 
 **One transaction**: everything lands or nothing does. Refs, dates and
 statuses are kept as given (`Q01` stays `Q01`); each kind's ref counter is
-set to its highest number so a new entry never reuses one. Nothing is merged:
+set to its highest number, or the file's `counters`, so a new entry never
+reuses one. Nothing is merged:
 an entry, topic or view that already exists for the owner refuses the whole
 import. Entries are stored unembedded; the indexer's embed stage sweeps them
 in (within its budget), so a large import takes a few passes to become
@@ -31,6 +32,7 @@ also finds that entry as `Q1`.
 ## The file
 
     {
+      "counters": {"quirk": 3},
       "topics": [{"slug": "voice", "kind": "surface", "description": "…", "area": "area/x"}],
       "entries": [{
         "ref": "Q01", "status": "current", "title": "…", "body": "…",
@@ -50,7 +52,9 @@ also finds that entry as `Q1`.
       }]
     }
 
-`kind` is taken from the ref's letter. `details` holds the kind's own fields
+`counters` is the last number handed out per kind, optional: a new entry's ref
+follows it, or the highest one in the file, so the ref of an entry the owner
+removed is not given again. `kind` is taken from the ref's letter. `details` holds the kind's own fields
 (see `ledger_add`); feedback's `fix`, the name `leads` had before, is read
 as `leads`. `rules` is for cases only: the proposals (in the file) whose
 rules the case tests. `seen` is for feedback only (default: true for origin
@@ -135,8 +139,12 @@ def _check_area(value, known: set[str] | None, name: str) -> str | None:
 
 async def run(args) -> dict:
     data = json.loads(Path(args.file).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"topics", "entries", "digests"}:
-        raise ImportError_("the file must be an object with topics, entries and digests")
+    if not isinstance(data, dict) or set(data) - {"counters", "topics", "entries", "digests"}:
+        raise ImportError_("the file must be an object with topics, entries and digests, and optionally counters")
+    counters = data.get("counters", {})
+    if not isinstance(counters, dict) or not all(
+            kind in db.LEDGER_KINDS and type(number) is int and number >= 0 for kind, number in counters.items()):
+        raise ImportError_(f"counters must give a whole number for any of {', '.join(db.LEDGER_KINDS)}")
     counts: Counter = Counter()
     async with async_session() as session:
         uid = await _owner(session, args)
@@ -237,6 +245,7 @@ async def run(args) -> dict:
                     user_id=uid, case_id=entry.id, rule_id=rule.id).on_conflict_do_nothing())
         for kind in db.LEDGER_KINDS:
             highest = max((n for (k, n) in entries if k == kind), default=0)
+            highest = max(highest, counters.get(kind, 0))
             if highest:
                 stmt = pg_insert(LedgerRefCounter).values(user_id=uid, kind=kind, last_number=highest)
                 await session.execute(stmt.on_conflict_do_update(

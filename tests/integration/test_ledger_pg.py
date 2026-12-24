@@ -2228,3 +2228,29 @@ async def test_an_empty_row_takes_a_list_lines_lead_word_off_and_a_matrix_refuse
     refused = await tools.ledger_digest_edit_impl("m", "r", [
         {"op": "replace", "line": made.applied[1]["line"], "expected_revision": 1, "row": ""}])
     assert code(refused) == "invalid_argument" and "row is required" in refused.error
+
+
+async def test_a_removed_entrys_ref_is_not_reused_after_an_export_and_import(sessionmaker, ctx, monkeypatch, tmp_path):
+    import argparse
+
+    from scripts import ledger_export, ledger_import
+
+    for module in (ledger_import, ledger_export):
+        monkeypatch.setattr(module, "async_session", sessionmaker)
+        monkeypatch.setattr(module, "engine", _NoEngine())
+    await add_quirk("Kept")
+    removed = await add_quirk("Removed by the owner")
+    async with sessionmaker() as session:
+        await session.execute(text("SET LOCAL ledger.allow_delete = 'on'"))
+        await session.execute(text("DELETE FROM ledger_entries WHERE ref = :r"), {"r": removed.ref})
+        await session.commit()
+    path = tmp_path / "ledger.json"
+    path.write_text(ledger_export.as_json(await ledger_export.collect(
+        argparse.Namespace(user=None, single_user=True, history=False))), encoding="utf-8")
+    await wipe(sessionmaker)
+    args = argparse.Namespace(file=str(path), user=None, single_user=True, dry_run=False, skip_area_check=True)
+    await ledger_import.run(args)
+    assert (await add_quirk("After the import")).ref == "Q3"
+    path.write_text(json.dumps({"counters": {"quirks": 3}}), encoding="utf-8")
+    with pytest.raises(ledger_import.ImportError_, match="counters"):
+        await ledger_import.run(args)

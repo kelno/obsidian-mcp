@@ -10,7 +10,7 @@ written. Like the import, it reads only the server's own configuration
 
 `--format json` writes the shape `scripts/ledger_import.py` reads, so an
 export imports back with its refs, dates, statuses, topics, links, a case's
-rules, views and review flags. Not part of that shape: the history, removed view lines and
+rules, views, review flags and the last ref handed out per kind. Not part of that shape: the history, removed view lines and
 merged topics (their entries carry the target topic). One read-only,
 repeatable-read transaction, so the export is one consistent snapshot. `--history` adds every past version
 to the Markdown.
@@ -33,6 +33,7 @@ from src.models.db import (
     LedgerDigestLine,
     LedgerDigestSource,
     LedgerEntry,
+    LedgerRefCounter,
     LedgerTopic,
     User,
 )
@@ -61,6 +62,9 @@ async def collect(args) -> dict:
         topic_slugs = {t.id: t.slug for t in topics}
         entries = (await session.execute(select(LedgerEntry).where(LedgerEntry.owner_key == okey)
                                          .order_by(LedgerEntry.kind, LedgerEntry.number))).scalars().all()
+        counters = dict((await session.execute(
+            select(LedgerRefCounter.kind, LedgerRefCounter.last_number).where(LedgerRefCounter.owner_key == okey)
+            .order_by(LedgerRefCounter.kind))).all())
         ids = [e.id for e in entries]
         refs = {e.id: e.ref for e in entries}
         entry_topics = await ledger.entry_topics(session, ids) if ids else {}
@@ -90,12 +94,12 @@ async def collect(args) -> dict:
         # No rollback: it would expire the loaded rows. Closing the session
         # ends the read transaction and keeps them readable.
     await engine.dispose()
-    return {"topics": topics, "topic_slugs": topic_slugs, "entries": entries, "refs": refs,
+    return {"counters": counters, "topics": topics, "topic_slugs": topic_slugs, "entries": entries, "refs": refs,
             "entry_topics": entry_topics, "related": related, "rules": rules, "history": history, "views": views}
 
 
 def as_json(data: dict) -> str:
-    out = {"topics": [], "entries": [], "digests": []}
+    out = {"counters": data["counters"], "topics": [], "entries": [], "digests": []}
     for t in data["topics"]:
         if t.status == "merged":
             continue  # its entries already carry the topic it was merged into
