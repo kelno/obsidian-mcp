@@ -178,8 +178,8 @@ async def _rewrite(write: plugins.NoteWrite) -> plugins.Rewrite:
     def report(shift: int, dry_run: bool) -> str:
         links = links_failure or (
             link_paths.render(link_paths.shifted(links_report, shift), dry_run=dry_run) if links_report else "")
-        rules = rule_check.failure or (rule_notes.render(rule_check.unlogged, shift)
-                                       + rule_notes.render_unshaped(rule_check.unshaped, shift)
+        rules = rule_check.failure or (rule_notes.render(rule_check.unlogged, rule_check.unlogged_unknown, shift)
+                                       + rule_notes.render_unshaped(rule_check.unshaped, rule_check.unshaped_unknown, shift)
                                        + rule_notes.render_unreached(rule_check.unreached, rule_check.reach_unknown))
         return (rules + title_heading.render(removed, dry_run=dry_run) + links
                 + angle_brackets.render(angle_brackets.shifted(escaped, shift), dry_run=dry_run)

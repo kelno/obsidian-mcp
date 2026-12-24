@@ -16,6 +16,7 @@ import pytest
 from src.auth.session import current_user_id
 from src.mcp_server.auth import current_permission
 from src.mcp_server import tools
+from src import plugins
 from src.plugins.kelno_vault import agent_path_tools as apt
 from src.plugins.kelno_vault import agent_paths as ap
 from src.plugins.kelno_vault import open_area, rule_files, rule_notes
@@ -2180,3 +2181,18 @@ async def test_open_area_keeps_every_section_after_tasks(vault, monkeypatch):
     monkeypatch.setattr(open_area._rule_files, "read", lambda uid: rule_files.RuleFiles((), ("For agents",)))
     text, _cut, rules, _code = await open_area._open_area_main_note("Areas/X/X.md", None, [])
     assert rules == "- Never push.\n" and text == "Intro\n\n## Under way\n\nPainting.\n"
+
+
+@pytest.mark.parametrize("check,label", [("_unlogged", "rule_change_unlogged"), ("_unshaped", "pointer_or_mention")])
+def test_a_rule_check_that_breaks_says_it_did_not_run(vault, monkeypatch, check, label):
+    def broken(*_args):
+        raise KeyError("x")
+
+    monkeypatch.setattr(rule_notes, check, broken)
+    monkeypatch.setattr(plugins, "active", lambda: plugins.load(("kelno_vault",)))
+    permission = current_permission.set("readwrite")
+    try:
+        result = str(asyncio.run(tools.create_note_impl("Notes/n.md", "Text\n")))
+    finally:
+        current_permission.reset(permission)
+    assert result.startswith("Created note") and f"{label}: not checked (an error (KeyError))" in result

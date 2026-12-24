@@ -48,6 +48,9 @@ class RuleCheck:
     unlogged: list[tuple[int, str]] = field(default_factory=list)
     #: Rule lines added or changed linking to another rule note in none of the pointer shapes: (line, links, text).
     unshaped: list[tuple[int, list[str], str]] = field(default_factory=list)
+    #: Why either of the two checks above could not run; "" when it did.
+    unlogged_unknown: str = ""
+    unshaped_unknown: str = ""
     #: The rule note or sections the write creates or changes that no agent path reaches.
     unreached: list[str] = field(default_factory=list)
     #: Why whether a path reaches them could not be told; "" when it was.
@@ -196,13 +199,15 @@ async def check(path: str, old: str | None, new: str, user_id) -> RuleCheck:
     out = RuleCheck()
     try:
         out.unlogged = await asyncio.to_thread(_unlogged, path, old, new, definition)
-    except Exception:  # noqa: BLE001 — a nudge never fails the write it follows
+    except Exception as exc:  # noqa: BLE001 — a nudge never fails the write it follows; the result says so
         # debug, not warning: a caller drives this path (the D18 permit rule).
         logger.debug("rule_change_unlogged could not be computed for %s", path, exc_info=True)
+        out.unlogged_unknown = f"an error ({type(exc).__name__})"
     try:
         out.unshaped = await asyncio.to_thread(_unshaped, path, old, new, definition)
-    except Exception:  # noqa: BLE001 — a nudge never fails the write it follows
+    except Exception as exc:  # noqa: BLE001 — a nudge never fails the write it follows; the result says so
         logger.debug("pointer_or_mention could not be computed for %s", path, exc_info=True)
+        out.unshaped_unknown = f"an error ({type(exc).__name__})"
     try:
         places = await asyncio.to_thread(_places, path, old, new, definition)
         if places:
@@ -218,8 +223,12 @@ async def check(path: str, old: str | None, new: str, user_id) -> RuleCheck:
     return out
 
 
-def render(lines: list[tuple[int, str]], shift: int) -> str:
-    """The result's `rule_change_unlogged:` block, line numbers moved by `shift`; "" for no lines."""
+def render(lines: list[tuple[int, str]], unknown: str, shift: int) -> str:
+    """The result's `rule_change_unlogged:` block, line numbers moved by `shift`, or its one line when the check could
+    not run; "" for no lines."""
+    if unknown:
+        return (f"\n\nrule_change_unlogged: not checked ({unknown}), so if this write changes a rule, check yourself "
+                "that a changed line carries its proposal ref.")
     if not lines:
         return ""
     shown = "\n".join(f"- line {n + shift}: {text[:120]}{'…' if len(text) > 120 else ''}"
@@ -234,8 +243,13 @@ def render(lines: list[tuple[int, str]], shift: int) -> str:
               "change of meaning the owner hasn't decided waits for their decision, so ask first.")
 
 
-def render_unshaped(lines: list[tuple[int, list[str], str]], shift: int) -> str:
-    """The result's `pointer_or_mention:` block, line numbers moved by `shift`; "" for no lines."""
+def render_unshaped(lines: list[tuple[int, list[str], str]], unknown: str, shift: int) -> str:
+    """The result's `pointer_or_mention:` block, line numbers moved by `shift`, or its one line when the check could
+    not run; "" for no lines."""
+    if unknown:
+        return (f"\n\npointer_or_mention: not checked ({unknown}), so if a rule line you wrote sends agents to another "
+                f"rule note, check yourself that it has one of the shapes in \"{conventions.RULE_WRITING}\" "
+                f"(`{conventions.RULES_NOTE}`).")
     if not lines:
         return ""
     shown = "\n".join(f"- line {n + shift}, {', '.join(f'[[{t}]]' for t in targets)}: "
@@ -281,6 +295,6 @@ GUIDE = (
     f"none of the pointer shapes (\"{conventions.RULE_WRITING}\" in `{conventions.RULES_NOTE}`) gets "
     "`pointer_or_mention:`, asking which each link is, because the agent path tools read such a link as a mention. One "
     "that creates a rule note, or adds or changes rule lines, where no agent path then reaches that note or "
-    "section gets `reached_by_no_path:`, saying how to tell its two causes apart, and when that can't be checked, "
-    "one line says so."
+    "section gets `reached_by_no_path:`, saying how to tell its two causes apart. When one of these checks can't "
+    "run, one line says so."
 )
