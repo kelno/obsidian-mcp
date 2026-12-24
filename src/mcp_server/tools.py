@@ -8072,70 +8072,6 @@ async def delete_note_impl(
 # ────────────────────────────────────────────────────────────────────────────
 
 
-def _same_frontmatter_value(current, proposed, _seen: set | None = None) -> bool:
-    """Type-sensitive structural equality for one frontmatter value.
-
-    `set_frontmatter` writes only when something actually changed, and the
-    comparison that decides it cannot be plain `==`: in Python `True == 1` and
-    `False == 0`, so setting `draft: true` over a stored `draft: 1` would look
-    like a no-op and leave the note carrying the integer. YAML round-trips
-    these as visibly different documents (`true` vs `1`), so an agent reading
-    the note back would see the value it did not ask for and a success report
-    that said nothing happened.
-
-    Concrete types must match exactly at every level; containers are compared
-    element-wise so a nested `1` never satisfies a nested `True`.
-
-    Floats go through `float.hex()`, which is where `==` fails a second time:
-    `-0.0 == 0.0` is True while `yaml.safe_dump` writes them as `-0.0` and
-    `0.0`, so a caller correcting the sign of a zero would be told nothing
-    changed and the note would keep the sign it had. `.hex()` is exact for
-    every finite float and returns `'inf'` / `'-inf'` / `'nan'` for the
-    non-finite ones — which makes two NaNs compare *equal* here, deliberately:
-    YAML round-trips both to `.nan`, so "changing" one to the other would
-    rewrite the note to the bytes it already holds.
-
-    Mappings are compared in **order** as well as by content. `safe_dump` runs
-    with `sort_keys=False`, so key order is part of the note's bytes: a
-    reordered mapping that compared equal would be reported as no change while
-    the order the caller asked for was silently dropped.
-
-    `_seen` carries the container pairs already being compared, so a note whose
-    YAML uses a recursive alias (`a: &A [*A]` — valid YAML that `safe_load`
-    accepts and returns as a self-referencing list) is answered instead of
-    raising `RecursionError`. A revisited pair is treated as equal, which is
-    sound because `all()` short-circuits: a pair that already finished
-    comparing UNequal has propagated that out before anything can revisit it.
-    """
-    if _seen is None:
-        _seen = set()
-    if type(current) is not type(proposed):
-        return False
-    if isinstance(current, float):
-        return current.hex() == proposed.hex()
-    if isinstance(current, (dict, list, tuple)):
-        pair = (id(current), id(proposed))
-        if pair in _seen:
-            return True
-        _seen.add(pair)
-    if isinstance(current, dict):
-        if len(current) != len(proposed):
-            return False
-        return all(
-            _same_frontmatter_value(ck, pk, _seen)
-            and _same_frontmatter_value(cv, pv, _seen)
-            for (ck, cv), (pk, pv) in zip(current.items(), proposed.items())
-        )
-    if isinstance(current, (list, tuple)):
-        if len(current) != len(proposed):
-            return False
-        return all(
-            _same_frontmatter_value(a, b, _seen)
-            for a, b in zip(current, proposed)
-        )
-    return current == proposed
-
-
 @_tracked("set_frontmatter", ["path", "expected_hash"], write_class=True)
 async def set_frontmatter_impl(
     path: str,
@@ -8189,10 +8125,8 @@ async def set_frontmatter_impl(
     updates = dict(updates or {})
     remove = list(remove or [])
 
-    from src.services.vault import (
-        parse_frontmatter_diagnose,
-        serialize_frontmatter,
-    )
+    from src.services import frontmatter_edit
+    from src.services.vault import parse_frontmatter_diagnose
 
     uid = current_user_id.get()
     try:
@@ -8256,19 +8190,16 @@ async def set_frontmatter_impl(
             return _frontmatter_defect_error("set_frontmatter", path, diagnosis)
 
         if diagnosis.lossy:
-            # This tool rewrites the block from the parsed mapping, and the
-            # parser drops what nothing can render (a hex integer past the
-            # digit limit, an unpaired surrogate). Serializing the pruned
-            # mapping would delete those keys from the note as a side effect of
-            # setting an unrelated one — a destructive write reported as a
-            # success, which is the class this server treats as the expensive
-            # failure. Refused by name, like a defective block, and for the
-            # same reason: the repair is the caller's to make deliberately.
+            # The edited block is checked against the parsed mapping before it
+            # is written, and the parser drops what nothing can render (a hex
+            # integer past the digit limit, an unpaired surrogate), so nobody
+            # could tell whether those keys survived. Refused by name, like a
+            # defective block: the repair is the caller's to make deliberately.
             keys = ", ".join(f"`{k}`" for k in sorted(diagnosis.lossy))
             return (
                 _body_refusal(f"set_frontmatter: {path} has frontmatter this server cannot "
-                f"represent, under {keys}, so rewriting the block from the "
-                "parsed mapping would silently delete it. Edit the raw block "
+                f"represent, under {keys}, so a change to the block could not be "
+                "checked to leave it intact. Edit the raw block "
                 "with `edit_note(find=...)`, or replace it with "
                 "`edit_note(replace_frontmatter=True)`.", "content_unsafe")
             )
@@ -8292,7 +8223,7 @@ async def set_frontmatter_impl(
             # conflates `True` with `1` and `False` with `0`, which would
             # report a real type change as a no-op and leave the note carrying
             # the old type.
-            if k in fm and _same_frontmatter_value(fm[k], v):
+            if k in fm and frontmatter_edit.same_value(fm[k], v):
                 continue
             fm[k] = v
             set_keys.append(k)
@@ -8304,16 +8235,23 @@ async def set_frontmatter_impl(
                 del fm[k]
                 removed_keys.append(k)
 
-        if _same_frontmatter_value(original_fm, fm):
+        if frontmatter_edit.same_value(original_fm, fm):
             # No NET change, so nothing is serialized. This is the guard that
             # stops a remove-of-nothing — and a cancelling update+remove pair —
-            # from dropping a valid EMPTY block: `serialize_frontmatter({},
-            # body)` emits no fences at all, which on a note whose body opens
+            # from dropping a valid EMPTY block: an empty mapping is written
+            # with no fences at all, which on a note whose body opens
             # with a mapping-shaped fenced block would promote that body prefix
             # into active frontmatter.
             return f"No changes for {path}"
 
-        new_raw = serialize_frontmatter(fm, body)
+        try:
+            new_raw = frontmatter_edit.apply(
+                raw, diagnosis, fm, {k for k in set_keys if k in fm}, _dominant_eol(raw))
+        except frontmatter_edit.NotEditable as e:
+            return _body_refusal(
+                f"set_frontmatter: the frontmatter of {path} cannot be changed one key at a time: {e}. "
+                "Nothing was written. Edit the raw block with `edit_note(find=...)`, or replace it with "
+                "`edit_note(replace_frontmatter=True)`.", "content_unsafe")
         if new_raw == raw:
             return f"No changes for {path}"
         # The agent-edit stamp, on the serialized result (a line edit of the

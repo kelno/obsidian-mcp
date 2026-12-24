@@ -26,6 +26,7 @@ os.chdir(tempfile.gettempdir())
 import pytest  # noqa: E402
 
 import src.mcp_server.tools as tools  # noqa: E402
+from src.services import frontmatter_edit  # noqa: E402
 from src.mcp_server.auth import current_permission  # noqa: E402
 from src.services import vault as vault_service  # noqa: E402
 from src.services import vault_fs  # noqa: E402
@@ -516,11 +517,11 @@ def test_the_comparison_itself_terminates_on_self_referencing_input():
 
     fm = yaml.safe_load("a: &A [*A]\n")
     assert fm["a"][0] is fm["a"]          # genuinely cyclic
-    assert tools._same_frontmatter_value(copy.deepcopy(fm), fm) is True
-    assert tools._same_frontmatter_value(fm, fm) is True
+    assert frontmatter_edit.same_value(copy.deepcopy(fm), fm) is True
+    assert frontmatter_edit.same_value(fm, fm) is True
     # A revisited pair is treated as equal, which is sound because `all()`
     # short-circuits — an unequal pair propagates out before anything can
     # revisit it. So a real difference beside a cycle is still detected.
     other = yaml.safe_load("a: &A [*A]\n")
     other["b"] = 1
-    assert tools._same_frontmatter_value(fm, other) is False
+    assert frontmatter_edit.same_value(fm, other) is False

@@ -173,18 +173,15 @@ async def test_set_frontmatter_remove_only_at_cap_succeeds(offline, small_cap):
 
 
 async def test_set_frontmatter_result_exactly_at_cap_succeeds(offline, small_cap):
-    from src.services.vault import parse_frontmatter, serialize_frontmatter
+    import yaml
 
     note = offline / "note.md"
     raw = "---\nkeep: yes\n---\n\n" + "y" * 100
     _write(note, raw)
     # Size the padding by asking the real serializer, so the case pins "exactly
     # at the cap" rather than an assumption about YAML formatting.
-    fm, body = parse_frontmatter(raw)
     probe_len = 64
-    probe = len(
-        serialize_frontmatter({**fm, "pad": "z" * probe_len}, body).encode("utf-8")
-    )
+    probe = len(raw) + len(yaml.safe_dump({"pad": "z" * probe_len}))
     result = await tools.set_frontmatter_impl(
         "note.md", updates={"pad": "z" * (probe_len + small_cap - probe)}
     )

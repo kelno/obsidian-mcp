@@ -798,6 +798,8 @@ def test_the_recursive_consumers_survive_a_deep_block(levels):
     import copy as _copy
     import json as _json
 
+    import yaml
+
     from src.services import indexer
 
     fm, _ = _parsed(_alias_chain(levels))
@@ -805,7 +807,7 @@ def test_the_recursive_consumers_survive_a_deep_block(levels):
     assert indexer._note_title(fm, "note.md") == "note"
     _json.dumps(indexer._sanitize_frontmatter(fm))
     _copy.deepcopy(fm)
-    vault_service.serialize_frontmatter(fm, "body\n")
+    yaml.safe_dump(fm)
 
 
 @pytest.mark.parametrize("levels", [500, 6_000, 20_000], ids=["500", "6000", "20000"])

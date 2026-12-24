@@ -1067,10 +1067,10 @@ async def set_frontmatter(
     changes and leave the file byte-identical. Removing the last key removes the block entirely — no fences, no
     separator, exactly the prior body.
 
-    Re-serialization goes through PyYAML, which does NOT preserve YAML comments — any `# comment` in the
-    original frontmatter is lost on the first `set_frontmatter` call. A path whose final component is a symlink
-    is refused, naming its target; symlinked folders inside the vault work normally. See `get_vault_guide` for
-    vault frontmatter conventions.
+    Every key you don't name keeps its lines as written, comments and quoting included; a key you set is
+    written anew. A block with several keys on one line (`{a: 1, b: 2}`) is refused. A path whose final
+    component is a symlink is refused, naming its target; symlinked folders inside the vault work normally. See
+    `get_vault_guide` for vault frontmatter conventions.
 
     Args:
         path: Vault-relative path to the note.

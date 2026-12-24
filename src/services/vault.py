@@ -3812,24 +3812,6 @@ def parse_frontmatter_diagnose(
     return _partition_frontmatter(raw)
 
 
-def serialize_frontmatter(meta: dict, body: str) -> str:
-    """Re-assemble a note from a frontmatter dict and a body string.
-
-    Empty / missing `meta` → returns `body` unchanged (no fence is emitted).
-    Otherwise emits `---\\n<yaml>---\\n<body>`. PyYAML `safe_dump` does NOT
-    preserve YAML comments — callers should document this caveat.
-    """
-    if not meta:
-        return body
-    yaml_text = yaml.safe_dump(
-        meta,
-        default_flow_style=False,
-        sort_keys=False,
-        allow_unicode=True,
-    )
-    return f"---\n{yaml_text}---\n{body}"
-
-
 # `(?m)^...$` again cannot express "a whole line", because Python's `re` knows
 # only `\n` as a boundary. On a lone-CR note that made the WHOLE file one line:
 # `.` matches `\r`, so `## Tasks\rold\r## Notes` scanned as a single heading
