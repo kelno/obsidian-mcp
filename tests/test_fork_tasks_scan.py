@@ -164,3 +164,8 @@ def test_math_block_is_a_problem():
     assert kinds("$$\n- [ ] in math\n$$\n- [ ] after\n$$ x = 1 $$\n- [ ] inline math line\n") == [
         (2, "problem", "inside_math_block"), (4, "task", None), (6, "task", None),
     ]
+
+
+def test_a_math_block_closed_at_the_end_of_its_last_line_hides_no_task_below():
+    assert kinds("$$\na = b\n+ c$$\n- [ ] after\n") == [(4, "task", None)]
+    assert kinds("$$a\n+ b$$\n- [ ] after\n") == [(3, "task", None)]

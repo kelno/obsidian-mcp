@@ -221,7 +221,8 @@ def _scan_note(text: str) -> NoteScan:
         blank = line.strip(" \t") == ""
         # Obsidian's `$$` math block: its lines are LaTeX, not Markdown.
         stripped = line.strip(" \t")
-        if not in_comment and not in_html and stripped.startswith("$$") and stripped.count("$$") % 2:
+        # A `$$` starting a line opens one; the next `$$` closes it, wherever it is on its line.
+        if not in_comment and not in_html and (in_math or stripped.startswith("$$")) and stripped.count("$$") % 2:
             in_math = not in_math
             continue
         if in_math:
