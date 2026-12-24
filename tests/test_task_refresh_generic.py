@@ -595,8 +595,8 @@ def test_with_the_refresh_off_no_writer_refreshes_and_the_response_is_the_same(w
     put(world, "a.md", TASKS)
     monkeypatch.setattr(tools.settings, "task_refresh_on_write", False)
     off = run(call())
-    trash_name = re.compile(r"-[0-9a-f]{8}\b")   # a soft delete's random suffix
-    assert trash_name.sub("-…", off) == trash_name.sub("-…", on)
+    trash_name = re.compile(r"\d{8}-\d{6}-a\.md-[0-9a-f]{8}\b")   # a soft delete's time and random suffix
+    assert trash_name.sub("…", off) == trash_name.sub("…", on)
     assert ((world.root / "a.md").read_bytes() if (world.root / "a.md").exists() else None) == on_bytes
     assert world.refreshes == [] and [s[0] for s in world.seen] == ["event"]
     assert "task_refresh" not in usage_of(world)
