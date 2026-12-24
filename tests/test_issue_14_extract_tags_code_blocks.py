@@ -80,3 +80,23 @@ def test_tag_immediately_after_fence_close():
     tags = extract_tags(raw, {})
     assert "afterfence" in tags
     assert "hidden" not in tags
+
+
+def test_an_inline_tag_is_what_obsidian_reads_as_one():
+    """`#idée` cut to `id` lists a tag nobody wrote and hides the note from its own."""
+    raw = "#idée, #été/plage #2026-review (voir #日本) #🔥 #a_b-c. #fin! #1984 #C++ #l’eau\n"
+    assert extract_tags(raw, {}) == sorted(
+        ["idée", "été/plage", "2026-review", "日本", "🔥", "a_b-c", "fin", "C", "l"]
+    )
+
+
+def test_a_decomposed_accent_makes_the_same_tag():
+    assert extract_tags("#idée\n", {}) == extract_tags("#idée\n", {})
+
+
+def test_frontmatter_tags_are_clean():
+    """An empty list item is no tag, and a written `#` is the marker, not part of the name."""
+    assert extract_tags("", {"tags": [None, "", "#lecture", " idée ", 2026]}) == ["2026", "idée", "lecture"]
+    assert extract_tags("", {"tags": "alpha beta, #gamma,"}) == ["alpha", "beta", "gamma"]
+    assert extract_tags("", {"tags": [["nested"], {"a": 1}]}) == []
+    assert extract_tags("", {"tags": None}) == []

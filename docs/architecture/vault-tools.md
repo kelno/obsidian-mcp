@@ -1124,9 +1124,11 @@ from the line start through the closing `]`, so a marker decided by masking
 (`` `- [ ]` `` as inline code, a span inside a fence) is not a task, while inline
 code *after* the marker leaves the task intact. Fields are read from the masked
 text too, so `` `📅 2026-01-01` `` documented in inline code is not a due date.
-Tags reuse `vault.INLINE_TAG_RE` and headings `vault._ATX_HEADING_RE` — imported,
-never copied — so a task's tags and heading path can never disagree with the
-note's own. A Tasks-plugin ```` ```tasks ```` query block is a fence like any
+Headings reuse `vault._ATX_HEADING_RE` — imported, never copied — so a task's
+heading path can never disagree with the note's own. Its tags follow
+`vault.INLINE_TAG_RE`, ASCII only, as this index's queries need; a note's own tags
+follow `vault.NOTE_TAG_RE` (fork, D-125), Obsidian's rule: any letter or emoji,
+and at least one character that is not a digit (`#idée`, `#2026-review`). A Tasks-plugin ```` ```tasks ```` query block is a fence like any
 other and is never evaluated.
 
 Accepted divergences (L1/L2): the flat fence grammar does not parse containers

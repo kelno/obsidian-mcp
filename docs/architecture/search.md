@@ -233,6 +233,9 @@ every writer under `src/` passes a bind name and only migration 031's call
 passes `None` (its fragment is pinned byte-identical to the pre-#391 text),
 which an AST test enforces. Weight `C` is unused.
 
+- **A note's tags** (`vault.extract_tags`, fork, D-125) are what Obsidian reads: inline ones by
+  `vault.NOTE_TAG_RE`, frontmatter ones without a written `#`, a string split at
+  spaces and commas, empty items dropped, accents composed (NFC).
 - **The tags text** is `fts.tags_text(tags)` over the list
   `vault.extract_tags` returns — exactly `notes_metadata.tags`, so the vector
   and the `tags` filter, `get_tags` and every displayed row agree. One line

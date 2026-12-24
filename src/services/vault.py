@@ -96,6 +96,7 @@ import os
 import posixpath
 import re
 import stat
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -4165,10 +4166,18 @@ def replace_section(text: str, heading: str, new_body: str, eol: str = "\n") -> 
     return new_text, None
 
 
-#: The shared inline-tag rule, run over code-masked text. Used by
-#: `extract_tags` for a note's tags and by `src.services.tasks` for a task's
-#: own tags (#350), so the two can never disagree about what a tag is.
+#: The inline-tag rule of upstream's task index (#350), run over code-masked
+#: text: ASCII, because its queries fold and validate tags as ASCII. A note's
+#: own tags follow `NOTE_TAG_RE`.
 INLINE_TAG_RE = re.compile(r"(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/-]*)")
+
+#: What ends a tag in Obsidian: whitespace, general and supplemental
+#: punctuation, and ASCII punctuation but `-`, `_` and `/`.
+_NOT_IN_A_TAG = r"\s\u2000-\u206F\u2E00-\u2E7F'!\"#$%&()*+,.:;<=>?@^`{|}~\[\]\\"
+
+#: A note's inline tag as Obsidian reads it: any letter, emoji included, and at
+#: least one character that is not a digit (`#2026-review`, never `#1984`).
+NOTE_TAG_RE = re.compile(rf"(?:^|\s)#(?![0-9]+(?:[{_NOT_IN_A_TAG}]|$))([^{_NOT_IN_A_TAG}]+)")
 
 
 def extract_tags(
@@ -4198,8 +4207,9 @@ def extract_tags(
     already representable. Do not call this with a mapping straight out of
     `yaml.safe_load`.
 
-    **Two normalizations for the database's sake** (#308, D2), shared by every
-    surface: U+0000 is removed from each tag (a YAML `"\\0"` escape makes one
+    **Three normalizations**, shared by every surface: accents are composed
+    (NFC), so a tag typed on a Mac is the same tag, and two for the database's
+    sake (#308, D2): U+0000 is removed from each tag (a YAML `"\\0"` escape makes one
     from NUL-free bytes), and a tag whose UTF-8 encoding exceeds
     `MAX_TAG_BYTES` is dropped — `notes_metadata.tags` has a GIN index, and
     one key over ~2.7 KB fails the row with 54000, taking the note's whole
@@ -4218,15 +4228,17 @@ def extract_tags(
     # screened *this* branch; the scalar branch below still bypassed it, which
     # is why the screen moved to the parse instead of living here.
     fm_tags = frontmatter.get("tags", [])
+    # A tag holds no space, so a written string is a list by spaces or commas.
+    if isinstance(fm_tags, str):
+        fm_tags = fm_tags.replace(",", " ").split()
     if isinstance(fm_tags, list):
-        tags.update(str(t) for t in fm_tags)
-    elif isinstance(fm_tags, str):
-        tags.update(t.strip() for t in fm_tags.split(","))
+        # An empty item is no tag, and `#` marks a tag without being part of it.
+        tags.update(str(t).strip().removeprefix("#") for t in fm_tags if not isinstance(t, (type(None), list, dict)))
     # Inline #tags (not inside code blocks)
     from src.services.links import BODY, mask_code
 
     masked = mask_code(body, context=BODY)
-    for match in INLINE_TAG_RE.finditer(masked):
+    for match in NOTE_TAG_RE.finditer(masked):
         tags.add(match.group(1))
     return sorted(_bounded_tags(tags, dropped))
 
@@ -4238,10 +4250,12 @@ MAX_TAG_BYTES = 1024
 
 
 def _bounded_tags(tags, dropped: list[int] | None = None) -> set[str]:
-    """`tags` with NUL removed and over-long tags dropped (see `extract_tags`)."""
+    """`tags` with NUL removed, accents composed, and empty and over-long tags dropped (see `extract_tags`)."""
     out: set[str] = set()
     for tag in tags:
-        tag = tag.replace("\x00", "")
+        tag = unicodedata.normalize("NFC", tag.replace("\x00", ""))
+        if not tag:
+            continue
         size = len(tag.encode("utf-8", "surrogatepass"))
         if size > MAX_TAG_BYTES:
             if dropped is not None:
