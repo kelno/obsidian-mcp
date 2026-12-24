@@ -425,7 +425,7 @@ def _text_filter(session: imap.Session, base: list[str], uids: list[int], dated:
                  text: str, folder: str) -> tuple[list[tuple[dt.datetime, int]], str, str | None]:
     """The emails among `uids` that hold `text`: in their text when there are few enough, else in sender and
     subject only. Also where it looked, and the note saying why when it did not read the text."""
-    needle = text.strip()
+    needle = " ".join(text.split())
     if len(uids) > TEXT_SEARCH_MAX_EMAILS:
         found = _search(session, base, [("FROM", needle)]) | _search(session, base, [("SUBJECT", needle)])
         note = (f"{len(uids)} emails in {folder!r} match the other criteria, more than the {TEXT_SEARCH_MAX_EMAILS} "
@@ -434,12 +434,12 @@ def _text_filter(session: imap.Session, base: list[str], uids: list[int], dated:
                 f"{TEXT_SEARCH_MAX_EMAILS} emails.")
         return [(w, u) for w, u in dated if u in found], "sender and subject", note
     keep = set()
-    folded = needle.casefold()
+    folded = message.searchable(needle)
     structures = session.fetch(uids, "(UID BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])")
     by_section: dict[str, list[tuple[int, message.Part]]] = {}
     for item in structures:
         head = message.headers(item.body("BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)]") or b"")
-        if folded in head.sender.casefold() or folded in head.subject.casefold():
+        if folded in message.searchable(head.sender) or folded in message.searchable(head.subject):
             keep.add(item.uid)
             continue
         part = message.text_part(message.parts(item.items.get("BODYSTRUCTURE")))
@@ -447,7 +447,7 @@ def _text_filter(session: imap.Session, base: list[str], uids: list[int], dated:
             by_section.setdefault(part.section, []).append((item.uid, part))
     for members in by_section.values():
         for uid, (part, raw) in _text_of_parts(session, members).items():
-            if folded in message.part_text(raw, part)[0].casefold():
+            if folded in message.searchable(message.part_text(raw, part)[0]):
                 keep.add(uid)
     return [(w, u) for w, u in dated if u in keep], "text", None
 

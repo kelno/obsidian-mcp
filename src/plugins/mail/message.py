@@ -16,6 +16,7 @@ import email.header
 import email.policy
 import email.utils
 import quopri
+import unicodedata
 from dataclasses import dataclass, replace
 from email.message import EmailMessage
 from email.parser import HeaderParser
@@ -226,6 +227,12 @@ def text_of(data: bytes, part: Part) -> tuple[str, bool]:
     if part.mime_type == "text/html":
         decoded, _title = page_text.html_to_markdown(decoded, page_url="", keep_links=False)
     return decoded.replace("\r\n", "\n"), lossy
+
+
+def searchable(value: str) -> str:
+    """`value` as a text search compares it: any case, either Unicode form of an accent, and any run of spaces, line
+    breaks and non-breaking spaces as one space, or a phrase the email wraps on two lines would never be found."""
+    return " ".join(unicodedata.normalize("NFC", value).casefold().split())
 
 
 def body_text(msg: EmailMessage) -> str | None:

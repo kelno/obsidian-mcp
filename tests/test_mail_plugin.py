@@ -340,6 +340,15 @@ async def test_text_reads_the_emails_when_the_criteria_leave_few(inbox):
     assert all("\\Seen" not in m.flags for m in inbox.in_folder(OWNER, "INBOX") if m.subject != "Statement")
 
 
+@pytest.mark.parametrize("phrase", ["cabinet médical", "12 janvier", "Cabinet  me\u0301dical"])
+async def test_text_finds_a_phrase_the_email_wraps_or_spaces_otherwise(inbox, phrase):
+    inbox.add(OWNER, Mail("INBOX", "Clinic <c@clinic.example>", [OWNER], "Rendez-vous",
+                          "Bonjour,\nvotre rendez-vous est au cabinet\nmédical, le 12\u00a0janvier.",
+                          when("2026-12-11 10:00")))
+    result = await call("list_mail")(account=OWNER, text=phrase)
+    assert [e.subject for e in result.emails] == ["Rendez-vous"] and result.text_searched_in == "text"
+
+
 async def test_text_past_the_threshold_looks_only_in_sender_and_subject_and_says_why(inbox, monkeypatch):
     monkeypatch.setattr(mail_tools, "TEXT_SEARCH_MAX_EMAILS", 2)
     result = await call("list_mail")(account=OWNER, text="order")
