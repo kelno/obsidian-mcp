@@ -117,7 +117,7 @@ The ledger tools put what an agent needs where it will need it (D-109, F34):
 - **Edits** are a list of operations applied all or none under one reason; a refusal names the operation. An operation with a key it does not know is refused (a misspelt `txt` would otherwise turn a `replace` into a silent `resolve`), and so is a `replace` that changes nothing. Moving a line into a taken cell is refused. `remove` sets `removed_at`; the row and its history stay.
 - **Reading** a view is kept within `MAX_READ_RESPONSE_CHARS` (half of it with `with_ids`, where each line appears twice): the remaining lines, or rows of a matrix, are counted in `lines_not_shown`.
 - **View hints.** A topic with at least `LEDGER_VIEW_HINT_MIN_QUIRKS` (15) current quirks, more than half of them cited by no live line, is named in `ledger_add`'s answer (for a quirk with that topic) and in `ledger_topics`.
-- **Topics**: create (usable at once), describe, merge. A merge moves the entry–topic rows to the target and marks the source merged; the history row lists the entries that moved. The entries' own revisions do not change (D-109). A merged topic is refused as an argument with the name of its target, and still works as a search filter.
+- **Topics**: create (usable at once), describe, merge. A merge moves the entry–topic rows to the target and marks the source merged; the history row lists the entries that moved. The entries' own revisions do not change (D-109). A merged topic is refused as an argument with the name of its target, and still works as a search filter; when the target was merged in turn, both follow to the active topic at the end (`ledger.merge_targets`).
 
 ## Task links
 

@@ -364,6 +364,23 @@ async def topics_allowed(session: AsyncSession, uid: int | None) -> list[dict]:
     return [{"name": r.slug, "kind": r.kind, "description": r.description} for r in rows]
 
 
+async def merge_targets(session: AsyncSession, uid: int | None) -> dict[str, tuple[int, str]]:
+    """`{slug: (id, slug) of the active topic it leads to}`, itself for an active one.
+
+    A merge's target may be merged later, so the pointers are followed to the
+    end; they never loop, since a merge takes an active target.
+    """
+    rows = {r.id: r for r in (await session.execute(
+        select(LedgerTopic.id, LedgerTopic.slug, LedgerTopic.merged_into).where(_owner(LedgerTopic, uid)))).all()}
+    out = {}
+    for row in rows.values():
+        end = row
+        while end.merged_into is not None:
+            end = rows[end.merged_into]
+        out[row.slug] = (end.id, end.slug)
+    return out
+
+
 async def resolve_topics(session: AsyncSession, uid: int | None, slugs: list[str]) -> dict[str, int]:
     """`{slug: id}` for active topics; refuses unknown or merged ones with the list.
 
@@ -383,10 +400,8 @@ async def resolve_topics(session: AsyncSession, uid: int | None, slugs: list[str
     found = {r.slug: r for r in rows}
     merged = [r for r in rows if r.status == "merged"]
     if merged:
-        targets = dict((await session.execute(
-            select(LedgerTopic.id, LedgerTopic.slug).where(LedgerTopic.id.in_([r.merged_into for r in merged]))
-        )).all())
-        names = ", ".join(f"{r.slug} (merged into {targets.get(r.merged_into, '?')})" for r in merged)
+        targets = await merge_targets(session, uid)
+        names = ", ".join(f"{r.slug} (merged into {targets[r.slug][1]})" for r in merged)
         raise invalid(f"topic {names} was merged, so use the topic it was merged into. Nothing was written.",
                       allowed=await topics_allowed(session, uid))
     unknown = [s for s in wanted if s not in found]
@@ -975,15 +990,11 @@ async def build_filters(session: AsyncSession, uid: int | None, *, kinds=None, a
     topics = bounded_list(topics, "topics")
     if topics:
         # A filter may name a merged topic: its entries moved to the target.
-        rows = (await session.execute(
-            select(LedgerTopic.slug, LedgerTopic.id, LedgerTopic.merged_into)
-            .where(_owner(LedgerTopic, uid), LedgerTopic.slug.in_([t.strip().lower() for t in topics]))
-        )).all()
-        known = {r.slug: (r.merged_into or r.id) for r in rows}
+        known = await merge_targets(session, uid)
         unknown = [t for t in topics if t.strip().lower() not in known]
         if unknown:
             raise invalid(f"these topics are unknown: {', '.join(unknown)}.", allowed=await topics_allowed(session, uid))
-        f.topic_ids = sorted(set(known.values()))
+        f.topic_ids = sorted({known[t.strip().lower()][0] for t in topics})
     if origin is not None:
         if origin not in db.LEDGER_ORIGINS:
             raise invalid("origin must be agent or owner.")

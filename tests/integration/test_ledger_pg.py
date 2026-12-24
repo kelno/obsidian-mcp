@@ -2121,3 +2121,16 @@ async def test_a_main_note_the_index_lacks_is_read_from_disk(ctx):
     # Still unknown: the refusal says the disk was read too, and the tool's way around a lagging index.
     refused = await tools.create_task_impl("Second step", path="t.md", areas=["newer-area"])
     assert "were read from disk too" in refused.error and "areas=[] and write #area/<slug>" in refused.error
+
+
+async def test_a_topic_merged_again_still_leads_to_its_entries(ctx):
+    for slug in ("relay", "bridge", "voice"):
+        assert (await tools.ledger_topic_edit_impl("create", slug, "r", kind="system", description="d")).error is None
+    q = await add_quirk("Relay drops", topics=["relay"])
+    for slug, into in (("relay", "bridge"), ("bridge", "voice")):
+        assert (await tools.ledger_topic_edit_impl("merge", slug, "same thing", into=into)).error is None
+    by_first_name = await tools.ledger_search_impl(topics=["relay"])
+    assert [e.ref for e in by_first_name.entries] == [q.ref]
+    # The refusal names a topic the next call can use, not another merged one.
+    refused = await tools.ledger_add_impl("quirk", "x", topics=["relay"], details={"certainty": "tested"})
+    assert "relay (merged into voice)" in refused.error, refused.error
