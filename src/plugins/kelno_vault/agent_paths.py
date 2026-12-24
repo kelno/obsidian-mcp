@@ -29,8 +29,8 @@ Where each part of a path comes from:
 What cannot be followed is reported under `not_followed` on each path, never guessed; what isn't followed by
 design is said once, in the tool's description (`agent_path_tools.BY_DESIGN`).
 
-Standard library only, and no import from the server: the tool wrapper does the reading, so this module can
-also be loaded on its own (the comparison with the prototype does).
+Standard library only, and from the server only `code_lines`, which is the same: the tool wrapper does the reading,
+so this module can also be loaded on its own (the comparison with the prototype does).
 """
 
 from __future__ import annotations
@@ -44,6 +44,8 @@ import re
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
+
+from src.services.code_lines import fenced_lines
 
 #: The folder the PC-side snapshots are written to, one `<machine>.json` per PC.
 SNAPSHOT_FOLDER = "_/agent-paths"
@@ -147,11 +149,11 @@ def section(text: str, heading: str) -> str | None:
 
     Kept per (text, heading): every path reads the same notes' sections, the folder notes' above all, and this
     took most of a path's time."""
-    lines, inside, fence = [], False, False
-    for line in text.splitlines():
-        if line.lstrip().startswith("```"):
-            fence = not fence
-        if not fence and re.match(r"^#{1,2} ", line):
+    lines, inside = [], False
+    every = text.splitlines()
+    fenced = fenced_lines(every)
+    for i, line in enumerate(every):
+        if i not in fenced and re.match(r"^#{1,2} ", line):
             if inside:
                 break
             inside = line.strip() == f"## {heading}"
@@ -162,8 +164,10 @@ def section(text: str, heading: str) -> str | None:
 
 def without_sections(text: str, headings: list[str]) -> str:
     out, skip = [], False
-    for line in text.splitlines():
-        if re.match(r"^#{1,2} ", line):
+    lines = text.splitlines()
+    fenced = fenced_lines(lines)
+    for i, line in enumerate(lines):
+        if i not in fenced and re.match(r"^#{1,2} ", line):
             skip = line.strip() in {f"## {h}" for h in headings}
         if not skip:
             out.append(line)
@@ -1544,14 +1548,9 @@ class PathBuilder:
 @functools.lru_cache(maxsize=4096)
 def unfenced(text: str) -> tuple[str, ...]:
     """The lines of `text` outside fenced code blocks: code, not links. Kept per text, as `section`."""
-    out, fenced = [], False
-    for line in text.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-            continue
-        if not fenced:
-            out.append(line)
-    return tuple(out)
+    lines = text.splitlines()
+    fenced = fenced_lines(lines)
+    return tuple(line for i, line in enumerate(lines) if i not in fenced)
 
 
 def file_targets(line: str) -> list[tuple[str, int]]:
@@ -2071,11 +2070,11 @@ ANY_FOLDER_DIGGER = "a Claude Code digger in any related folder"
 def heading_section(text: str, heading: str) -> str | None:
     """A section's text at any heading level, its heading included, up to the next heading of the same level or
     higher, outside fences (a place `note.md#Heading` names a heading at any level, as `place_exists` reads it)."""
-    out, level, fence = [], 0, False
-    for line in text.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fence = not fence
-        m = None if fence else re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
+    out, level = [], 0
+    lines = text.splitlines()
+    fenced = fenced_lines(lines)
+    for i, line in enumerate(lines):
+        m = None if i in fenced else re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
         if m and level and len(m.group(1)) <= level:
             break
         if m and not level and m.group(2) == heading:

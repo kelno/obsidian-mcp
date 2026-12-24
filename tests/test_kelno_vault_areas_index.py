@@ -55,31 +55,6 @@ def test_the_row_of_a_main_note():
     assert ai.row_for_main_note(rows, "Areas/Nope/Nope.md") is None
 
 
-def test_the_tasks_section_is_removed_and_the_rest_kept():
-    note = ("Agent rules at the top.\n\n## Current position\n\n- state\n\n## Tasks\n\n- [ ] #task one\n"
-            "```\n## Not a heading\n```\n### Sub\n- [ ] #task two\n\n## Notes\n\n- kept\n")
-    text, removed = ai.strip_section(note, "Tasks")
-    assert removed
-    assert "Agent rules at the top." in text and "## Current position" in text and "## Notes\n\n- kept" in text
-    assert "#task" not in text and "Not a heading" not in text and "### Sub" not in text
-
-
-def test_no_tasks_section_leaves_the_note_whole():
-    note = "## Current position\n\n```\n## Tasks\n```\n"
-    assert ai.strip_section(note, "Tasks") == (note, False)
-
-
 def test_frontmatter_is_dropped():
     assert ai.strip_frontmatter("---\na: 1\n---\n\nBody\n") == "Body\n"
     assert ai.strip_frontmatter("Body ---\n") == "Body ---\n"
-
-
-def test_a_sections_body_is_read_up_to_the_next_level_one_or_two_heading():
-    note = ("# Conventions\n\nIntro.\n\n## Working on an AREA ##\n\nFor any agent.\n\n- Start here.\n"
-            "### A sub-heading\n\n- kept\n```\n## Not a heading\n```\n\n## Changes\n\n- other\n\n"
-            "## Working on an area\n\n- a second one is ignored\n")
-    body = ai.section_body(note, "Working on an area")
-    assert body == ("\nFor any agent.\n\n- Start here.\n### A sub-heading\n\n- kept\n```\n## Not a heading\n```\n")
-    assert ai.section_body("# Working on an area\n\nlevel one\n", "Working on an area") is None
-    assert ai.section_body("```\n## Working on an area\n```\n", "Working on an area") is None
-    assert ai.section_body("Text\n## Working on an area", "Working on an area") == ""

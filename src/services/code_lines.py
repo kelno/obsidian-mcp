@@ -58,6 +58,8 @@ def code_lines(lines: list[str]) -> set[int]:
 
 def fenced_lines(lines: list[str]) -> set[int]:
     """The 0-based numbers of the lines in fenced code blocks, fence lines included, erring towards text."""
+    if not any("```" in line or "~~~" in line for line in lines):
+        return set()                 # most notes; the path tools ask this of every rule note
     return _read(_without_frontmatter(lines), _NESTED_QUOTE_RE, fenced_only=True)
 
 

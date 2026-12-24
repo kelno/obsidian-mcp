@@ -18,6 +18,7 @@ from src.mcp_server.auth import current_permission
 from src.mcp_server import tools
 from src.plugins.kelno_vault import agent_path_tools as apt
 from src.plugins.kelno_vault import agent_paths as ap
+from src.plugins.kelno_vault import open_area, rule_files, rule_notes
 from src.plugins.kelno_vault.agent_path_result import PathStart, PathWork, ReadFrom
 from src.services import vault as vault_service
 
@@ -2152,3 +2153,30 @@ def test_a_claude_code_surface_naming_no_hook_events_says_so(vault):
     assert "hook:PreToolUse/guard.py#1" not in ids(result)
     assert any(line.startswith("what hooks say at other events, because") and "claude-code" in line
                for line in result.structure.not_followed)
+
+
+@pytest.mark.parametrize("fence", ["````\n```\n# In code\n```\n````", "```one line``` of code", "~~~\n```\n# In code\n~~~",
+                                   "- a\n\t```\n\t# In code\n\t```"])
+def test_every_reader_of_sections_agrees_on_what_a_fence_hides(fence):
+    """A fence misread cuts a rule section short, or swallows the ones after it, on the path drawn for an agent."""
+    text = f"# A\n\n## B\n\n{fence}\n\nend [[X]]\n\n## C\n\nc\n"
+    b = f"## B\n\n{fence}\n\nend [[X]]"
+    assert ap.section(text, "B") == b
+    assert ap.heading_section(text, "B").strip() == b
+    assert ap.without_sections(text, ["B"]) == "# A\n\n## C\n\nc"
+    assert "end [[X]]" in ap.unfenced(text) and "# In code" not in "\n".join(ap.unfenced(text))
+
+
+def test_a_rule_line_after_a_nested_fence_is_still_checked_for_its_pointers():
+    definition = rule_files.RuleFiles(("_/agent/*",), ("For agents",))
+    new = "````\n```\nx\n````\n- About this, [[_/agent/Other|Other]] has more.\n"
+    assert [n for n, _links, _line in rule_notes._unshaped("_/agent/N.md", None, new, definition)] == [5]
+
+
+async def test_open_area_keeps_every_section_after_tasks(vault, monkeypatch):
+    main = ("Intro\n\n## Tasks\n\n```make deploy``` runs it\n\n## For agents\n\n- Never push.\n\n"
+            "## Under way\n\nPainting.\n")
+    monkeypatch.setattr(open_area, "_read_vault_text", lambda path, uid: main)
+    monkeypatch.setattr(open_area._rule_files, "read", lambda uid: rule_files.RuleFiles((), ("For agents",)))
+    text, _cut, rules, _code = await open_area._open_area_main_note("Areas/X/X.md", None, [])
+    assert rules == "- Never push.\n" and text == "Intro\n\n## Under way\n\nPainting.\n"

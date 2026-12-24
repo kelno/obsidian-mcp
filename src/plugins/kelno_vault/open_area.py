@@ -164,7 +164,7 @@ async def _open_area_main_note(path: str, uid, notes: list[str]) -> tuple[str | 
         notes.append(f"The main note {path} could not be read ({type(exc).__name__}).")
         return None, None, None, None
     code_project = _code_project(text_)
-    text_, _removed = _areas_index.strip_section(_areas_index.strip_frontmatter(text_), OPEN_AREA_TASKS_HEADING)
+    text_, _tasks = _rule_files.split_sections(_areas_index.strip_frontmatter(text_), (OPEN_AREA_TASKS_HEADING,))
     text_, rules = await _open_area_rules(text_, path, uid, notes)
     text_ = text_.strip("\n") + "\n"
     if len(text_) <= OPEN_AREA_NOTE_MAX_CHARS:

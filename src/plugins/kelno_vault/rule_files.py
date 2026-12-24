@@ -24,6 +24,8 @@ import fnmatch
 import re
 from dataclasses import dataclass
 
+from src.services.code_lines import fenced_lines
+
 #: The note holding the definition.
 RULE_FILES_PATH = "_/Rule files.md"
 #: The info string of the code block holding it.
@@ -96,18 +98,6 @@ def read(user_id) -> RuleFiles:
     return parse(read_bytes(RULE_FILES_PATH, user_id, MAX_NOTE_BYTES).decode("utf-8", errors="replace"))
 
 
-def fence_opener(line: str) -> str | None:
-    """The fence a line opens (its run of backticks or tildes), or None.
-
-    As CommonMark reads it: a backtick fence's info string holds no backtick,
-    so "```code``` inline" opens nothing.
-    """
-    match = re.match(r"\s*(`{3,}|~{3,})(.*)$", line)
-    if not match or (match.group(1)[0] == "`" and "`" in match.group(2)):
-        return None
-    return match.group(1)
-
-
 def closes_fence(line: str, fence: str) -> bool:
     """True when `line` closes `fence`: the same character, at least as many, and nothing after it."""
     stripped = line.strip()
@@ -124,18 +114,12 @@ def section_ranges(lines: list[str], headings: tuple[str, ...], start: int = 0) 
     """
     wanted = {h.strip().casefold() for h in headings}
     out: list[tuple[int, int]] = []
-    open_at, fence = None, None
+    open_at = None
+    fenced = fenced_lines(lines)
     for i in range(start, len(lines)):
-        line = lines[i].rstrip("\r")
-        if fence is None:
-            fence = fence_opener(line)
-            if fence is not None:
-                continue
-        else:
-            if closes_fence(line, fence):
-                fence = None
+        if i in fenced:
             continue
-        match = _HEADING_RE.match(line)
+        match = _HEADING_RE.match(lines[i].rstrip("\r"))
         if not match or len(match.group(1)) > 2:
             continue
         if open_at is not None:

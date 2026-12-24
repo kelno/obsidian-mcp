@@ -90,6 +90,11 @@ def test_section_ranges_read_fences_as_commonmark_does():
     assert rule_files.section_ranges(lines, ("For agents",)) == [(1, 7)]
 
 
+def test_a_fence_left_open_in_a_list_item_does_not_hide_the_headings_after_it():
+    lines = ["## Tasks", "- a", "  ```", "  x", "", "## For agents", "- Rule."]
+    assert rule_files.section_ranges(lines, ("For agents",)) == [(6, 7)]
+
+
 def test_split_sections_takes_every_matching_section_out():
     text = "Top.\n\n## For agents\n\n- Rule.\n\n## Current position\n\n- Now.\n\n## For agents\n- Two.\n"
     rest, bodies = rule_files.split_sections(text, ("For agents",))

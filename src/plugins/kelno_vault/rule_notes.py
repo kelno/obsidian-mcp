@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 
 from src.plugins.kelno_vault import agent_path_tools, agent_paths, conventions, rule_files
 from src.services import ledger_citations
+from src.services.code_lines import fenced_lines
 from src.services.note_lines import frontmatter_lines
 
 logger = logging.getLogger(__name__)
@@ -122,13 +123,7 @@ def _changed_rule_lines(path: str, old: str | None, new: str, definition: rule_f
         _, numbers = _rule_part(new, definition)
         old_part, _ = _rule_part(old, definition)
         old_lines = old_part.split("\n") if old_part else []
-    fenced, inside = set(), False
-    for i, line in enumerate(lines):
-        if line.lstrip().startswith(("```", "~~~")):
-            inside = not inside
-            fenced.add(i)
-        elif inside:
-            fenced.add(i)
+    fenced = fenced_lines(lines)
     left = Counter(line.strip() for line in old_lines)
     out = []
     for i in numbers:
