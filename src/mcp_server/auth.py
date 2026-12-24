@@ -789,8 +789,11 @@ class APIKeyMiddleware:
             if body_watch is not None:
                 body_watch.abort()
             watch.abort()
-            if request_admission is not None and request_admission.lease is not None:
-                request_admission.lease.release()
+            # The auth permit too: a cancellation in the handoff leaves before the
+            # release beside `_authenticate`. `release()` is idempotent.
+            for admission in (auth_admission, request_admission):
+                if admission is not None and admission.lease is not None:
+                    admission.lease.release()
             if mode != "off":
                 # Once per request, by its worst transport outcome (design D8).
                 try:
