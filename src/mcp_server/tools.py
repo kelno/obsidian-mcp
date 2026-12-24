@@ -575,6 +575,28 @@ def _clamp_limit(limit: int, maximum: int = _MAX_QUERY_RESULTS) -> int:
     return max(1, min(limit, maximum))
 
 
+async def _page_and_total(session, stmt, limit: int) -> tuple[list, int]:
+    """The first `limit` rows of `stmt`, and how many it has in all.
+
+    One row more than asked for tells whether the page is the whole set, so
+    only a cut one pays for the count.
+    """
+    from sqlalchemy import func, select
+
+    rows = (await session.execute(stmt.limit(limit + 1))).all()
+    if len(rows) <= limit:
+        return rows, len(rows)
+    total = await session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))
+    return rows[:limit], int(total)
+
+
+def _found(shown: int, total: int, what: str, *, more: str = "raise `limit`, at most 500") -> str:
+    """A listing's header, which never gives a cut page's size as the total."""
+    if shown == total:
+        return f"Found {total} {what}:\n"
+    return f"Showing the first {shown} of {total:,} {what} ({more}):\n"
+
+
 def _truncate_params(params: dict) -> dict:
     return {
         k: (v[:_MAX_PARAM_LEN] + "…" if isinstance(v, str) and len(v) > _MAX_PARAM_LEN else v)
@@ -2289,7 +2311,7 @@ async def search_notes_impl(
     hidden = _private_hidden_suffix(counts)
     if not results:
         return f"No results for '{query}'" + hidden
-    return render_keyword_results(query, results) + hidden
+    return render_keyword_results(query, results, full_page=len(results) >= limit) + hidden
 
 
 def _private_hidden_suffix(counts: dict) -> str:
@@ -2332,8 +2354,11 @@ def _one_line(value: str) -> str:
     return _LINE_BREAKS_AND_SPACE_RE.sub(" ", value).strip()
 
 
-def render_keyword_results(query: str, results: list[dict]) -> str:
+def render_keyword_results(query: str, results: list[dict], *, full_page: bool = False) -> str:
     """The `keyword_search` text form (#344, design D4).
+
+    A `full_page` holds the best matches and there may be more, so its header
+    says so rather than give the page's size as what was found.
 
     The header carries the `all` and `any` counts and the count of rows
     without a stored excerpt **always, including zero** (#200's rule: an
@@ -2364,9 +2389,11 @@ def render_keyword_results(query: str, results: list[dict]) -> str:
     computed = [r for r in results if "has_excerpt" in r]
     no_excerpt = sum(1 for r in computed if not r["has_excerpt"])
     header = (
-        f"Found {len(results)} results for '{query}' — all terms: {all_count}, "
-        f"any term: {any_count} — without excerpt: {no_excerpt}"
+        f"{'The first' if full_page else 'Found'} {len(results)} results for '{query}' — "
+        f"all terms: {all_count}, any term: {any_count} — without excerpt: {no_excerpt}"
     )
+    if full_page:
+        header += " — page full, more may match (raise `limit`)"
     if cap == 0:
         header += " — snippets: off"
     elif len(results) > cap:
@@ -3122,14 +3149,13 @@ async def list_notes_impl(
         stmt = apply_note_filters(
             stmt, folder=folder or None, tags=tags, frontmatter=frontmatter, user_id=uid
         )
-        stmt = stmt.limit(limit)
-        result = await session.execute(stmt)
-        notes = result.all()
+        notes, total = await _page_and_total(session, stmt, limit)
 
     if not notes:
         return f"No markdown files in '{folder or '/'}'"
 
-    lines = [f"Found {len(notes)} notes in '{folder or '/'}':\n"]
+    lines = [_found(len(notes), total, f"notes in '{folder or '/'}'",
+                    more='raise `limit`, at most 500, or give `order_by="mtime"` to page with a cursor')]
     for n in notes:
         if n.modified_at:
             mod = n.modified_at.astimezone(timezone.utc).strftime("%Y-%m-%d")
@@ -5273,13 +5299,12 @@ async def get_backlinks_impl(path: str, limit: int = 50) -> str:
             )
             .where(NoteLink.target_note_id == target.id)
             .order_by(SourceMeta.file_path, NoteLink.position)
-            .limit(limit)
         )
-        rows = (await session.execute(stmt)).all()
+        rows, total = await _page_and_total(session, stmt, limit)
 
     if not rows:
         return f"No backlinks to `{path}`"
-    lines = [f"Found {len(rows)} backlinks to `{path}`:\n"]
+    lines = [_found(len(rows), total, f"backlinks to `{path}`")]
     for r in rows:
         excerpt = (r.link_text or "").replace("\n", " ")[:120]
         lines.append(
@@ -5904,13 +5929,13 @@ async def find_orphans_impl(folder: str | None = None, limit: int = 50) -> str:
         stmt = apply_note_filters(stmt, folder=folder, user_id=uid)
         stmt = stmt.order_by(
             NoteMetadata.modified_at.desc().nullslast(), NoteMetadata.file_path.asc()
-        ).limit(limit)
-        notes = (await session.execute(stmt)).all()
+        )
+        notes, total = await _page_and_total(session, stmt, limit)
 
     if not notes:
         scope = f" in `{folder}`" if folder else ""
         return f"No orphan notes{scope}"
-    lines = [f"Found {len(notes)} orphan notes:\n"]
+    lines = [_found(len(notes), total, "orphan notes")]
     for n in notes:
         mod = n.modified_at.strftime("%Y-%m-%d") if n.modified_at else "unknown"
         tags_str = f" [{', '.join(n.tags)}]" if n.tags else ""

@@ -403,6 +403,14 @@ async def _old_semantic_search(session, query_embedding, limit=15, folder=None,
     return results, exact_fallback
 
 
+def _header_with_total(header: str, shown: int, total: int, more: str) -> str:
+    """The header as it reads now: a cut list says how many there are in all.
+    The rows below it, which these references pin, are unaffected."""
+    if shown == total:
+        return header
+    return header.replace(f"Found {shown} ", f"Showing the first {shown} of {total:,} ").replace(":\n", f" ({more}):\n")
+
+
 async def _old_list_notes(sessionmaker, uid, folder="", limit=50, tags=None,
                           frontmatter=None):
     limit = tools._clamp_limit(limit)
@@ -411,10 +419,14 @@ async def _old_list_notes(sessionmaker, uid, folder="", limit=50, tags=None,
         stmt = apply_note_filters(
             stmt, folder=folder or None, tags=tags, frontmatter=frontmatter, user_id=uid
         )
-        notes = (await session.execute(stmt.limit(limit))).scalars().all()
+        matching = (await session.execute(stmt)).scalars().all()
+        notes = matching[:limit]
     if not notes:
         return f"No markdown files in '{folder or '/'}'"
-    lines = [f"Found {len(notes)} notes in '{folder or '/'}':\n"]
+    lines = [_header_with_total(
+        f"Found {len(notes)} notes in '{folder or '/'}':\n", len(notes), len(matching),
+        'raise `limit`, at most 500, or give `order_by="mtime"` to page with a cursor',
+    )]
     for n in notes:
         if n.modified_at:
             mod = n.modified_at.astimezone(timezone.utc).strftime("%Y-%m-%d")
@@ -471,12 +483,15 @@ async def _old_find_orphans(sessionmaker, uid, folder=None, limit=50):
         connected = union(sources, targets).subquery()
         stmt = select(NoteMetadata).where(NoteMetadata.id.notin_(select(connected.c.nid)))
         stmt = apply_note_filters(stmt, folder=folder, user_id=uid)
-        stmt = stmt.order_by(NoteMetadata.modified_at.desc().nullslast()).limit(limit)
-        notes = (await session.execute(stmt)).scalars().all()
+        stmt = stmt.order_by(NoteMetadata.modified_at.desc().nullslast())
+        matching = (await session.execute(stmt)).scalars().all()
+        notes = matching[:limit]
     if not notes:
         scope = f" in `{folder}`" if folder else ""
         return f"No orphan notes{scope}"
-    lines = [f"Found {len(notes)} orphan notes:\n"]
+    lines = [_header_with_total(
+        f"Found {len(notes)} orphan notes:\n", len(notes), len(matching), "raise `limit`, at most 500",
+    )]
     for n in notes:
         mod = n.modified_at.strftime("%Y-%m-%d") if n.modified_at else "unknown"
         tags_str = f" [{', '.join(n.tags)}]" if n.tags else ""

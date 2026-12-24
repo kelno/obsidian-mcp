@@ -72,3 +72,22 @@ async def test_a_title_with_a_spaced_hyphen_is_found(indexed):
     out = str(await tools.search_notes_impl("Zanzibar - Nocturne"))
     assert "`Zanzibar - Nocturne.md`" in out.splitlines()[2] and "match: all" in out.splitlines()[2]
     assert "Other.md" in str(await tools.search_notes_impl("zanzibar -nocturne"))
+
+
+@pytest.mark.parametrize("call, whole", [
+    (lambda n: tools.get_backlinks_impl("Hub.md", limit=n), "Found 3 backlinks"),
+    (lambda n: tools.list_notes_impl("Many/", limit=n), "Found 3 notes in 'Many/'"),
+    (lambda n: tools.find_orphans_impl("Alone/", limit=n), "Found 3 orphan notes"),
+    (lambda n: tools.search_notes_impl("hub", limit=n, folder="Many/"), "Found 3 results"),
+], ids=["get_backlinks", "list_notes", "find_orphans", "keyword_search"])
+async def test_a_cut_list_never_gives_its_cap_as_the_total(indexed, call, whole):
+    await indexed({"Hub.md": "x\n", **{f"Many/{i}.md": "[[Hub]]\n" for i in range(3)},
+                   **{f"Alone/{i}.md": "x\n" for i in range(3)}})
+    cut = str(await call(2)).splitlines()[0]
+    assert "first 2" in cut and "limit" in cut and not cut.startswith("Found 2"), cut
+    assert str(await call(4)).startswith(whole)
+
+
+async def test_the_backlinks_header_gives_the_real_total(indexed):
+    await indexed({"Hub.md": "x\n", **{f"Many/{i}.md": "[[Hub]]\n" for i in range(3)}})
+    assert "3 backlinks" in str(await tools.get_backlinks_impl("Hub.md", limit=2)).splitlines()[0]

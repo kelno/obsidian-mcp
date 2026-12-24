@@ -1689,5 +1689,12 @@ to one column, with NULLs excluded; one parser
 page is reachable; the opaque cursor shares `list_tasks`' envelope and owner
 discriminator, plus the order and a filter digest, and is refused for any
 other call. The `more: cursor=…` footer appears only when the call used one
-of the four parameters: a call with none issues the pre-#351 statement and
-returns its exact bytes.
+of the four parameters: a call with none issues the pre-#351 statement (one
+row more, below) and returns its exact bytes when it shows every match.
+
+**A cut listing gives its total (fork, D-125).** `list_notes`,
+`get_backlinks` and `find_orphans` fetch one row more than `limit`; when it
+comes, the matches are counted and the header reads "Showing the first 50 of
+312 …" instead of "Found 50 …", which an agent took for all of them
+(`_page_and_total`, `_found`). `keyword_search`, whose total would cost a
+second ranking, says "The first 20 results … page full, more may match".
