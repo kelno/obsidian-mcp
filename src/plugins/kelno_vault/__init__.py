@@ -95,7 +95,7 @@ _LINKS_GUIDE = (
     "showed when there was none), on the lines you add or change only, leaving checkbox lines alone, and list it under "
     "`links_rewritten:`, and the reported `content_hash` is of what was written, not what you sent. A name several "
     "notes share, or none has (a note made in the last few minutes may not be indexed yet), a full path to no note "
-    "on disk, and a path in code formatting after a link are left as you wrote them and listed under "
+    "on disk, and the link's own path repeated in code formatting after it are left as you wrote them and listed under "
     "`links_flagged:`, so write the full path of the note you mean. A write is never refused for a link."
 )
 

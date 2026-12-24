@@ -118,7 +118,18 @@ def test_a_full_path_the_index_lacks_is_looked_up_on_disk():
 def test_a_path_in_code_after_a_link_is_flagged():
     _text, report = run("[[Areas/Areas|Areas]] (`Areas/Areas.md`)")
     assert report.path_after == [(1, "`Areas/Areas.md`")]
-    _text, report = run("[[Areas/Areas|Areas]] `npm test`")
+    _text, report = run("[[Areas]] (`Areas.md`)")
+    assert report.path_after == [(1, "`Areas.md`")]
+
+
+@pytest.mark.parametrize("written", [
+    "[[Areas/Areas|Areas]] `npm test`",
+    "[[Areas/Areas|Areas]]: `/srv/data`",
+    "[[Areas/Areas|Areas]] (`ssh -L 80:x/y`)",
+    "[[Champignons]] (`Areas/Champignons/Champignons.md`)",      # it says which of the two notes is meant
+])
+def test_code_that_says_something_else_is_not_called_a_repeat(written):
+    _text, report = run(written)
     assert report.path_after == []
 
 

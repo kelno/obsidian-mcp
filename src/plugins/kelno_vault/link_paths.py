@@ -16,9 +16,9 @@ write adds or changes only:
 - nothing else. A bare name naming several notes, or none, is flagged (the
   latter may be a note still to create, or one too new for the index), and so
   is a full path naming no note, indexed or on disk;
-  an embed of a file that is not a note (`![[photo.png]]`) is left alone. A
-  path in code formatting right after a link (`` [[X/X|X]] (`X/X.md`) ``)
-  repeats what the link holds and is flagged, never changed.
+  an embed of a file that is not a note (`![[photo.png]]`) is left alone. The
+  link's own path in code formatting right after it (`` [[X/X|X]] (`X/X.md`) ``)
+  is flagged, never changed.
 
 Code (spans, and fenced or indented blocks, in list items and callouts too:
 `src.services.code_lines`), the frontmatter and checkbox lines (a task's line is the task tools' to change) are skipped.
@@ -62,7 +62,7 @@ class LinkReport:
     ambiguous: list[tuple[int, str, list[str]]] = field(default_factory=list)  # (line, link, candidate paths)
     unresolved: list[tuple[int, str]] = field(default_factory=list)       # a full path to no note, on disk either
     unknown_names: list[tuple[int, str]] = field(default_factory=list)    # a bare name no indexed note has
-    path_after: list[tuple[int, str]] = field(default_factory=list)       # (line, code span)
+    path_after: list[tuple[int, str]] = field(default_factory=list)       # (line, code span repeating the link's path)
 
     def __bool__(self) -> bool:
         return bool(self.rewritten or self.ambiguous or self.unresolved or self.unknown_names or self.path_after)
@@ -144,6 +144,22 @@ def _is_note_target(name: str, index: NoteIndex) -> bool:
     return not ext or ext.lower() == ".md" or bool(index.named(name))
 
 
+def _without_md(path: str) -> str:
+    return path[:-3] if path.lower().endswith(".md") else path
+
+
+def _repeats_path(code: str, target: str, index: NoteIndex) -> bool:
+    """Whether a code span says again the path the link holds, whole or from a folder down.
+
+    Any other path (`/srv/data` after a server's note) is the author's own information, never to be called a repeat.
+    """
+    if "/" not in code and not code.lower().endswith(".md"):
+        return False
+    named = [] if "/" in target else index.named(_without_md(target))
+    held = "/" + _without_md(named[0] if len(named) == 1 else target).lower()
+    return held.endswith("/" + _without_md(code.strip()).lower())
+
+
 def needs_check(old: str | None, new: str) -> bool:
     """Whether any line the write adds or changes holds `[[` (else no note list is needed)."""
     if "[[" not in new:
@@ -196,7 +212,7 @@ def rewrite(old: str | None, new: str, index: NoteIndex,
             name = target.strip()
             embed = bool(m.group("embed"))
             after = _PATH_AFTER_RE.match(line, end)
-            if after and ("/" in after.group("code") or after.group("code").lower().endswith(".md")):
+            if after and _repeats_path(after.group("code"), name, index):
                 report.path_after.append((i + 1, f"`{after.group('code')}`"))
             if "/" in name:
                 if (_is_note_target(os.path.basename(name), index) and not index.has_path(name)
@@ -205,8 +221,7 @@ def rewrite(old: str | None, new: str, index: NoteIndex,
                 continue
             if not _is_note_target(name, index):
                 continue                              # an attachment: `![[photo.png]]`
-            bare = name[:-3] if name.lower().endswith(".md") else name
-            candidates = index.named(bare)
+            candidates = index.named(_without_md(name))
             if len(candidates) != 1:
                 if candidates:
                     report.ambiguous.append((i + 1, raw, candidates))
@@ -275,7 +290,7 @@ def render(report: LinkReport, *, dry_run: bool = False) -> str:
                 # Only the index is searched for a bare name, and it lags the disk by minutes.
                 return (f"- line {r[0]}: {r[1]} names no indexed note (fine if it is a note still to create, but a "
                         "note made in the last few minutes may not be indexed yet, so write its full path).")
-            return (f"- line {r[0]}: {r[1]}, in code formatting after a link, repeats a path the link already "
+            return (f"- line {r[0]}: {r[1]}, in code formatting after a link, repeats the path the link already "
                     "holds, so drop it.")
         parts.append("links_flagged: these were left as written, so check each:\n" + listed(flags, flag))
     return ("\n\n" + "\n\n".join(parts)) if parts else ""
