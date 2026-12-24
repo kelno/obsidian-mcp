@@ -604,10 +604,36 @@ def _found(shown: int, total: int, what: str, *, instead: str = "") -> str:
 
 
 def _truncate_params(params: dict) -> dict:
-    return {
-        k: (v[:_MAX_PARAM_LEN] + "…" if isinstance(v, str) and len(v) > _MAX_PARAM_LEN else v)
-        for k, v in params.items()
-    }
+    out = {}
+    for name, value in params.items():
+        try:
+            out[name] = _cut_param(value, [_MAX_PARAM_ITEMS])
+        except _ParamTooLarge:
+            out[name] = f"<{type(value).__name__} of {len(value)} items, too large to log>"
+    return out
+
+
+#: Items a list or dict argument may hold, at every depth together, and still be logged as it is.
+_MAX_PARAM_ITEMS = 200
+
+
+class _ParamTooLarge(Exception):
+    pass
+
+
+def _cut_param(value, left: list[int]):
+    """`value` with every string in it cut to `_MAX_PARAM_LEN`; `left` counts down the items still allowed, which
+    bounds the depth too."""
+    if isinstance(value, str):
+        return value[:_MAX_PARAM_LEN] + "…" if len(value) > _MAX_PARAM_LEN else value
+    if not isinstance(value, (dict, list)):
+        return value
+    left[0] -= len(value) + 1
+    if left[0] < 0:
+        raise _ParamTooLarge
+    if isinstance(value, dict):
+        return {_cut_param(k, left): _cut_param(v, left) for k, v in value.items()}
+    return [_cut_param(v, left) for v in value]
 
 
 #: The prose, unchanged since #66. Every `in` / `startswith` assertion written

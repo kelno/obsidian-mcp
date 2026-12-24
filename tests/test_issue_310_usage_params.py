@@ -290,3 +290,18 @@ def test_transfer_log_row_params_shape_is_path_and_size():
 
 def test_module_exports():
     assert usage_params.RENDERED_PARAMS_KEY == "rendered_params"
+
+
+def test_a_list_or_dict_argument_is_bounded_as_a_string_is():
+    """A 3 MB tag was stored whole."""
+    from src.mcp_server.tools import _MAX_PARAM_LEN, _truncate_params
+
+    small = {"tags": ["a", "b"], "updates": {"due": None, "n": [1, 2.5, {"x": True}]}}
+    assert _truncate_params(small) == small
+    cut = _truncate_params({"tags": ["Z" * 3_000_000], "updates": {"note": "y" * 5000}})
+    assert cut == {"tags": ["Z" * _MAX_PARAM_LEN + "…"], "updates": {"note": "y" * _MAX_PARAM_LEN + "…"}}
+    deep = []
+    for _ in range(100_000):
+        deep = [deep]
+    assert _truncate_params({"tags": ["a"] * 100_000, "deep": deep}) == {
+        "tags": "<list of 100000 items, too large to log>", "deep": "<list of 1 items, too large to log>"}

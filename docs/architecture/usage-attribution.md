@@ -207,8 +207,9 @@ surrogate-escaped non-UTF-8 filename. An absent `params` stays absent and
   cannot be rendered (a raising `__str__`) becomes `<unrenderable>` and is
   listed, and the server's markers on the row survive.
 - **Length.** Truncation runs first and counts code points, so a stored
-  top-level string is at most 6 × 200 + 1 characters. Nested strings were
-  never truncated, and they grow by at most 6×.
+  string, nested or not, is at most 6 × 200 + 1 characters. A list or dict
+  holding more than 200 items at every depth together is stored as a line
+  saying its size.
 - **Not covered: the transfer rows** (`upload_file`, `download_file`,
   `src/transfer/routes.py` `_log_row`). They are written in their own session
   from a `transfer_tokens.path` that PostgreSQL already stored as `text`, plus
