@@ -66,10 +66,11 @@ from src.services.embeddings import (
 )
 from src.services.fts import (
     aliases_text,
-    excerpt_of,
+    body_binds,
     index_tsvector_sql,
     rehead_tsvector_sql,
     tags_text,
+    title_text,
 )
 from src.services import (
     change_feed, empty_prune, index_status, indexer_health, ledger_embed, refusals,
@@ -1003,7 +1004,7 @@ async def write_tsvector_bounded(
                 attempt = content[:length]
                 result = await session.execute(
                     statement,
-                    {**params, "content": attempt, "excerpt": excerpt_of(attempt)},
+                    {**params, **await asyncio.to_thread(body_binds, attempt)},
                 )
                 rowcount = result.rowcount
         except Exception as exc:
@@ -4181,7 +4182,7 @@ async def _index_vault_attempt(
                 e = entry_by_path[new]
                 params: dict = {
                     "new": new, "old": old, "title": e["title"],
-                    "head_title": e["title"],
+                    "head_title": title_text(e["title"]),
                     "head_aliases": aliases_text(e["frontmatter"]),
                     "head_tags": tags_text(e["tags"]), **rehead_params,
                     "tags": e["tags"], "xver": CURRENT_EXTRACTION_VERSION,
@@ -4480,7 +4481,7 @@ async def _index_vault_attempt(
                 """
             head_by_path = {
                 n["file_path"]: (
-                    n["title"], aliases_text(n["frontmatter"]), tags_text(n["tags"])
+                    title_text(n["title"]), aliases_text(n["frontmatter"]), tags_text(n["tags"])
                 )
                 for n in to_upsert
             }
@@ -4526,14 +4527,8 @@ async def _index_vault_attempt(
                         raise
 
                     async def _floor(content=content, params=params):
-                        floor_content = content[:TSVECTOR_CONTENT_FLOOR_CHARS]
                         await session.execute(
-                            text(tsv_sql),
-                            {
-                                **params,
-                                "content": floor_content,
-                                "excerpt": excerpt_of(floor_content),
-                            },
+                            text(tsv_sql), {**params, **body_binds(content[:TSVECTOR_CONTENT_FLOOR_CHARS])},
                         )
 
                     code = await _confirm_poison(
@@ -8295,7 +8290,7 @@ async def _rebuild_tsvectors_pinned(
                         session, upd_sql, content,
                         {"id": snapshot.id, "uid": owner, "path": path,
                          "hash": chash,
-                         "title": _note_title(frontmatter, path.rsplit("/", 1)[-1]),
+                         "title": title_text(_note_title(frontmatter, path.rsplit("/", 1)[-1])),
                          "aliases": aliases_text(frontmatter),
                          "tags_text": tags_text(rebuilt_tags),
                          **tsv_params},

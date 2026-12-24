@@ -229,7 +229,7 @@ async def test_every_writer_produces_the_same_shape(sessionmaker, vault, monkeyp
             f"VALUES (NULL, 'Raw.md', 'Shape', CAST(:fm AS jsonb), :tags, 'h', {body_frag})"
         ).bindparams(bindparam("tags", type_=ARRAY(String))),
             {"fm": json.dumps({"aliases": "one, two", "tags": ["hoa", "ctx/phone"]}),
-             "tags": stored_tags, "body": body + "and an inline #Running/tag\n", **body_params})
+             "tags": stored_tags, "body": fts.body_binds(body + "and an inline #Running/tag\n")["content"], **body_params})
         await session.commit()
     assert await _run_035_rewrite(sessionmaker, configs) == 1
     same = await scalar(
@@ -323,13 +323,10 @@ async def test_a_nested_tag_is_found_by_its_full_form_and_each_segment(sessionma
         "Telephone.md": ({"tags": ["telephone"]}, "an unrelated body\n"),
     })
     await index(vault)
-    for q in ("phone", "ctx"):
+    # The inline tag's own text is body text too, whole and by segment.
+    for q in ("phone", "ctx", "ctx/phone"):
         rows = await search(sessionmaker, q)
-        assert [(r["path"], r["matched_in"]) for r in rows] == [("Call log.md", ["tags"])], q
-    # The inline tag's own text is body text, which PostgreSQL parses as the
-    # one `file` token `ctx/phone`: the full form also matches the body.
-    rows = await search(sessionmaker, "ctx/phone")
-    assert [(r["path"], r["matched_in"]) for r in rows] == [("Call log.md", ["tags", "body"])]
+        assert [(r["path"], r["matched_in"]) for r in rows] == [("Call log.md", ["tags", "body"])], q
     write(vault, {"Call log.md": ({"tags": ["ctx/phone"]}, "call notes go here\n")})
     await index(vault)
     for q in ("phone", "ctx", "ctx/phone"):

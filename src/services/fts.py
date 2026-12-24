@@ -340,10 +340,37 @@ def note_aliases(frontmatter: dict | None) -> list[str]:
     return out
 
 
+#: A longer run without a space is data (a base64 image, a minified script), not
+#: words someone would search.
+SLASH_WORD_MAX_CHARS = 256
+
+
+def with_slash_words(value: str) -> str:
+    """`value`, then the words it joins with slashes, each on its own.
+
+    PostgreSQL's parser keeps `rouge/blanc` or `src/services/fts.py` as one
+    token, which a search for `blanc` or `fts.py` never matches. They are added
+    at the end, so the text's own phrases stay whole and a search for the
+    joined form still matches it.
+    """
+    joined = [word for word in value.split() if "/" in word and len(word) <= SLASH_WORD_MAX_CHARS]
+    return f"{value}\n{' '.join(joined).replace('/', ' ')}" if joined else value
+
+
+def title_text(title: str) -> str:
+    """The title for the vector's title bind."""
+    return with_slash_words(title)
+
+
+def body_binds(content: str) -> dict[str, str]:
+    """The body for the vector's `:content` bind, and the excerpt stored with it."""
+    return {"content": with_slash_words(content), "excerpt": excerpt_of(content)}
+
+
 def aliases_text(frontmatter: dict | None) -> str:
     """The aliases joined for the vector's `:aliases` bind, cut at
     `FTS_ALIASES_MAX_CHARS` characters."""
-    return "\n".join(note_aliases(frontmatter))[:FTS_ALIASES_MAX_CHARS]
+    return with_slash_words("\n".join(note_aliases(frontmatter))[:FTS_ALIASES_MAX_CHARS])
 
 
 def tags_text(tags: list[str] | None) -> str:

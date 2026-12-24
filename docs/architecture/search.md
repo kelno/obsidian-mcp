@@ -120,6 +120,18 @@ listener rolls the probe back before the connection is handed out, and
 nothing that runs on a connection before a session's first statement may
 leave a transaction open (`test_a_new_strict_mode_connection_opens_no_transaction`).
 
+**Words joined by a slash are indexed one by one too (fork, D-125).**
+PostgreSQL keeps `rouge/blanc`, `src/services/fts.py` or a link's
+`Areas/Cook/Levain` as one token, so a search for `blanc`, `fts.py` or `Levain`
+answered that no note has it. `fts.with_slash_words` adds the separate words at
+the end of the title, aliases and body binds, where they break no phrase of
+the text; the query is not changed. Runs over 256 characters are left alone (a
+base64 image). The excerpt is the text itself, so a row found by such a word
+shows its `head:`. A partial path (`services/fts.py`) is still one unmatched
+token. The configs, and so the fingerprint, are the same; a stored vector gets
+the words when its note is next indexed, which an extraction-version bump or
+`make rebuild-tsvectors` does for all.
+
 **A hyphen standing alone is punctuation (fork, D-125).** Every query goes
 through `fts.websearch_text` first, `ledger_search`'s included: PostgreSQL
 reads `Artist - Song` as "without song", so a search for a note's exact title

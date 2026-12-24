@@ -159,3 +159,16 @@ async def test_a_query_of_stop_words_only_is_not_called_a_miss(indexed, monkeypa
     out = str(await tools.search_notes_impl("it is"))
     assert "nothing was searched" in out
     assert str(await tools.search_notes_impl("zorglub")) == "No results for 'zorglub'"
+
+
+@pytest.mark.parametrize("query", ["mirabelle", "zorglub.py", "levain", "pain au", "src/services/zorglub.py"])
+async def test_words_joined_by_a_slash_are_found(indexed, query):
+    """PostgreSQL's parser keeps `a/b` as one token, so without help neither word finds the note."""
+    await indexed({"n.md": "le vin rouge/mirabelle, src/services/zorglub.py, [[Cook/Pain au levain/Levain]]\n"})
+    assert "`n.md`" in str(await tools.search_notes_impl(query))
+
+
+async def test_a_slash_in_a_title_or_alias_does_not_hide_its_words(indexed):
+    await indexed({"n.md": "---\ntitle: Entrée/Sortie\naliases: [Input/Output]\n---\nx\n"})
+    for query in ("Sortie", "output"):
+        assert "`n.md`" in str(await tools.search_notes_impl(query))

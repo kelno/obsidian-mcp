@@ -374,7 +374,7 @@ Accepted limitation: at the default array one tag cover equals twenty body cover
 
 - **WHEN** a note's frontmatter declares `tags: [ctx/phone]` and its title, aliases and body contain no occurrence of `ctx` or `phone`
 - **THEN** `keyword_search("phone")`, `keyword_search("ctx")` and `keyword_search("ctx/phone")` SHALL each return it with `matched_in: tags`
-- **AND** when the same tag is only inline (`#ctx/phone` in the body), `phone` and `ctx` SHALL return it with `matched_in: tags` alone, while `ctx/phone` SHALL return it with `matched_in: tags,body`, because the inline tag's text is body text that PostgreSQL parses as the one token `ctx/phone`
+- **AND** when the same tag is only inline (`#ctx/phone` in the body), `phone`, `ctx` and `ctx/phone` SHALL return it with `matched_in: tags,body`, because the inline tag's text is body text, whose slash-joined words are indexed whole and one by one
 
 #### Scenario: Body-only order is unchanged by the weight array
 

@@ -85,7 +85,7 @@ from src.services import search_confidence
 from src.services.embeddings import semantic_candidates
 from src.services.filters import apply_note_filters
 from src.services.quotas import admit as _admit_quota, quota_refusal_message
-from src.services.fts import aliases_text, rehead_tsvector_sql, tags_text
+from src.services.fts import aliases_text, rehead_tsvector_sql, tags_text, title_text
 from src.services.search import full_text_search
 from src.services.usage_params import render_usage_params
 from src.services.usage_stats import OVER_QUOTA_PARAM
@@ -7813,7 +7813,7 @@ async def _move_note_locked(
                     "head_title", "head_aliases", tags_bind="head_tags"
                 )
                 rehead_expr = text(rehead_frag).bindparams(
-                    head_title=title,
+                    head_title=title_text(title),
                     head_aliases=aliases_text(head_frontmatter),
                     head_tags=tags_text(head_tags),
                     **rehead_params,
