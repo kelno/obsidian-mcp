@@ -97,6 +97,7 @@ def apply(raw: str, diagnosis: FrontmatterDiagnosis, target: dict, changed: set,
     """
     body = raw[len(diagnosis.block):]
     if not target:
+        _refuse_merged_keys(_spans_if_any(diagnosis), target, changed)
         return body
     if not diagnosis.valid or not diagnosis.yaml_text.strip():
         first = _LINE_BREAK_RE.search(diagnosis.block)
@@ -125,13 +126,26 @@ def keys_as_written(diagnosis: FrontmatterDiagnosis) -> dict[str, object]:
     A caller names the key it sees in the note, so without this `on` would be
     added a second time beside the `on:` already there.
     """
+    return {source: key for key, _, source, _ in _spans_if_any(diagnosis) if not isinstance(key, str)}
+
+
+def _spans_if_any(diagnosis: FrontmatterDiagnosis) -> list[tuple[object, int, str, yaml.Node]]:
+    """`_key_spans` of a block, or none where it holds no key per line."""
     if not diagnosis.valid or not diagnosis.yaml_text.strip():
-        return {}
+        return []
     try:
-        spans, _ = _key_spans(diagnosis.yaml_text)
+        return _key_spans(diagnosis.yaml_text)[0]
     except NotEditable:
-        return {}
-    return {source: key for key, _, source, _ in spans if not isinstance(key, str)}
+        return []
+
+
+def _refuse_merged_keys(spans: list[tuple[object, int, str, yaml.Node]], target: dict, changed: set) -> None:
+    """`true:` and `on:` are one key to YAML 1.1 and two to Obsidian: changing one would drop the other."""
+    spellings: dict = {}
+    for key, _, source, _ in spans:
+        if spellings.setdefault(key, source).strip("'\"") != source.strip("'\"") and (
+                key in changed or key not in target):
+            raise NotEditable(f"`{spellings[key]}` and `{source}` are the same key to YAML")
 
 
 def _same_as_written(got, wanted) -> bool:
@@ -146,12 +160,7 @@ def _dump(mapping: dict, nl: str, indent: str = "") -> str:
 
 def _edit(text: str, target: dict, changed: set, nl: str) -> str:
     spans, indent = _key_spans(text)
-    spellings: dict = {}
-    for key, _, source, _ in spans:
-        if spellings.setdefault(key, source).strip("'\"") != source.strip("'\"") and (
-                key in changed or key not in target):
-            # `true:` and `on:` are one key to YAML 1.1 and two to Obsidian: changing one would drop the other.
-            raise NotEditable(f"`{spellings[key]}` and `{source}` are the same key to YAML")
+    _refuse_merged_keys(spans, target, changed)
     out = [text[:spans[0][1]]]
     placed = set()
     for i, (key, start, source, value) in enumerate(spans):

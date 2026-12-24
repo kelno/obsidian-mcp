@@ -90,6 +90,9 @@ def test_two_keys_yaml_takes_for_one_are_never_merged(vault):
         assert after == before and "content_unsafe" in result
     after, _ = change(vault, before, updates={"b": 4})
     assert after == before.replace("b: 3", "b: 4")
+    only_two = "---\ntrue: 1\non: 2\n---\nx"
+    after, result = change(vault, only_two, remove=["on"])
+    assert after == only_two and "content_unsafe" in result
 
 
 def test_a_block_added_to_a_crlf_note_has_its_line_endings(vault):
