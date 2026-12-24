@@ -613,6 +613,9 @@ def scan_fences(text: str, *, context: FenceContext) -> FenceScan:
     # to end of note k times.
     unclosable_at: dict[str, int] = {}
 
+    # `_split_lines` starts at `start`, so a line's number is its index after
+    # the frontmatter's: counting it from the top for each opener is quadratic.
+    first_line = _line_number(text, start)
     i = 0
     n = len(lines)
     while i < n:
@@ -642,7 +645,7 @@ def scan_fences(text: str, *, context: FenceContext) -> FenceScan:
         unmatched.append(
             UnmatchedFenceOpener(
                 position=line.start,
-                line=_line_number(text, line.start),
+                line=first_line + i,
                 text=text[line.start:line.content_end],
             )
         )
