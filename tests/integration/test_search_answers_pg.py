@@ -1,0 +1,74 @@
+"""What the search, listing and link tools answer, against a real index.
+
+An agent acts on these answers without a person seeing the query, so each case
+is a slip: a note said not to exist, a first page read as the whole set, a
+private note's text shown. The vault is written to disk and indexed by a real
+pass, then each tool is called as an agent calls it.
+
+Skipped unless `PGVECTOR_TEST_ADMIN_URL` is set, see `_harness.py`.
+"""
+import pytest
+import pytest_asyncio
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+import src.mcp_server.tools as tools
+from src.config import settings
+from src.services import embeddings as embeddings_service
+from src.services import indexer
+
+import _harness
+
+pytestmark = [
+    _harness.requires_pgvector,
+    pytest.mark.asyncio(loop_scope="module"),
+]
+
+
+@pytest.fixture(scope="module")
+def migrated_url():
+    yield from _harness.throwaway_database("search_answers", 8)
+
+
+@pytest_asyncio.fixture(loop_scope="module", scope="module")
+async def sessionmaker(migrated_url):
+    engine = create_async_engine(migrated_url)
+    yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture(loop_scope="module")
+async def indexed(sessionmaker, monkeypatch, tmp_path):
+    """`await indexed({path: text})` writes the notes and runs an index pass."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    monkeypatch.setattr(settings, "vault_path", str(root), raising=False)
+    for module in (indexer, tools, embeddings_service):
+        monkeypatch.setattr(module, "async_session", sessionmaker, raising=False)
+    monkeypatch.setattr(indexer, "_is_paused", lambda: False)
+
+    async def noop(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(tools, "_log_usage", noop)
+    async with sessionmaker() as session:
+        for table in ("note_links", "note_embeddings", "notes_metadata"):
+            await session.execute(text(f"DELETE FROM {table}"))
+        await session.commit()
+
+    async def write(files: dict[str, str]):
+        for path, body in files.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(body, encoding="utf-8")
+        await indexer.index_vault()
+        return root
+
+    return write
+
+
+async def test_a_title_with_a_spaced_hyphen_is_found(indexed):
+    """PostgreSQL reads `- Nocturne` as "without nocturne", which would hide the very note named."""
+    await indexed({"Zanzibar - Nocturne.md": "x\n", "Other.md": "zanzibar alone\n"})
+    out = str(await tools.search_notes_impl("Zanzibar - Nocturne"))
+    assert "`Zanzibar - Nocturne.md`" in out.splitlines()[2] and "match: all" in out.splitlines()[2]
+    assert "Other.md" in str(await tools.search_notes_impl("zanzibar -nocturne"))

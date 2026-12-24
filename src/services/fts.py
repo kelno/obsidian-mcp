@@ -388,6 +388,21 @@ def excerpt_of(content: str) -> str:
 # --------------------------------------------------------------------------
 
 
+#: A quoted phrase, kept as it is, or a hyphen standing alone between spaces.
+_QUOTED_OR_LONE_HYPHEN_RE = re.compile(r'"[^"]*"|(?<!\S)-+(?!\S)')
+
+
+def websearch_text(query: str) -> str:
+    """The caller's query as every ``websearch_to_tsquery`` call takes it.
+
+    A hyphen standing alone is punctuation (``Artist - Song``), but PostgreSQL
+    reads it as "without the next word", which hides the note whose very title
+    was asked for. Only a hyphen attached to its word excludes, as the tool
+    description says.
+    """
+    return _QUOTED_OR_LONE_HYPHEN_RE.sub(lambda m: m[0] if m[0][0] == '"' else " ", query)
+
+
 def combined_tsquery(query: str):
     """Return a SQLAlchemy expression OR-ing ``websearch_to_tsquery`` over every
     configured FTS config.
@@ -397,7 +412,7 @@ def combined_tsquery(query: str):
     both the ``ts_rank_cd`` rank and the ``@@`` match so ranking and matching
     stay consistent.
     """
-    parts = [func.websearch_to_tsquery(cfg, query) for cfg in settings.fts_configs]
+    parts = [func.websearch_to_tsquery(cfg, websearch_text(query)) for cfg in settings.fts_configs]
     return reduce(lambda a, b: a.op("||")(b), parts)
 
 
@@ -416,8 +431,8 @@ def rank_expression(vector_column, tsquery):
 def tsquery_text_sql() -> str:
     """One row per configured config: the text form of its websearch parse.
 
-    No table access; the only caller-derived input is the same ``:q`` bind the
-    conjunctive statement uses. Rows come back in config order.
+    No table access; the only caller-derived input is the ``:q`` bind, which
+    takes the conjunctive statement's text (:func:`websearch_text`). Rows come back in config order.
     """
     selects = [
         f"SELECT {i} AS ord, CAST(websearch_to_tsquery(CAST(:fts_cfg_{i} AS regconfig), :q) AS text) AS parsed"
@@ -598,7 +613,7 @@ def fallback_tsquery(plan: FallbackPlan, query: str):
     parts = []
     for i, (cfg, form) in enumerate(zip(settings.fts_configs, plan.forms)):
         if form is None:
-            parts.append(func.websearch_to_tsquery(cfg, query))
+            parts.append(func.websearch_to_tsquery(cfg, websearch_text(query)))
         else:
             parts.append(cast(bindparam(f"fallback_{i}", value=form), TSQUERY))
     return reduce(lambda a, b: a.op("||")(b), parts)

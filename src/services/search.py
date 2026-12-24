@@ -61,6 +61,7 @@ from src.services.fts import (
     matched_terms_units,
     rank_expression,
     tsquery_text_sql,
+    websearch_text,
 )
 
 #: How the tool renders PostgreSQL's highlight sentinels.
@@ -116,7 +117,7 @@ async def _parsed_texts(session, query: str) -> list[str | None]:
     """The text form of each config's websearch parse, in config order. No
     table access; padded with None if the driver returns fewer rows."""
     cfg_params = {f"fts_cfg_{i}": cfg for i, cfg in enumerate(settings.fts_configs)}
-    rows = (await session.execute(text(tsquery_text_sql()), {"q": query, **cfg_params})).all()
+    rows = (await session.execute(text(tsquery_text_sql()), {"q": websearch_text(query), **cfg_params})).all()
     parsed: list[str | None] = [None] * len(settings.fts_configs)
     for row in rows:
         try:

@@ -120,6 +120,12 @@ listener rolls the probe back before the connection is handed out, and
 nothing that runs on a connection before a session's first statement may
 leave a transaction open (`test_a_new_strict_mode_connection_opens_no_transaction`).
 
+**A hyphen standing alone is punctuation (fork, D-125).** Every query goes
+through `fts.websearch_text` first, `ledger_search`'s included: PostgreSQL
+reads `Artist - Song` as "without song", so a search for a note's exact title
+answered that it does not exist. `-draft`, attached to its word, still
+excludes, and a quoted phrase is left as it is.
+
 `matched_terms` is per config: for each config whose parse is a plain
 conjunction of ≤ 32 units, the count of its positive units present in the
 vector over that count; the row renders the pair with the greatest ratio

@@ -490,3 +490,19 @@ async def test_validate_fts_configs_raises_on_unknown(monkeypatch):
     msg = str(exc.value)
     assert "klingon" in msg  # the offending config is named
     assert "english" not in msg.split("Available:")[0]  # not flagged as missing
+
+
+# ── websearch_text ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("query, words", [
+    ("Artist - Song", ["Artist", "Song"]),
+    ("- item", ["item"]),
+    ("2026-11-12 -- Call", ["2026-11-12", "Call"]),
+    ("budget -draft", ["budget", "-draft"]),
+    ('"Artist - Song" - live', ['"Artist', "-", 'Song"', "live"]),
+])
+def test_only_a_hyphen_attached_to_its_word_excludes(query, words):
+    from src.services.fts import websearch_text
+
+    assert websearch_text(query).split() == words

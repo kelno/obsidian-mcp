@@ -51,6 +51,7 @@ from src.models.db import (
 )
 from src.services import timing
 from src.services.fork_tasks import area_lookup, ops as task_ops, query as task_query
+from src.services.fts import websearch_text
 from src.services.ledger_tasks import CASE_REFS_SHOWN, case_when
 
 # ── Limits ───────────────────────────────────────────────────────────────────
@@ -917,7 +918,8 @@ def tsquery_for(query: str, *, any_word: bool = False):
     if any_word:
         words = dict.fromkeys(re.findall(r"\w{3,}", query.lower()))
         query = " or ".join(words) if words else query
-    parts = [func.websearch_to_tsquery(literal(cfg).cast(text_regconfig()), query) for cfg in settings.fts_configs]
+    parts = [func.websearch_to_tsquery(literal(cfg).cast(text_regconfig()), websearch_text(query))
+             for cfg in settings.fts_configs]
     return reduce(lambda a, b: a.op("||")(b), parts)
 
 
