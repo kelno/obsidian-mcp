@@ -764,6 +764,29 @@ async def test_import_writes_the_fetched_body(
     assert (vault / "Attachments" / "a.png").read_bytes() == PNG
 
 
+@pytest.mark.parametrize(("path", "content_type", "warned"), [
+    ("Attachments/invoice.pdf", "text/html; charset=utf-8", True),
+    ("Attachments/page.html", "text/html", False),
+    ("Attachments/invoice.pdf", "application/octet-stream", False),
+])
+async def test_import_says_when_a_web_page_came_instead_of_the_file(
+    vault, readwrite, publish_gate, monkeypatch, path, content_type, warned
+):
+    from contextlib import asynccontextmanager
+
+    async def body():
+        yield b"<!doctype html><p>Please sign in"
+
+    @asynccontextmanager
+    async def fake_fetch(url, **kwargs):
+        yield transfer.FetchResult(chunks=body(), final_url=url, content_type=content_type)
+
+    monkeypatch.setattr(transfer, "fetch_url_guarded", fake_fetch)
+    result = await tools.import_from_url_impl("https://example.com/invoice", path)
+    assert "Imported" in result
+    assert ("sent a web page" in result) is warned
+
+
 async def test_import_publishes_through_the_locked_identity_gate(
     vault, readwrite, canned_fetch, publish_gate
 ):

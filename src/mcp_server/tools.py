@@ -9408,6 +9408,7 @@ async def import_from_url_impl(url: str, path: str, overwrite: bool = False) -> 
                 before_publish=gate,
             )
             final_url = fetched.final_url
+            served = page_text.media_type(fetched.content_type)
     except transfer.SSRFError as e:
         return _body_refusal(f"Refused to fetch that URL: {e}", "fetch_refused")
     except transfer.TooLarge as e:
@@ -9468,6 +9469,18 @@ async def import_from_url_impl(url: str, path: str, overwrite: bool = False) -> 
         f"sha256: {written['sha256']}\n"
         f"mime: {written['mime']}\n"
         f"source: {final_url}"
+        f"{_web_page_note(served, written['mime'])}"
+    )
+
+
+def _web_page_note(served: str | None, mime: str) -> str:
+    """Said when a web page was imported under another kind of file's name: a link that expired or needs a login
+    answers with a page, and `mime` comes from the name, so the page would pass for the file."""
+    if served not in page_text.HTML_TYPES or mime in page_text.HTML_TYPES:
+        return ""
+    return (
+        f"\n\nWARNING: the server sent a web page ({served}), not the file this path names. The link has probably "
+        "expired or needs a login. Check it with `read_file` before using it or telling anyone it is in the vault."
     )
 
 

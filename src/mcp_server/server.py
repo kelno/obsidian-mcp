@@ -1368,7 +1368,8 @@ async def import_from_url(url: str, path: str, overwrite: bool = False) -> str:
 
     The server does the fetching, so nothing passes through your context: a
     20 MB PDF costs one tool call. Returns the path, size, sha256, MIME type
-    and the final URL after any redirects.
+    (from the path's extension) and the final URL after any redirects, with a
+    warning when a web page came instead of the file (an expired link, a login).
 
     **Only genuinely public addresses.** This server sits on a private network
     next to a database and other services, so the fetch is restricted: https
