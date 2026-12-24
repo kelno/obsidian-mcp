@@ -14,8 +14,9 @@ Three output formats, named in the result so the caller knows what it got:
 
 **Main-content trimming.** Most of an HTML page is not its content: menus,
 sidebars, footers, scripts. When the page marks its content with `<main>`,
-`role="main"` (older sites, Sphinx documentation) or `<article>`, only that
-element is kept; otherwise the body is kept minus the
+`role="main"` (older sites, Sphinx documentation) or its one `<article>`, only
+that element is kept; several articles are a listing (a blog's home, a thread),
+whose content is all of them. Otherwise the body is kept minus the
 page-chrome elements (`<nav>`, `<header>`, `<footer>`, `<aside>`). `<header>`
 and `<footer>` are only dropped in the second case: inside an article they
 usually hold its title and byline (Wikipedia's `<h1>` sits in a `<header>`
@@ -53,7 +54,7 @@ _ALWAYS_DROP = (
     "object", "embed", "input", "select", "textarea", "button", "img", "picture", "video", "audio",
     "source", "track", "map", "nav", "aside",
 )
-# Page chrome, dropped only when the page has no `<main>` or `<article>` —
+# Page chrome, dropped only when no one element holds the main content —
 # see the module docstring for why not inside one.
 _PAGE_CHROME = ("header", "footer")
 
@@ -135,7 +136,11 @@ def html_to_markdown(html: str, *, page_url: str, keep_links: bool) -> tuple[str
 
     for tag in soup.find_all(_ALWAYS_DROP):
         tag.decompose()
-    root = soup.find("main") or soup.find(attrs={"role": "main"}) or soup.find("article")
+    root = soup.find("main") or soup.find(attrs={"role": "main"})
+    if root is None:
+        # A comment may be an article inside the post's own: only the outer ones count.
+        articles = [a for a in soup.find_all("article") if a.find_parent("article") is None]
+        root = articles[0] if len(articles) == 1 else None
     if root is None:
         root = soup.body or soup
         for tag in root.find_all(_PAGE_CHROME):
