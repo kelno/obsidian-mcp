@@ -6655,8 +6655,12 @@ def _rewrite_links_in_text(
         named = resolve_target(target, source_path, pre_move_index)
         if named is None:
             return None
-        if named != from_id and resolve_target(target, output_path, post_move_index) == named:
-            return None
+        if named != from_id:
+            # A tie the move makes would leave to Obsidian's load order which note opens; one there before stays.
+            after = resolve_target(target, output_path, post_move_index, settle_ties=False)
+            tied_before = resolve_target(target, source_path, pre_move_index, settle_ties=False) is None
+            if after == named or (tied_before and resolve_target(target, output_path, post_move_index) == named):
+                return None
         return path_after.get(named)
 
     to_stem = PurePosixPath(to_rel).stem
@@ -6738,7 +6742,9 @@ def _rewrite_links_in_text(
             continue
         has_md = target.lower().endswith(".md")
         new_target = to_stem
-        if "/" in target or has_md or resolve_target(to_stem, output_path, post_move_index) != from_id or (
+        if "/" in target or has_md or resolve_target(
+            to_stem, output_path, post_move_index, settle_ties=False
+        ) != from_id or (
             new_path != to_rel
         ):
             new_target = new_path.removesuffix(".md") + (".md" if has_md else "")
@@ -6769,7 +6775,9 @@ def _rewrite_links_in_text(
         # Resolved from where the source is now, written relative to where it
         # will be: these differ for the moved note's own links.
         relative = posixpath.relpath(new_path, PurePosixPath(output_path).parent.as_posix())
-        if resolve_target(relative, output_path, post_move_index) != post_move_index["paths"][new_path]:
+        if resolve_target(
+            relative, output_path, post_move_index, settle_ties=False
+        ) != post_move_index["paths"][new_path]:
             # `Archive/Plan.md` names the one at the vault's root first.
             relative = f"./{relative}"
         rewrites.append((link.start, link.end, f"[{text}]({_href(relative)}{anchor})"))

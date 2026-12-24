@@ -1404,7 +1404,7 @@ counted as rewritten (adversarial review).
 
 `links.resolve_target` is the one rule, for the index, `get_backlinks` and the rewriter, and it follows Obsidian's own `getLinkpathDest` (read in 1.16.2):
 
-- **Several notes of one name:** the note at exactly that path from the vault's root wins, for a bare name too; then those whose path starts with the source's folder, subfolders included, the shortest path first; then the others, the shortest path first.
+- **Several notes of one name:** the note at exactly that path from the vault's root wins, for a bare name too; then those whose path starts with the source's folder, subfolders included, the shortest path first; then the others, the shortest path first. Two paths of one length are settled by the alphabet in the index, and by nothing in Obsidian, so a rewriting move writes the full path there.
 - **A target with a folder names only a note whose path ends with it** (`[[Work/Log]]` → `Areas/Work/Log.md`). It never falls back to a note that only shares the file name: a link to a note that is gone would be shown as a backlink of its namesake, and a move of the namesake would repoint it. `./` and `../` name exactly one place. Obsidian is looser in both cases (`[[X/Log]]` opens `BX/Log.md`, and a relative path naming nothing is tried again from elsewhere); here such a link stays dangling, the safe side for a move.
 - **A URL names no note**, even one ending in `.md` (`links.is_web_href`).
 - **Letter case and Unicode composition don't count**, unless two paths differ by nothing else.

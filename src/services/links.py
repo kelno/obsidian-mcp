@@ -881,6 +881,8 @@ def resolve_target(
     target: str,
     source_path: str,
     vault_index: dict,
+    *,
+    settle_ties: bool = True,
 ) -> int | None:
     """Resolve a raw link target to a `notes_metadata.id`.
 
@@ -895,8 +897,10 @@ def resolve_target(
          `Areas/Work/Log.md`), never one that only shares its file name: a
          link to a note that is gone must stay dangling, or `move_note` would
          repoint it at a namesake. Those whose path starts with the source's
-         folder come first, subfolders included, then the shortest path (a
-         tie goes to the alphabet, where Obsidian's order is arbitrary).
+         folder come first, subfolders included, then the shortest path.
+         Between two of the same length Obsidian's order is arbitrary: the
+         alphabet settles it here, or nothing with `settle_ties=False`, for a
+         caller about to write a link that has to name one note.
       4. Nothing: None (dangling).
 
     Letter case and Unicode composition don't count, except between paths
@@ -925,7 +929,10 @@ def resolve_target(
     if not candidates:
         return None
     near = _fold(src_dir)
-    return min(candidates, key=lambda c: (not c[0].startswith(near), len(c[0]), c[1]))[2]
+    ranked = sorted((not path.startswith(near), len(path), written, note_id) for path, written, note_id in candidates)
+    if not settle_ties and len(ranked) > 1 and ranked[0][:2] == ranked[1][:2]:
+        return None
+    return ranked[0][3]
 
 
 def _note_at(path_no_ext: str, vault_index: dict) -> int | None:

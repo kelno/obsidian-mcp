@@ -297,3 +297,14 @@ async def test_a_namesake_link_with_its_extension_keeps_its_note_too(vault):
     vault["S.md"] = "see [[Log.md]]\n"
     await vault.move("Trip.md", "A/Log.md")
     assert vault["S.md"] == "see [[Projects/Log.md]]\n"
+
+
+async def test_a_bare_name_obsidian_would_have_to_choose_between_two_notes_is_not_left_to_chance(vault):
+    """Of two paths of one length, Obsidian opens whichever it loaded first."""
+    vault["B/log2.md"] = vault["New.md"] = vault["A/Log.md"] = vault["B/New2.md"] = "x\n"
+    vault["Src/s.md"] = "[[New]]\n"
+    vault["Src/t.md"] = "[[Log]]\n"
+    await vault.move("New.md", "A/log2.md")
+    assert vault["Src/s.md"] == "[[A/log2]]\n"
+    await vault.move("B/New2.md", "B/Log.md")
+    assert vault["Src/t.md"] == "[[A/Log]]\n"
