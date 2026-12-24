@@ -12421,8 +12421,9 @@ async def ledger_search_impl(
 
                 async def by_words_query(any_word: bool):
                     started = time.perf_counter()
+                    asked = await _ledger.telling_words(session, query) if any_word else query
                     rows = (await session.execute(_ledger.words_hits(
-                        _ledger_summary_columns(), clauses, _ledger.tsquery_for(query, any_word=any_word), limit + 1,
+                        _ledger_summary_columns(), clauses, _ledger.tsquery_for(asked, any_word=any_word), limit + 1,
                     ))).all()
                     timing.add_ms("words_ms", time.perf_counter() - started)
                     return rows

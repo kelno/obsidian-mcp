@@ -27,7 +27,7 @@ from datetime import date, datetime, time, timezone
 from functools import reduce
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Text, and_, case, delete, func, insert, literal, or_, select, text, union_all, update
+from sqlalchemy import ARRAY, Text, and_, case, cast, delete, func, insert, literal, or_, select, text, union_all, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -866,27 +866,24 @@ def words_hits(columns, clauses, tsquery, limit: int):
     (none, once the sweep has passed) get their words computed on the spot.
     `columns` must include `LedgerEntry.id`, the tie-break.
 
-    The computed half is gated on an uncorrelated EXISTS: PostgreSQL pushes
-    `doc @@ tsquery`, which reads only the entry, down to the entry scan,
-    below the join that drops the entries with stored words, so without the
-    gate it computed every entry's words on every call (about 6 s for 694
-    entries on the deployment). The EXISTS runs once, as an InitPlan, and
-    when it is false the computed half's scan never runs.
+    `OFFSET 0` keeps PostgreSQL from testing `doc @@ tsquery` before the join
+    that drops the entries with stored words. Without it, one entry lacking
+    them had every entry's words computed on every search.
     """
     stored = (
         select(*columns, func.ts_rank_cd(LedgerEntryWords.words, tsquery).label("rank"))
         .join(LedgerEntryWords, _current_words())
         .where(*clauses, LedgerEntryWords.words.op("@@")(tsquery))
     )
-    doc = search_document()
-    missing = (
-        select(literal(1)).select_from(LedgerEntry).outerjoin(LedgerEntryWords, _current_words())
-        .where(*clauses, LedgerEntryWords.entry_id.is_(None)).correlate(None).exists()
+    lacking = (
+        select(*columns, search_document().label("doc"))
+        .outerjoin(LedgerEntryWords, _current_words())
+        .where(*clauses, LedgerEntryWords.entry_id.is_(None))
+        .offset(0).subquery()
     )
     computed = (
-        select(*columns, func.ts_rank_cd(doc, tsquery).label("rank"))
-        .outerjoin(LedgerEntryWords, _current_words())
-        .where(missing, *clauses, LedgerEntryWords.entry_id.is_(None), doc.op("@@")(tsquery))
+        select(*(c for c in lacking.c if c.key != "doc"), func.ts_rank_cd(lacking.c.doc, tsquery).label("rank"))
+        .where(lacking.c.doc.op("@@")(tsquery))
     )
     hits = union_all(stored, computed).subquery()
     return select(hits).order_by(hits.c.rank.desc(), hits.c.id).limit(limit)
@@ -912,12 +909,32 @@ def text_regconfig():
     return REGCONFIG()
 
 
+async def telling_words(session: AsyncSession, query: str) -> str:
+    """`query` without the words any configured FTS config calls a stop word ("the", "from"), for `any_word`.
+
+    Each config drops only its own language's, so with several of them "the"
+    still matched nearly every entry, and each match has to be ranked. The
+    query as it is when nothing else is left.
+    """
+    words = _any_words(query)
+    if not words:
+        return query
+    word = func.unnest(cast(words, ARRAY(Text))).column_valued("word")
+    told = [func.length(func.to_tsvector(literal(cfg).cast(text_regconfig()), word)) > 0
+            for cfg in settings.fts_configs]
+    kept = set((await session.execute(select(word).where(*told))).scalars())
+    return " ".join(w for w in words if w in kept) or query
+
+
+def _any_words(query: str) -> list[str]:
+    return list(dict.fromkeys(re.findall(r"\w{3,}", query.replace("/", " ").lower())))
+
+
 def tsquery_for(query: str, *, any_word: bool = False):
     """The query as a tsquery under every configured FTS config (OR-ed), read as `search_document` is."""
     query = query.replace("/", " ")
     if any_word:
-        words = dict.fromkeys(re.findall(r"\w{3,}", query.lower()))
-        query = " or ".join(words) if words else query
+        query = " or ".join(_any_words(query)) or query
     parts = [func.websearch_to_tsquery(literal(cfg).cast(text_regconfig()), websearch_text(query))
              for cfg in settings.fts_configs]
     return reduce(lambda a, b: a.op("||")(b), parts)
@@ -1228,7 +1245,7 @@ async def similar_entries(session: AsyncSession, uid: int | None, entry: LedgerE
         (LedgerEntry.id, LedgerEntry.ref, LedgerEntry.kind, LedgerEntry.status, LedgerEntry.title,
          LedgerEntry.area_tag, LedgerEntry.outcome),
         (_owner(LedgerEntry, uid), LedgerEntry.id != entry.id, LedgerEntry.status.in_(ACTIVE_STATUSES)),
-        tsquery_for(entry.title, any_word=True), SIMILAR_MAX,
+        tsquery_for(await telling_words(session, entry.title), any_word=True), SIMILAR_MAX,
     ))).all()
     topics = await entry_topics(session, [r.id for r in rows]) if rows else {}
     out = []

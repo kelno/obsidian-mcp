@@ -21,6 +21,7 @@ Skipped unless `PGVECTOR_TEST_ADMIN_URL` is set — see `_harness.py`.
 """
 import asyncio
 import json
+import re
 from datetime import date, datetime, timezone
 
 import pytest
@@ -2041,25 +2042,52 @@ async def test_stored_and_computed_words_rank_alike(sessionmaker, ctx):
     assert len(stored) == 2 and stored == computed
 
 
-async def test_words_are_computed_on_the_spot_only_when_an_entry_lacks_stored_ones(sessionmaker, ctx):
-    # PostgreSQL pushes the computed half's `doc @@ query` down to the entry
-    # scan, below the join that drops entries with stored words: without the
-    # EXISTS gate it computed every entry's words on every search and add.
+async def test_words_are_computed_on_the_spot_only_for_the_entries_lacking_stored_ones(sessionmaker, ctx):
+    # PostgreSQL would otherwise test `doc @@ query` on every entry before dropping those with stored words,
+    # and so compute every entry's words on every search and add.
     for title in ("Heron by the lake", "Pelican on the shore", "Heron again"):
         await add_quirk(title)
 
     async def plan() -> str:
         async with sessionmaker() as session:
             return await _harness.explain(session, ledger.words_hits(
-                (LedgerEntry.id, LedgerEntry.ref), (), ledger.tsquery_for("heron"), 10), "ANALYZE, COSTS OFF")
+                (LedgerEntry.id, LedgerEntry.ref), (), ledger.tsquery_for("heron"), 10), "ANALYZE, VERBOSE, COSTS OFF")
+
+    def computed(text_: str) -> list[int]:
+        """How many rows each plan node computing words handed on."""
+        lines = text_.splitlines()
+        return [int(re.search(r"rows=(\d+)", lines[i - 1])[1]) for i, line in enumerate(lines)
+                if "to_tsvector" in line and line.strip().startswith("Output:") and "rows=" in lines[i - 1]
+                and "Subquery Scan" not in lines[i - 1]]
 
     stored = await plan()
-    # The gate (an InitPlan) is false, so the computed half's scan never runs.
-    assert "One-Time Filter" in stored and "(never executed)" in stored, stored
+    assert not re.search(r"Filter:.*to_tsvector", stored), stored
+    assert computed(stored) and set(computed(stored)) == {0}, stored
     await _set_words(sessionmaker, "DELETE FROM ledger_entry_words WHERE entry_id = "
                                    "(SELECT min(id) FROM ledger_entries)")
     one_missing = await plan()
-    assert "(never executed)" not in one_missing.split("One-Time Filter", 1)[1].split("InitPlan", 1)[0], one_missing
+    assert not re.search(r"Filter:.*to_tsvector", one_missing), one_missing
+    assert set(computed(one_missing)) == {1}, one_missing
+
+
+async def test_common_words_alone_make_no_entry_similar(ctx, monkeypatch):
+    # Each config drops only its own language's stop words, so "the" matched every English entry through French.
+    monkeypatch.setattr(settings, "fts_configs", ["simple", "french", "english"])
+    await add_quirk("The lamp from the hall", body="It was there with the others.")
+    heron = await add_quirk("Heron", body="Seen once.")
+    added = await add_quirk("The heron from the lake")
+    assert [s["ref"] for s in added.similar] == [heron.ref]
+    added = await add_quirk("The pelican from the lagoon")
+    assert added.similar is None
+    found = await tools.ledger_search_impl(query="the zeppelin from the heron", mode="words")
+    assert heron.ref in [e.ref for e in found.by_words] and "Q1" not in [e.ref for e in found.by_words]
+
+
+async def test_a_title_of_common_words_only_still_finds_its_like(ctx, monkeypatch):
+    monkeypatch.setattr(settings, "fts_configs", ["simple", "french", "english"])
+    old = await add_quirk("What is this about")
+    added = await add_quirk("What about this")
+    assert [s["ref"] for s in added.similar] == [old.ref]
 
 
 async def test_an_older_revision_never_overwrites_newer_stored_words(sessionmaker, ctx):
