@@ -2161,3 +2161,16 @@ async def test_every_word_of_a_long_title_counts_towards_similar_entries(ctx):
     long = "When the agent asks for the page with the old link and the user is away, a Syncthing conflict stays"
     added = await add_quirk(long)
     assert [s["ref"] for s in added.similar or ()] == [old.ref], added.notes
+
+
+async def test_cited_by_quotes_the_citing_line_below_a_unicode_line_separator(sessionmaker, ctx):
+    q = await add_quirk("Alpha")
+    text_ = f"Pasted text\nAnother line\nThe citing line [{q.ref}]\n"
+    (ctx / "n.md").write_text(text_, encoding="utf-8")
+    async with sessionmaker() as session:
+        await session.execute(text(
+            "INSERT INTO notes_metadata (user_id, file_path, title, tags, frontmatter, content_hash, content_tsvector) "
+            "VALUES (NULL, 'n.md', 'n', '{}', '{}', 'h', to_tsvector('simple', :c))"), {"c": text_})
+        await session.commit()
+    changed = await tools.ledger_update_impl(ref=q.ref, expected_revision=1, reason="r", title="Alpha two")
+    assert changed.cited_by["notes"] == [{"ref": "n.md:3", "text": f"The citing line [{q.ref}]"}]

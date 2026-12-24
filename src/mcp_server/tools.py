@@ -12764,7 +12764,7 @@ async def _ledger_dependants(uid, entry, notes: list[str], include_private: bool
                 text_ = data.decode("utf-8")
             except (FileNotFoundError, ValueError, OSError, UnicodeDecodeError):
                 continue  # gone or unreadable since the index saw it: nothing to check there
-            text_lines = text_.splitlines()
+            text_lines = text_.split("\n")  # as `lines_citing` numbers them
             lines = [n for n in _ledger_citations.lines_citing(text_, ref) if f"{path}:{n}" not in task_lines]
             if not lines:
                 continue
