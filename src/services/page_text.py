@@ -30,6 +30,7 @@ final URL so an agent can pass one straight back to `fetch_page`.
 
 from __future__ import annotations
 
+import codecs
 import re
 from dataclasses import dataclass
 from urllib.parse import urldefrag, urljoin, urlsplit
@@ -99,6 +100,22 @@ def _declared_charset(content_type: str | None) -> str | None:
     return None
 
 
+def _codec(label: str | None) -> str | None:
+    """The Python codec for a charset label, None when it knows none.
+
+    ISO-8859-1 is read as windows-1252, as browsers do: text so labelled is really the latter, whose € and curly
+    quotes sit where ISO-8859-1 has invisible control characters.
+    """
+    if not label:
+        return None
+    try:
+        name = codecs.lookup(label).name
+        b"\0\0\0\0".decode(name, errors="replace")  # `hex` is a codec too, but no charset
+    except (LookupError, UnicodeError):
+        return None
+    return "cp1252" if name == "iso8859-1" else name
+
+
 def decode(body: bytes, content_type: str | None) -> tuple[str, bool]:
     """Decode a body: the declared charset if any, else what the bytes say.
 
@@ -109,15 +126,16 @@ def decode(body: bytes, content_type: str | None) -> tuple[str, bool]:
     `UnicodeDammit` reads a `<meta charset>` (HTML) or guesses. Returns the
     text and whether any bytes had to be replaced.
     """
-    declared = _declared_charset(content_type)
+    declared = _codec(_declared_charset(content_type))
+    if declared is None:
+        dammit = UnicodeDammit(body, is_html=media_type(content_type) in HTML_TYPES)
+        # Decoded here rather than by the detector for the one label it reads as is.
+        declared = "cp1252" if _codec(dammit.original_encoding) == "cp1252" else None
     if declared:
         try:
             return body.decode(declared), False
         except UnicodeDecodeError:
             return body.decode(declared, errors="replace"), True
-        except LookupError:
-            pass  # a charset Python does not know: detect instead, below
-    dammit = UnicodeDammit(body, is_html=media_type(content_type) in HTML_TYPES)
     if dammit.unicode_markup is None:
         # Nothing decoded cleanly, not even with replacement. UTF-8 with
         # replacement still returns everything, and says so.

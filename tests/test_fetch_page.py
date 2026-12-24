@@ -88,6 +88,14 @@ def test_a_listing_keeps_every_article_and_a_post_with_comments_only_itself():
     assert _md(post).content == "# Post\n\nA comment"
 
 
+def test_text_labelled_latin1_keeps_its_euro_sign_and_curly_quotes():
+    price = "12,50 € – l’envoi"
+    body = price.encode("cp1252")
+    assert page_text.decode(body, "text/plain; charset=iso-8859-1") == (price, False)
+    page = b'<html><head><meta charset="iso-8859-1"></head><body>' + body + b"</body></html>"
+    assert price in page_text.decode(page, "text/html")[0]
+
+
 def test_an_aria_main_role_counts_as_main():
     html = b'<body><div class="menu">Menu</div><div role="main"><p>Docs body</p></div></body>'
     assert _md(html).content == "Docs body"
@@ -144,8 +152,9 @@ def test_undecodable_bytes_are_replaced_in_the_declared_charset_and_reported():
     assert text == "café ��" and lossy
 
 
-def test_an_unknown_declared_charset_falls_back_to_detection():
-    assert page_text.decode("café".encode(), "text/plain; charset=x-no-such-charset") == ("café", False)
+@pytest.mark.parametrize("label", ["x-no-such-charset", "hex"])
+def test_an_unknown_declared_charset_falls_back_to_detection(label):
+    assert page_text.decode("café".encode(), f"text/plain; charset={label}") == ("café", False)
 
 
 @pytest.mark.parametrize(
