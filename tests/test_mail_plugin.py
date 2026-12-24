@@ -509,6 +509,13 @@ async def test_a_replaced_draft_keeps_the_recipients_subject_and_thread_not_give
     assert draft.text.strip() == "Thanks." and draft.references and draft.in_reply_to == reply.in_reply_to
     third = await call("save_mail_draft")(replaces=second.draft, to=["d@example.com"], cc=[], text="Thanks.")
     assert third.to == ["d@example.com"] and third.cc is None and third.bcc == ["c@example.com"]
+    again = await call("save_mail_draft")(replaces=third.draft, reply_to=await _id_of("Holiday photos"),
+                                          subject="My own subject", text="Thanks!")
+    assert (again.to, again.in_reply_to) == (third.to, reply.in_reply_to)
+    again = await call("save_mail_draft")(replaces=again.draft, reply_to=await _id_of("Holiday photos"), text="Ta.")
+    assert (again.to, again.subject) == (third.to, "My own subject")
+    emptied = await call("save_mail_draft")(replaces=again.draft, to=[], text="Ta.")
+    assert emptied.to is None and emptied.bcc == ["c@example.com"]
 
 
 async def test_a_draft_with_attachments_is_never_replaced(inbox):

@@ -721,18 +721,18 @@ async def save_mail_draft_impl(text: str, to: list[str] | None = None, subject: 
             # Read before saving, so a draft that is gone or can't be replaced is refused with nothing written.
             old = _replaceable(session, drafts, old_id) if old_id is not None else None
             parent = _read_email(session, parent_id).head if parent_id is not None else None
-            # What the call leaves out comes from the email answered, else stays as the replaced draft had it: the
-            # owner may have added a recipient there, and a reply rewritten without its thread would start a new one.
+            # What the call leaves out stays as the replaced draft had it, since the owner may have changed it there,
+            # else comes from the email answered. The thread is the answered email's when one is named.
+            recipients, title, thread = [], "", ("", "")
             if parent is not None:
                 recipients, title = _reply_recipients(acct, parent), message.reply_subject(parent.subject)
                 thread = parent.message_id, message.references_for(parent)
-            elif old is not None:
-                recipients, title, thread = old.to, old.subject, (old.in_reply_to, old.references)
-            else:
-                recipients, title, thread = [], "", ("", "")
+            if old is not None:
+                recipients, title = old.to or recipients, old.subject or title
+                thread = thread if parent is not None else (old.in_reply_to, old.references)
             draft = message.Draft(
                 sender=_sender_for(acct, parent or (dataclasses.replace(old, to=[], cc=[]) if old else None)),
-                to=given_to or _readable(recipients),
+                to=given_to if given_to or (old is not None and to is not None) else _readable(recipients),
                 cc=given_cc if cc is not None or old is None else _readable(old.cc),
                 bcc=given_bcc if bcc is not None or old is None else _readable(old.bcc),
                 subject=subject.strip() if subject and subject.strip() else title,
