@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import FormData
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import and_, case, func, not_, select
 from sqlalchemy import null as sa_null
@@ -623,8 +624,19 @@ async def oauth_protected_resource_mcp():
 # --- Dynamic Client Registration ---
 
 
+async def _text_form(request: Request) -> FormData:
+    """The form's text fields, without any the database can't be asked about: a file part, or text holding a NUL.
+
+    Such a field reads as missing, which every caller already refuses.
+    """
+    form = FormData(await request.form())
+    return FormData([(k, v) for k, v in form.multi_items() if isinstance(v, str) and "\x00" not in v])
+
+
 def _utf8_encodable(value: str) -> bool:
-    """True when `value` encodes as UTF-8 strictly (no lone surrogates)."""
+    """True when `value` is text PostgreSQL can hold: strict UTF-8 (no lone surrogates) and no NUL."""
+    if "\x00" in value:
+        return False
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
@@ -743,7 +755,10 @@ async def register_client(request: Request):
     token_endpoint_auth_method = body.get(
         "token_endpoint_auth_method", "client_secret_post"
     )
-    if token_endpoint_auth_method not in TOKEN_ENDPOINT_AUTH_METHODS:
+    if (
+        not isinstance(token_endpoint_auth_method, str)
+        or token_endpoint_auth_method not in TOKEN_ENDPOINT_AUTH_METHODS
+    ):
         _registration_refused(request, "unsupported_auth_method")
         return JSONResponse(
             {
@@ -1770,7 +1785,7 @@ async def token_endpoint(request: Request):
     # A body that does not parse is classified without a re-read (#357).
     oauth_resource.set_fixed(request, oauth_resource.UNCLASSIFIED_MALFORMED)
     try:
-        form = await request.form()
+        form = await _text_form(request)
     except Exception:
         oauth_resource.finish(request)
         raise
@@ -2888,7 +2903,7 @@ async def _handle_refresh(form, request=None):
 @router.post("/revoke")
 @limiter.limit("20/minute")
 async def revoke_token(request: Request):
-    form = await request.form()
+    form = await _text_form(request)
     token = form.get("token")
     client_id = form.get("client_id")
 

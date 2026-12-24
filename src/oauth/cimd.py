@@ -753,8 +753,9 @@ def _usable_key(key: dict) -> dict | None:
         not isinstance(kid, str)
         or not 1 <= len(kid) <= MAX_KID_CHARS
         or any(ord(c) < 0x20 or ord(c) == 0x7F for c in kid)
+        or _not_utf8(kid)
     ):
-        # A kid the snapshot could not store (JSONB holds no NUL) or match
+        # A kid the snapshot could not store (JSONB holds no NUL and no lone surrogate) or match
         # byte-exactly is treated as a key that does not import.
         return None
 
