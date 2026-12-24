@@ -13166,13 +13166,16 @@ def plugin_tool_impls(loaded: tuple | None = None) -> list[tuple[_plugins.Plugin
 from dataclasses import asdict as _asdict  # noqa: E402
 
 from src.mcp_server.index_status_result import (  # noqa: E402
+    CallTimes as _ISCallTimes,
     Health as _ISHealth,
     IndexStatusResult,
     LedgerCounts as _ISLedgerCounts,
     NoteCounts as _ISNoteCounts,
     Progress as _ISProgress,
+    ToolCallTime as _ISToolCallTime,
 )
 from src.services import indexer_health as _indexer_health  # noqa: E402
+from src.services import usage_stats as _usage_stats  # noqa: E402
 
 
 def _index_status_refusal(message: str) -> IndexStatusResult:
@@ -13265,6 +13268,7 @@ async def index_status_impl(folder: str | None = None) -> IndexStatusResult:
                    if private_folders.enabled() and not prefix else None)
         ledger_ = await _index_status.ledger_counts(session, uid)
         activity = await _index_status.embed_activity(session, uid)
+        times = await _usage_stats.call_times(session, uid)
         await session.rollback()
 
     progress = _ISProgress(
@@ -13295,7 +13299,13 @@ async def index_status_impl(folder: str | None = None) -> IndexStatusResult:
         folder=prefix + "/" if prefix else None,
         folder_counts=_ISNoteCounts(**_asdict(under)) if under is not None else None,
         private_folders=_ISNoteCounts(**_asdict(private)) if private is not None else None,
-        ledger=ledger_counts, progress=progress, health=health, notes=notes or None,
+        ledger=ledger_counts, progress=progress, health=health,
+        call_times=_ISCallTimes(
+            start=times.start.astimezone(timezone.utc).isoformat(timespec="seconds"),
+            end=times.end.astimezone(timezone.utc).isoformat(timespec="seconds"),
+            tools=[_ISToolCallTime(**_asdict(t)) for t in times.tools],
+        ),
+        notes=notes or None,
         checked_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
     )
 

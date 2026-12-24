@@ -5059,7 +5059,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
    },
-   "description": "How far indexing and embedding have got (notes embedded, pending, time left).\n\n    Read-only. Call it when the owner asks whether the index or the\n    embeddings are up to date, how far an embedding run has got, or when\n    search by meaning seems to miss recent changes. It gives counts only,\n    never note paths.\n\n    `summary` says it in a sentence or two, ready to repeat. `vault` gives\n    the notes by state: `embedded`, `pending` (never embedded, or changed\n    since), and the two that will never be embedded, `excluded` (by the\n    server's settings) and `no_text`. `private_folders` gives the same counts\n    for the part of `vault` in private folders, present when the server has\n    private folders and no `folder` is given. `ledger` counts the agent-ledger\n    entries still to embed. `progress` gives the notes embedded in the last\n    hour, `estimated_minutes_left` for all of the vault's pending notes at\n    that rate (there is no estimate per folder), and whether embedding is\n    running now or paused. `health` is the indexer's state, `notes` says what\n    needs attention and when to tell the owner, and `checked_at` is the\n    server's time (UTC) to compare `last_embedded_at` with. A note edited\n    moments ago counts as pending only once the indexer's next scan (every few\n    minutes) has seen the change, but for one note, `find_related(path)` says\n    whether it has been embedded yet.\n    ",
+   "description": "How far indexing and embedding have got, and how long each tool's calls take.\n\n    Read-only. Call it when the owner asks whether the index or the\n    embeddings are up to date, how far an embedding run has got or how fast\n    the tools are, or when search by meaning seems to miss recent changes. It\n    gives counts only, never note paths.\n\n    `summary` says it in a sentence or two, ready to repeat. `vault` gives\n    the notes by state: `embedded`, `pending` (never embedded, or changed\n    since), and the two that will never be embedded, `excluded` (by the\n    server's settings) and `no_text`. `private_folders` gives the same counts\n    for the part of `vault` in private folders, present when the server has\n    private folders and no `folder` is given. `ledger` counts the agent-ledger\n    entries still to embed. `progress` gives the notes embedded in the last\n    hour, `estimated_minutes_left` for all of the vault's pending notes at\n    that rate (there is no estimate per folder), and whether embedding is\n    running now or paused. `health` is the indexer's state, `notes` says what\n    needs attention and when to tell the owner, and `checked_at` is the\n    server's time (UTC) to compare `last_embedded_at` with. A note edited\n    moments ago counts as pending only once the indexer's next scan (every few\n    minutes) has seen the change, but for one note, `find_related(path)` says\n    whether it has been embedded yet.\n\n    `call_times` says how many calls each tool had over the last 7 days and\n    their average time, slowest first. The time is what this server spends on\n    a call, failed and timed-out calls included, not the whole wait. Calls\n    turned away before running (rate limit, quota) aren't counted, but a\n    tool's own refusals are. For `semantic_search`, `hybrid_search` and\n    `ledger_search`, it is mostly the wait for the embedding server.\n    ",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -5083,6 +5083,32 @@
    "name": "index_status",
    "outputSchema": {
     "$defs": {
+     "CallTimes": {
+      "properties": {
+       "from": {
+        "title": "From",
+        "type": "string"
+       },
+       "to": {
+        "title": "To",
+        "type": "string"
+       },
+       "tools": {
+        "items": {
+         "$ref": "#/$defs/ToolCallTime"
+        },
+        "title": "Tools",
+        "type": "array"
+       }
+      },
+      "required": [
+       "from",
+       "to",
+       "tools"
+      ],
+      "title": "CallTimes",
+      "type": "object"
+     },
      "Health": {
       "properties": {
        "embedding_failing": {
@@ -5245,9 +5271,43 @@
       ],
       "title": "Progress",
       "type": "object"
+     },
+     "ToolCallTime": {
+      "properties": {
+       "average_ms": {
+        "title": "Average Ms",
+        "type": "integer"
+       },
+       "calls": {
+        "title": "Calls",
+        "type": "integer"
+       },
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       }
+      },
+      "required": [
+       "tool",
+       "calls",
+       "average_ms"
+      ],
+      "title": "ToolCallTime",
+      "type": "object"
      }
     },
     "properties": {
+     "call_times": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/CallTimes"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
      "checked_at": {
       "anyOf": [
        {

@@ -391,7 +391,8 @@ the wire, so none is cut off by a client's description limit.
   the caller's vault: notes embedded, pending (never embedded or changed
   since), excluded or empty; the same for a folder and for private
   folders; agent-ledger entries still to embed; notes embedded in the
-  last hour and the estimated time left; the indexer's health. Counts
+  last hour and the estimated time left; the indexer's health; each
+  tool's calls over the last 7 days and their average time. Counts
   only, never paths
 - Retrieval changes are measured with `make search-eval` against
   judgments mined from the operator's own usage log (a search followed by

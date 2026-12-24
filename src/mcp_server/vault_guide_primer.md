@@ -205,7 +205,7 @@ Tools that name a note carry a ready-made http(s) link that opens it in the Obsi
 
 ## Index and embedding state (this server)
 
-The server indexes notes on its own, a few minutes behind the disk, and embeds them (for `semantic_search` and `find_related`) after that, which can take hours after many notes change. When the owner asks how far that has got, or search by meaning seems to miss recent changes, call `index_status`, which says how many notes are embedded and pending, the estimated time left, and whether something needs the owner's attention.
+The server indexes notes on its own, a few minutes behind the disk, and embeds them (for `semantic_search` and `find_related`) after that, which can take hours after many notes change. When the owner asks how far that has got, or search by meaning seems to miss recent changes, call `index_status`, which says how many notes are embedded and pending, the estimated time left, and whether something needs the owner's attention. It also says how many calls each tool had over the last 7 days and their average time (`call_times`).
 
 ## Plugin syntax (Dataview, Templater, etc.)
 

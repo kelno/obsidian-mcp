@@ -117,6 +117,9 @@ suppressed tail is unreadable — and the page renders.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
 from sqlalchemy import text
 
 from src.services.indexer_health import run_outcome
@@ -390,6 +393,49 @@ async def tool_aggregates(session, window: str, user_id: int | None) -> list[dic
         }
         for r in rows
     ]
+
+
+#: The window of `call_times`, one of `WINDOWS`.
+CALL_TIMES_WINDOW = "7d"
+
+
+@dataclass(frozen=True)
+class ToolCallTime:
+    tool: str
+    calls: int
+    average_ms: int
+
+
+@dataclass(frozen=True)
+class CallTimes:
+    start: datetime
+    end: datetime
+    tools: list[ToolCallTime]
+
+
+async def call_times(session, user_id: int | None) -> CallTimes:
+    """How many calls each tool ran over the last 7 days and their plain average time, slowest first.
+
+    What an agent gets of the performance page, through `index_status`. A call
+    refused before its body ran is left out, as everywhere here: at about 0 ms
+    it would make a slow tool look fast. A call that ran and failed counts.
+
+    `start` is always the window's, however few the calls, since calls are
+    recorded as they come and nothing prunes `usage_logs`. Pruning it to less
+    than the window would have to move `start`.
+    """
+    params = _base_params(CALL_TIMES_WINDOW, user_id)
+    end = (await session.execute(text("SELECT now()"))).scalar_one()
+    start = end - timedelta(seconds=WINDOWS[CALL_TIMES_WINDOW])
+    rows = (await session.execute(text(f"""
+        SELECT ul.tool AS tool, count(*) AS calls, avg(ul.duration_ms) AS average
+        FROM usage_logs ul
+        WHERE {_WINDOW_CLAUSE}{_scope(user_id)}
+          AND {executed_sql()} AND ul.duration_ms IS NOT NULL
+        GROUP BY ul.tool
+        ORDER BY avg(ul.duration_ms) DESC, ul.tool ASC
+    """), params)).all()
+    return CallTimes(start, end, [ToolCallTime(r.tool, int(r.calls), round(r.average)) for r in rows])
 
 
 async def phase_breakdown(session, window: str, user_id: int | None) -> list[dict]:

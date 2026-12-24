@@ -1,13 +1,14 @@
 """`index_status`'s structured result.
 
 `summary` first, in a sentence an agent can repeat to the owner; then the
-counts behind it, the embedding progress, the indexer's health, and `notes`
-saying what needs attention. Counts only: no note paths.
+counts behind it, the embedding progress, the indexer's health, each
+tool's call count and average time, and `notes` saying what needs attention.
+Counts only: no note paths.
 """
 
 from __future__ import annotations
 
-from pydantic import BaseModel, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from src.mcp_server.read_result import _OmitNone
 from src.services.tool_outcomes import BodyOutcome
@@ -72,6 +73,24 @@ class Health(BaseModel):
     quarantined_notes: int
 
 
+class ToolCallTime(BaseModel):
+    tool: str
+    #: Calls that ran, the ones that then failed included; refused before running, left out.
+    calls: int
+    #: Their plain average time, measured inside the server.
+    average_ms: int
+
+
+class CallTimes(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    #: When the count starts (UTC): 7 days before its end.
+    start: str = Field(alias="from")
+    end: str = Field(alias="to")
+    #: Highest average first; a tool with no call in the period is left out.
+    tools: list[ToolCallTime]
+
+
 class IndexStatusResult(_OmitNone):
     _body_outcome: BodyOutcome | None = PrivateAttr(default=None)
 
@@ -89,6 +108,8 @@ class IndexStatusResult(_OmitNone):
     ledger: LedgerCounts | None = None
     progress: Progress | None = None
     health: Health | None = None
+    #: How many calls each tool had lately, and their average time.
+    call_times: CallTimes | None = None
     #: What needs attention, if anything.
     notes: list[str] | None = None
     #: The server's time when it counted (UTC): compare `progress.last_embedded_at` with it.

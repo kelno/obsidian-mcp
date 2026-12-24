@@ -8,6 +8,7 @@ the ledger, and the rate from the pass history.
 
 Skipped unless `PGVECTOR_TEST_ADMIN_URL` is set — see `_harness.py`.
 """
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -170,3 +171,62 @@ async def test_a_failing_index_reaches_the_answer(vault):
         assert any("Tell the owner" in note for note in out.notes)
     finally:
         indexer_health.reset()
+
+
+@pytest_asyncio.fixture(loop_scope="module")
+async def calls(vault, sessionmaker):
+    """Write `usage_logs` rows, given as (tool, ms, age, params); the table is empty before and after."""
+    async def write(*rows):
+        async with sessionmaker() as session:
+            await session.execute(text("DELETE FROM usage_logs"))
+            for tool, ms, age, params in rows:
+                await session.execute(text(
+                    "INSERT INTO usage_logs (tool, duration_ms, params, created_at) "
+                    "VALUES (:t, :ms, CAST(:p AS jsonb), now() - make_interval(secs => :age))"),
+                    {"t": tool, "ms": ms, "p": params, "age": age.total_seconds()})
+            await session.commit()
+
+    yield write
+    await write()
+
+
+async def test_call_times_average_each_tool_slowest_first(calls):
+    await calls(
+        ("read_note", 80, timedelta(hours=1), None),
+        ("read_note", 91, timedelta(days=6), "{}"),
+        ("move_note", 9000, timedelta(days=2), "{}"),
+        # Ran, then failed: it took that time, so it counts.
+        ("move_note", 1000, timedelta(days=2), '{"error": "tool_exception"}'),
+        # Refused before running: near-zero times that would hide a slow tool.
+        ("move_note", 0, timedelta(days=1), '{"error": "rate_limited", "suppressed": 40}'),
+        ("move_note", 0, timedelta(days=1), '{"over_quota": true}'),
+        # Outside the week.
+        ("move_note", 90000, timedelta(days=8), "{}"),
+        ("ledger_add", 5000, timedelta(days=8), "{}"),
+    )
+    times = (await tools.index_status_impl()).call_times
+    assert [(t.tool, t.calls, t.average_ms) for t in times.tools] == [("move_note", 2, 5000), ("read_note", 2, 86)]
+    start, end = datetime.fromisoformat(times.start), datetime.fromisoformat(times.end)
+    assert end - start == timedelta(days=7)
+    assert start.utcoffset() == timedelta(0)
+
+
+async def test_call_times_say_the_whole_week_when_calls_are_few(calls):
+    # Two calls this morning are two calls in a week, not two in three hours.
+    await calls(("read_note", 80, timedelta(hours=3), "{}"), ("read_note", 80, timedelta(hours=2), "{}"))
+    for expected in (1, 0):
+        times = (await tools.index_status_impl()).call_times
+        assert len(times.tools) == expected
+        assert datetime.fromisoformat(times.end) - datetime.fromisoformat(times.start) == timedelta(days=7)
+        await calls()
+
+
+async def test_call_times_are_served_as_from_and_to(calls):
+    from src.mcp_server.server import mcp
+
+    await calls(("read_note", 80, timedelta(hours=1), "{}"))
+    tool = mcp._tool_manager.get_tool("index_status")
+    result = await tools.index_status_impl()
+    blocks, structured = tool.fn_metadata.convert_result(result)
+    assert set(structured["call_times"]) == {"from", "to", "tools"}
+    assert set(json.loads(blocks[0].text)["call_times"]) == {"from", "to", "tools"}

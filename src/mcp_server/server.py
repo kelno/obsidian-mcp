@@ -1944,12 +1944,12 @@ _IS_FOLDER = Field(description="An optional vault-relative folder (\"Projects/Ga
 async def index_status(
     folder: Annotated[str | None, _IS_FOLDER] = None,
 ) -> IndexStatusResult:
-    """How far indexing and embedding have got (notes embedded, pending, time left).
+    """How far indexing and embedding have got, and how long each tool's calls take.
 
     Read-only. Call it when the owner asks whether the index or the
-    embeddings are up to date, how far an embedding run has got, or when
-    search by meaning seems to miss recent changes. It gives counts only,
-    never note paths.
+    embeddings are up to date, how far an embedding run has got or how fast
+    the tools are, or when search by meaning seems to miss recent changes. It
+    gives counts only, never note paths.
 
     `summary` says it in a sentence or two, ready to repeat. `vault` gives
     the notes by state: `embedded`, `pending` (never embedded, or changed
@@ -1966,6 +1966,13 @@ async def index_status(
     moments ago counts as pending only once the indexer's next scan (every few
     minutes) has seen the change, but for one note, `find_related(path)` says
     whether it has been embedded yet.
+
+    `call_times` says how many calls each tool had over the last 7 days and
+    their average time, slowest first. The time is what this server spends on
+    a call, failed and timed-out calls included, not the whole wait. Calls
+    turned away before running (rate limit, quota) aren't counted, but a
+    tool's own refusals are. For `semantic_search`, `hybrid_search` and
+    `ledger_search`, it is mostly the wait for the embedding server.
     """
     return await index_status_impl(folder=folder)
 
