@@ -959,6 +959,17 @@ def lines_under_end(lines: list[tuple[str, str]], index: int) -> int:
     return end
 
 
+#: A line that starts a block of its own right after a task's line; any other goes on the task's paragraph.
+_STARTS_BLOCK = re.compile(r"[ \t]*(?:$|[-*+](?:[ \t]|$)|[0-9]{1,9}[.)](?:[ \t]|$)|#{1,6}(?:[ \t]|$)|>|```|~~~|<"
+                           r"|([-*_])[ \t]*(?:\1[ \t]*){2,}$)")
+
+
+def goes_on_below(lines: list[tuple[str, str]], index: int) -> bool:
+    """Whether the line right below the task is unindented text, which Markdown reads as the task's own paragraph."""
+    below = lines[index + 1][0] if index + 1 < len(lines) else ""
+    return _STARTS_BLOCK.match(below) is None
+
+
 def delete_with_lines_under(line: int, count: int) -> TaskOpError:
     """The refusal for ticking a `🏁 delete` task that has lines under it.
 
@@ -967,7 +978,7 @@ def delete_with_lines_under(line: int, count: int) -> TaskOpError:
     """
     at = f"line {line + 1}" if count == 1 else f"lines {line + 1}-{line + count}"
     return TaskOpError("content_unsafe", (
-        f"🏁 delete would remove this task's line and leave what is indented under it ({at}) to the item above. To keep "
+        f"🏁 delete would remove this task's line and leave what belongs to it below ({at}) to the item above. To keep "
         "the task with those lines once done, first set on_completion=\"none\" on it with edit_task. To let them go, "
         "first delete them with edit_note. Then tick it again. Nothing was written."))
 

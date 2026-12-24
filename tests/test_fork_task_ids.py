@@ -239,6 +239,12 @@ async def test_an_id_only_in_an_unreadable_note_is_not_reported_absent(indexed, 
         assert code(result) == "io_failure" and "b.md" in result.error
 
 
+async def test_a_path_no_note_can_have_is_refused_as_a_path_not_as_an_unreadable_note(indexed):
+    for path in ("../x.md", ".trash/n.md"):
+        result = await tools.set_task_status_impl(id="zzz", path=path, status="done")
+        assert code(result) == "validation_failed" and "tell the owner" not in result.error
+
+
 async def test_a_task_between_two_list_item_fences_is_reached_by_its_id(indexed):
     text = "1. ```sh\n   one\n   ```\n2. [ ] real 🆔 x1\n3. ```sh\n   two\n   ```\n"
     note(indexed, "n.md", text)

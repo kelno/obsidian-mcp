@@ -10320,6 +10320,10 @@ async def _resolve_task_id(uid, task_id: str, path: str | None):
     if path is not None:
         if not path.endswith(".md"):
             path += ".md"
+        try:
+            await asyncio.to_thread(validate_visible_path, path, uid)
+        except ValueError as exc:
+            return _body_refusal(f"{exc}. Nothing was written.", "validation_failed"), None, None, None
         paths = [path]
     found, unread = await _task_copies(uid, task_id, paths, task_settings, registry)
     if unread and not found:
@@ -11572,8 +11576,8 @@ async def set_task_status_impl(
                     by_line, named_path)
             result = list(change.tasks)
             under = _task_ops.lines_under_end(located.lines, located.index) - located.index - 1
-            if under and not result:
-                raise _task_ops.delete_with_lines_under(line, under)
+            if not result and (under or _task_ops.goes_on_below(located.lines, located.index)):
+                raise _task_ops.delete_with_lines_under(line, under or 1)
             if settings.tasks_always_id and result:
                 # Every task carries an id. A recurring task ticked done hands
                 # its id to its next occurrence, so the id keeps naming the
@@ -11647,7 +11651,8 @@ async def set_task_status_impl(
                 written.notes.append(
                     f"The {under} line{'s' if under > 1 else ''} indented under the task stayed under the done one, at "
                     f"{at}, as the Tasks plugin leaves them, so the next occurrence has none. What it still needs "
-                    f"(its context, its subtasks), move right under line {next_line} with edit_note, unchanged.")
+                    f"(its context, its subtasks), move right under line {next_line} unchanged, in one edit_note call covering both places, since a "
+                    "subtask's line added or removed on its own is refused.")
             upcoming = result[change.next_index]
             ticked = located.task
             if settings.tasks_always_id:

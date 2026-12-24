@@ -234,6 +234,8 @@ def _scan_note(text: str) -> NoteScan:
                 break
             continue
         if index in fenced:
+            if index - 1 not in fenced and _LIST_ITEM.match(line) and (in_list or _indent_width(line) < 4):
+                in_list, prev_blank = True, False    # an item whose content opens with a fence (`- ```py`)
             continue
 
         blank = line.strip(" \t") == ""

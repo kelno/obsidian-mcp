@@ -56,6 +56,10 @@ def test_items_after_blank_lines_and_nested_items():
     assert [k for _, k, _ in kinds(text)] == ["task", "task", "task", "task"]
 
 
+def test_a_subtask_of_an_item_that_opens_with_a_fence_is_a_task():
+    assert kinds("- ```py\n  x\n  ```\n    - [ ] sub\n") == [(4, "task", None)]
+
+
 def test_indented_four_spaces_outside_a_list_is_a_problem():
     text = "Paragraph.\n\n    - [ ] indented code block\n"
     assert kinds(text) == [(3, "problem", "indented_outside_list")]

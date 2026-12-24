@@ -442,6 +442,14 @@ async def test_ticking_a_recurring_task_writes_its_next_occurrence_above_it(vaul
     assert REINDEXED == [("n.md", read(vault, "n.md"))]
 
 
+@pytest.mark.parametrize("below, refused", [("continued text", True), ("- [ ] b", False), ("", False), ("# H", False)])
+async def test_a_delete_task_whose_text_goes_on_below_unindented_is_refused(vault, below, refused):
+    """Its last line would read as part of the task above."""
+    line = "- [ ] a 🏁 delete"
+    result = await status(vault, f"- [ ] x\n{line}\n{below}\n", 2, line, status="done")
+    assert (line in read(vault, "n.md")) is refused, result.error
+
+
 async def test_a_recurring_tick_says_where_the_lines_under_the_task_stayed(vault):
     line = "- [ ] water plants 🔁 every week 📅 2026-10-31"
     under = "    - the key is at Ann's\n\n    - [ ] feed them\n"
