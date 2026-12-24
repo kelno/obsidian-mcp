@@ -960,7 +960,7 @@ Over-cap reads return the first window plus truncation **as data** — `truncate
 `read_note(section=…)` and `edit_note(section=…)` share one resolver in `src/services/vault.py`, so a selector names the same section for both. Three forms:
 
 1. Ordinal — `"#7"`, the 7th ATX heading in document order, 1-based. Checked **first**.
-2. Path-style chain — `"Parent/Child"`, ancestors outermost-first. A selector containing `/` never takes the ordinal branch.
+2. Path-style chain — `"Parent/Child"`, ancestors outermost-first; when no path matches, a heading whose own text holds the slash (`## Input/Output`), alone or under its parents (fork, D-125). A selector containing `/` never takes the ordinal branch.
 3. Exact heading text — `"Tasks"`.
 
 The ordinal exists because **path-style cannot disambiguate duplicate siblings**: two `## Report.xlsx` under the same parent share every ancestor, so no chain separates them. Bulk-extraction notes are full of these.
@@ -998,6 +998,13 @@ lives in one place, `src/services/links.py`, and is the `code-masking`
 capability (`openspec/specs/code-masking/spec.md`). Its consumers are heading
 resolution, `extract_links`, `extract_tags`, `move_note` link rewriting, and
 `clean_for_embedding`. **No consumer may carry a private grammar.**
+
+A heading's `text` is what the note says, its inline code included (fork,
+D-125), so ``section="The `foo` helper"`` names it and an outline shows it; the
+mask decides only which lines are headings. The chunker alone keeps the masked
+text (`masked_text`), since another embedded heading would call for a new
+`CHUNKING_VERSION`: a search's `§` locator still shows the code as blanks, and
+its `(#N)` is what to pass on.
 `clean_for_embedding` did, and the two disagreed: semantic search embedded code
 the masker hid.
 

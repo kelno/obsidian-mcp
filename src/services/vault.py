@@ -3885,7 +3885,9 @@ _ATX_HEADING_RE = re.compile(
 def _scan_headings(text: str) -> list[dict]:
     """Find ATX headings (1–6 `#`) outside code, with byte positions.
 
-    Returns dicts with `depth`, `text` (trimmed), `line_start` (byte pos at
+    Returns dicts with `depth`, `text` (trimmed, as written), `masked_text`
+    (the same with inline code blanked, which the chunker embeds: another text
+    there would call for re-embedding every note), `line_start` (byte pos at
     the leading `#`) and `line_end` (byte pos at the END OF THE HEADING LINE:
     past the heading text and any trailing horizontal whitespace, and before
     that line's terminator — which `line_end` never crosses, in any dialect).
@@ -3908,7 +3910,8 @@ def _scan_headings(text: str) -> list[dict]:
     for m in _ATX_HEADING_RE.finditer(masked):
         out.append({
             "depth": len(m.group(1)),
-            "text": m.group(2).strip(),
+            "text": text[m.end(1):m.end()].strip(),
+            "masked_text": m.group(2).strip(),
             "line_start": m.start(),
             "line_end": m.end(),
         })
@@ -3952,7 +3955,8 @@ def _resolve_section_index(
 
     Returns `(idx, error)`. `heading` may be plain heading text (`Tasks`), a
     path-style chain (`Parent/Child`) where the last part is the target and the
-    preceding parts are ancestors in outermost-first order, or a `#N` ordinal
+    preceding parts are ancestors in outermost-first order (a heading whose own
+    text holds a `/` answers to it when no path does), or a `#N` ordinal
     (`#7`) selecting the Nth heading in document order, 1-based.
 
     The ordinal form is the only way to address duplicate *sibling* headings,
@@ -3984,13 +3988,18 @@ def _resolve_section_index(
         return n - 1, None
 
     if "/" in heading:
-        parts = [p.strip() for p in heading.split("/")]
-        ancestors = parts[:-1]
-        target_text = parts[-1]
-        candidates = [
-            i for i, h in enumerate(headings)
-            if h["text"] == target_text and _path_chain_match(i, headings, ancestors)
-        ]
+        # A path first; then a heading whose own text holds the slash, alone or
+        # under its parents, by trying each longer tail as the target.
+        parts = heading.split("/")
+        for split in range(len(parts) - 1, -1, -1):
+            ancestors = [p.strip() for p in parts[:split]]
+            target_text = "/".join(parts[split:]).strip()
+            candidates = [
+                i for i, h in enumerate(headings)
+                if h["text"] == target_text and _path_chain_match(i, headings, ancestors)
+            ]
+            if candidates:
+                break
         if not candidates:
             return None, (
                 f"Section heading '{heading}' not found. "

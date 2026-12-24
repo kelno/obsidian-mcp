@@ -754,7 +754,7 @@ def _sections_from_headings(
     for i, h in enumerate(headings):
         while stack and stack[-1][0] >= h["depth"]:
             stack.pop()
-        component = _cut(h["text"], HEADING_COMPONENT_MAX_CHARS)
+        component = _cut(h["masked_text"], HEADING_COMPONENT_MAX_CHARS)
         path = tuple(text for _depth, text in stack) + (component,)
         stack.append((h["depth"], component))
         start = h["line_end"]

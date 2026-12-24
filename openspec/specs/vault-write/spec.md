@@ -442,7 +442,8 @@ The selector SHALL accept three forms:
    selector, so note content MUST NOT be able to shadow one.
 2. **Path-style chain** (e.g. `Parent/Child`), where the final part is the
    target heading and the preceding parts are ancestors in outermost-first
-   order. A selector containing `/` SHALL NOT be interpreted as an ordinal.
+   order. When no path matches, a heading whose own text holds the `/` SHALL be
+   selected. A selector containing `/` SHALL NOT be interpreted as an ordinal.
 3. **Exact heading text** (e.g. `Tasks`).
 
 A heading whose literal text is `#N` SHALL remain addressable by the path-style
