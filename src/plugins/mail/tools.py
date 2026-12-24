@@ -715,23 +715,27 @@ async def save_mail_draft_impl(text: str, to: list[str] | None = None, subject: 
             raise _Refusal("invalid_argument", "`subject` holds a line break, which a subject can't. Nothing was saved.")
 
         def work(session: imap.Session):
-            parent = None
-            if parent_id is not None:
-                parent = _read_email(session, parent_id).head
-            recipients = given_to or (_readable(_reply_recipients(acct, parent)) if parent else [])
-            title = subject.strip() if subject and subject.strip() else (
-                message.reply_subject(parent.subject) if parent else "")
-            draft = message.Draft(
-                sender=_sender_for(acct, parent), to=recipients, cc=given_cc, bcc=given_bcc, subject=title,
-                body=text, in_reply_to=parent.message_id if parent else "",
-                references=message.references_for(parent) if parent else "")
             folders = session.folders()
             drafts = _role_folder(folders, "drafts", "saving a draft")
-            if old_id is not None:
-                if old_id.folder != drafts.name:
-                    raise _Refusal("invalid_argument", f"`replaces` must be a draft in {drafts.name!r}, not an "
-                                   f"email in {old_id.folder!r}.")
-                _read_email(session, old_id)   # still there, under this id: refused otherwise, before saving
+            # Read before saving, so a draft that is gone or can't be replaced is refused with nothing written.
+            old = _replaceable(session, drafts, old_id) if old_id is not None else None
+            parent = _read_email(session, parent_id).head if parent_id is not None else None
+            # What the call leaves out comes from the email answered, else stays as the replaced draft had it: the
+            # owner may have added a recipient there, and a reply rewritten without its thread would start a new one.
+            if parent is not None:
+                recipients, title = _reply_recipients(acct, parent), message.reply_subject(parent.subject)
+                thread = parent.message_id, message.references_for(parent)
+            elif old is not None:
+                recipients, title, thread = old.to, old.subject, (old.in_reply_to, old.references)
+            else:
+                recipients, title, thread = [], "", ("", "")
+            draft = message.Draft(
+                sender=_sender_for(acct, parent or (dataclasses.replace(old, to=[], cc=[]) if old else None)),
+                to=given_to or _readable(recipients),
+                cc=given_cc if cc is not None or old is None else _readable(old.cc),
+                bcc=given_bcc if bcc is not None or old is None else _readable(old.bcc),
+                subject=subject.strip() if subject and subject.strip() else title,
+                body=text, in_reply_to=thread[0], references=thread[1])
             try:
                 built = message.build(draft)
             except ValueError as exc:   # a header the email library won't write; checked above, kept as a net
@@ -768,6 +772,21 @@ async def save_mail_draft_impl(text: str, to: list[str] | None = None, subject: 
                            in_reply_to=draft.in_reply_to or None, notes=notes)
 
     return await _guarded(DraftResult, body)
+
+
+def _replaceable(session: imap.Session, drafts: imap.Folder, eid: EmailId) -> message.Headers:
+    """The headers of the draft a new one replaces, refused when replacing it would lose something."""
+    if eid.folder != drafts.name:
+        raise _Refusal("invalid_argument", f"`replaces` must be a draft in {drafts.name!r}, not an email in "
+                       f"{eid.folder!r}.")
+    old = _read_email(session, eid)
+    files = message.attachments(old.parts, message.text_part(old.parts))
+    if files:
+        names = ", ".join(f.filename or f.mime_type for f in files)
+        raise _Refusal("invalid_argument", f"The draft {eid} has attachments ({names}), which a draft written here "
+                       "can't carry, so replacing it would lose them. Nothing was saved: tell the owner what to "
+                       "change, for them to edit it in their mail app.")
+    return old.head
 
 
 def _remove_draft(session: imap.Session, folders: list[imap.Folder], eid: EmailId) -> None:
@@ -1071,7 +1090,8 @@ _A_CC = Field(description="Copy recipients, one address per item.")
 _A_BCC = Field(description="Hidden copy recipients, one address per item.")
 _A_REPLY_TO = Field(description="The id of the email this answers, so the draft is a reply in its thread.")
 _A_REPLACES = Field(description="The id of an earlier draft this one replaces, which goes to Trash once this one is "
-                                "saved.")
+                                "saved. Its recipients, subject and thread are kept unless given. Refused when it has "
+                                "attachments, which the new one would lose.")
 _A_DRAFT = Field(description="The draft's id, as save_mail_draft or list_mail in Drafts gives it.")
 _A_OWNER_OK = Field(description="The owner's words, quoted, telling you to send this draft after they saw it as it is "
                                 "now.")

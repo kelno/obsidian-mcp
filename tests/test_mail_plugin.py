@@ -490,6 +490,28 @@ async def test_a_draft_replaces_an_earlier_one(inbox):
     assert [m.text.strip() for m in inbox.in_folder(OWNER, "Trash")] == ["v1"]
 
 
+async def test_a_replaced_draft_keeps_the_recipients_subject_and_thread_not_given(inbox):
+    reply = await call("save_mail_draft")(reply_to=await _id_of("Holiday photos"), cc=["b@example.com"],
+                                          bcc=["c@example.com"], text="Thansk.")
+    second = await call("save_mail_draft")(replaces=reply.draft, text="Thanks.")
+    assert (second.to, second.cc, second.bcc, second.subject, second.sender, second.in_reply_to) == \
+        (reply.to, reply.cc, reply.bcc, reply.subject, reply.sender, reply.in_reply_to)
+    (draft,) = inbox.in_folder(OWNER, "Drafts")
+    assert draft.text.strip() == "Thanks." and draft.references and draft.in_reply_to == reply.in_reply_to
+    third = await call("save_mail_draft")(replaces=second.draft, to=["d@example.com"], cc=[], text="Thanks.")
+    assert third.to == ["d@example.com"] and third.cc is None and third.bcc == ["c@example.com"]
+
+
+async def test_a_draft_with_attachments_is_never_replaced(inbox):
+    inbox.add(OWNER, Mail("Drafts", OWNER, ["a@example.com"], "File", "See atached.", when("2026-12-11 10:00"),
+                          attachments=[("file.pdf", "application/pdf", b"%PDF-1.4")]))
+    eid = await _id_of("File", folder="Drafts")
+    result = await call("save_mail_draft")(replaces=eid, text="See attached.")
+    assert code(result) == "invalid_argument" and "file.pdf" in result.error
+    (draft,) = inbox.in_folder(OWNER, "Drafts")
+    assert draft.attachments and inbox.in_folder(OWNER, "Trash") == []
+
+
 async def test_a_reply_to_an_email_with_a_long_message_id_keeps_its_thread_through_the_send(inbox):
     # Outlook's ids run about 80 characters, hydroxide's own about 105: past 78, Python's default folding writes
     # them as encoded words, which hydroxide doesn't decode. The stand-in reads them as hydroxide does.
