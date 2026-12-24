@@ -321,3 +321,14 @@ def test_regex_lines_follow_the_plugin():
 def test_a_bad_regex_is_refused(line, why):
     with pytest.raises(tq.QueryError, match=re.escape(why)):
         tq.parse_filter_line(line, TODAY)
+
+
+@pytest.mark.parametrize("status, types, left_out", [
+    ("not_done", ["DONE"], "DONE"), ("not_done", ["TODO", "cancelled"], "CANCELLED"), ("done", ["TODO"], "TODO"),
+])
+def test_a_status_type_the_status_filter_leaves_out_is_refused_not_answered_empty(status, types, left_out):
+    filters = dict.fromkeys(("path", "tags", "exclude_tags", "area_tag", "due", "scheduled", "starts", "happens",
+                             "priority", "text"))
+    with pytest.raises(tq.QueryError, match=rf"leaves out {left_out}.*status=\"any\""):
+        tq.query_lines(status=status, status_types=types, **filters)
+    assert tq.query_lines(status="any", status_types=types, **filters)

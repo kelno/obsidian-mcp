@@ -285,6 +285,12 @@ def query_lines(
     elif status != "any":
         raise QueryError(f"status must be one of {', '.join(STATUS_CHOICES)} (got {status!r})")
     if status_types:
+        # The two lines are joined by AND, so a type on the other side of `status` (`not_done` by default) never
+        # matches, and its empty answer would read as "no such task".
+        if left_out := [t.upper() for t in status_types if t.upper() in tf.STATUS_TYPES
+                        and status != "any" and (t.upper() in tf._DONE_TYPES) != (status == "done")]:
+            raise QueryError(f"status={status!r} leaves out {', '.join(left_out)}, which status_types asks for, so "
+                             "give status=\"any\" with it")
         parts = [f"status.type is {t.upper()}" for t in status_types]
         lines.append(parts[0] if len(parts) == 1 else " OR ".join(f"({p})" for p in parts))
     if path:
