@@ -1880,6 +1880,17 @@ async def test_a_same_note_link_under_a_task_moved_to_another_note_is_named(ids_
     assert any("[[#…]]" in n and "a.md" in n for n in result.notes)
 
 
+@pytest.mark.parametrize("link", ["[[#Plan]]", "![[#^blk]]", "[plan](#plan)"])
+async def test_a_same_note_link_in_the_moved_task_itself_is_named(ids_on_disk, link):
+    vault = ids_on_disk
+    note(vault, "a.md", f"- [ ] apply {link} 🆔 abc123\n\n# Plan\n")
+    note(vault, "b.md", "")
+    result = await tools.fork_move_task_impl("abc123", "b.md")
+    assert not result.error, result
+    [named] = [n for n in result.notes if "[[#…]]" in n]
+    assert "a.md" in named
+
+
 async def test_a_move_ends_the_block_at_the_next_line_not_indented(ids_on_disk):
     vault = ids_on_disk
     note(vault, "a.md", "- [ ] go 🆔 abc123\n  - its note\n\nA paragraph.\n    indented after it\n")

@@ -11564,7 +11564,10 @@ _MOVE_MISPLACED = ("The task is at {ref}, which is not under {heading!r}, where 
 #: A task with a block id moved to another note, and the index knows notes linking to it there.
 _MOVE_BLOCK_LINKED = ("The task's block id ^{block} moved with it. {notes} link to it through the old note "
                       "([[{link}#^{block}]]), and those links no longer reach the task, so point them at {dest}.")
-#: The same when the index could not be asked.
+#: A moved line (the task's own, or one under it) with a link that names no note, which resolves in the note it is in.
+_MOVE_SAME_NOTE_LINKS = ("What moved links to a heading or block of {src} without naming the note ([[#…]] or "
+                         "[…](#…)), and such a link now looks in {dest}, so make it name {src}.")
+#: The same as `_MOVE_BLOCK_LINKED` when the index could not be asked.
 _MOVE_BLOCK_LINKS = ("The task's block id ^{block} moved with it. A link made before the move still names the old "
                      "note ([[{link}#^{block}]]) and no longer reaches the task, so find those links with "
                      "get_backlinks on {src} and point them at {dest}.")
@@ -11821,6 +11824,8 @@ async def fork_move_task_impl(
             notes.append(f"The task now carries #{tag}, the tag of the area whose folder it moved into.")
         if len(block) > 1:
             notes.append(_moved_under_note(block[1:], src_rel))
+        if any("[[#" in moved_line or "](#" in moved_line for moved_line in block):
+            notes.append(_MOVE_SAME_NOTE_LINKS.format(src=src_rel, dest=dest.rel))
         if moved.block_link:
             # With `TASKS_BLOCK_ID` every task has a block id and few have a link to it, so the note comes only
             # when the index knows one, or could not be asked.
@@ -11868,10 +11873,6 @@ def _moved_under_note(under: list[str], src_rel: str | None = None) -> str:
         note += (f" Among them, the block id{'s' if len(ids) > 1 else ''} {', '.join('^' + i for i in ids)} moved "
                  f"too, so a link made before the move still names {src_rel} and no longer reaches "
                  f"{'them' if len(ids) > 1 else 'it'}: find those links with get_backlinks on {src_rel}.")
-    if src_rel is not None and any("[[#" in line for line in under):
-        # A link to the note's own heading or block (`[[#…]]`) resolves against the note it is in.
-        note += (f" Some of them link to a heading or block of {src_rel} without naming it ([[#…]]), and those "
-                 "links now look in the new note, so check them.")
     return note
 
 
