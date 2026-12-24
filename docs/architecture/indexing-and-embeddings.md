@@ -2676,14 +2676,17 @@ way the stop recreated the incident it exists to prevent.
   head, and three of them would trip the stop at the start of every pass with
   nothing behind them ever tried. Tried last, they stop a stage only when
   nothing healthy is left. Edited or embedded notes drop out of the set at the
-  next stage. A down provider still stops within three *fresh* notes.
+  next stage. A note whose *storing* failed counts too: left at the head, it
+  spent the whole budget at every pass. The exclusion sweep keeps a set of its
+  own (`_sweep_failed_notes`), since its rows are never in the backlog. A down provider still stops within three *fresh* notes.
 - **It is checked just before a provider call, not at the head of a note.**
   Three failures that end the backlog are therefore not a stop, the record does
   not claim one, and the exclusion sweep that follows still does everything
   that needs no call — above all deleting a newly excluded note's vectors —
   and can complete. Checked at the head, an inherited streak stopped the sweep
   at its first row on every pass, and newly excluded notes kept answering
-  `semantic_search`.
+  `semantic_search`. Past the stop, both loops still go through their rows for
+  the excluded ones, for the same reason.
 - **The streak carries over between stages** (`_provider_failure_streaks`), and
   a stage needs one provider result of its own before it can stop. A time
   budget shorter than three failing notes (one failing note ≥ 100 s, which a
@@ -2693,7 +2696,8 @@ way the stop recreated the incident it exists to prevent.
   stage always probes one note, so a provider that has recovered is found.
 - **At a boundary where the budget and the streak both ran out, the provider
   stop wins,** and a budget stop whose stage ended with a non-zero streak does
-  not re-tick promptly (`EmbedPassResult.provider_failure_streak`). Either
+  not re-tick promptly (`EmbedPassResult.provider_failure_streak`), nor does one
+  that embedded nothing (every vector refused by the database). Each
   would otherwise re-tick in 5 s against a failing provider. A budget check
   later in the same stage (the sweep) never overwrites
   `EmbedStop.PROVIDER_FAILURES` with `BUDGET`.

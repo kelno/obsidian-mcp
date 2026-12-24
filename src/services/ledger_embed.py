@@ -303,6 +303,7 @@ async def sweep(user_id: int | None, budget, outcome, log_suffix: str, is_paused
             outcome.record_failure(RuntimeError(f"ledger entry {row.ref}: {exc}"))
             logger.warning("Embedding ledger entry %s failed%s: %s", row.ref, log_suffix, exc)
         except Exception as exc:  # noqa: BLE001 - a database fault: counted in the run row, like a note's
+            failed.add((row.id, row.content_hash))  # tried last from now on, so it can't starve the others
             outcome.record_failure(RuntimeError(f"ledger entry {row.ref}: {type(exc).__name__}: {exc}"))
             logger.warning("Embedding ledger entry %s failed%s: %s: %s", row.ref, log_suffix, type(exc).__name__, exc)
         finally:
@@ -395,7 +396,7 @@ async def meaning_search(session: AsyncSession, uid: int | None, query: str, fil
 async def reset_vectors(session: AsyncSession, dim: int | None = None) -> None:
     """Drop every ledger vector, retype the column when `dim` is given, mark every entry unembedded.
 
-    Called by both reset paths inside their own locked transaction, beside the
+    Called by every path that wipes the notes' vectors, inside their own locked transaction, beside the
     notes' reset, so the ledger's vectors are never left in the previous
     model's space under the new fingerprint. The sweep rebuilds them.
     """

@@ -6404,6 +6404,10 @@ _provider_failure_streaks: dict[int | None, int] = {}
 #: the rows still selected.
 _embed_failed_notes: dict[int | None, set[tuple[int, str]]] = {}
 
+#: The same for the exclusion sweep, whose rows are another set: a certified
+#: note the sweep owes its vectors is never in the backlog, which would prune it.
+_sweep_failed_notes: dict[int | None, set[tuple[int, str]]] = {}
+
 #: Per scope, the `(note id, content_hash)` pairs the last embed stage skipped
 #: because the note's bytes no longer hashed to its row
 #: (`EmbedPassResult.skipped_in_flux`). In-process.
@@ -6436,15 +6440,16 @@ def clear_embed_stop_state() -> None:
     the pending re-tick. Tests only; a restart does the same in production."""
     _provider_failure_streaks.clear()
     _embed_failed_notes.clear()
+    _sweep_failed_notes.clear()
     _hash_skipped_notes.clear()
     _embed_backlog_left.clear()
 
 
-def _failed_notes_last(scope: int | None, rows: list) -> list:
+def _failed_notes_last(scope: int | None, rows: list, store: dict | None = None) -> list:
     """`rows` with the ones that failed at the provider before moved to the
     end, each group keeping its order; forgets failures of rows no longer
     selected (embedded since, edited, or gone)."""
-    failed = _embed_failed_notes.get(scope)
+    failed = (_embed_failed_notes if store is None else store).get(scope)
     if not failed:
         return rows
     selected = {(r.id, r.content_hash) for r in rows}
@@ -6454,15 +6459,16 @@ def _failed_notes_last(scope: int | None, rows: list) -> list:
     return fresh + retried
 
 
-def _remember_provider_result(scope: int | None, row, result) -> None:
-    """Keep `_embed_failed_notes` in step with one backlog note's outcome."""
+def _remember_provider_result(scope: int | None, row, result, store: dict | None = None) -> None:
+    """Keep `_embed_failed_notes` (or the sweep's `store`) in step with one note's outcome."""
+    store = _embed_failed_notes if store is None else store
     if not result.chunks_submitted:
         return
     key = (row.id, row.content_hash)
     if result.outcome in _PROVIDER_DOWN_OUTCOMES:
-        _embed_failed_notes.setdefault(scope, set()).add(key)
+        store.setdefault(scope, set()).add(key)
     else:
-        _embed_failed_notes.get(scope, set()).discard(key)
+        store.get(scope, set()).discard(key)
 
 
 async def embed_vault(user_id: int | None = None):
@@ -6611,6 +6617,7 @@ async def _embed_vault_pinned(
         # than where its result is read.
         accounting = _ProviderCallAccounting(outcome, budget)
         last_progress_log = time.monotonic()
+        provider_stopped = False
         for i, row in enumerate(unembedded):
             entered_embed = False
             accounting.begin()
@@ -6646,12 +6653,17 @@ async def _embed_vault_pinned(
                 else:
                     budget.stop(log_suffix, backlog)
                 break
+            excluded = index_status.embedding_excluded(row.file_path, exclude_patterns)
+            # Past the provider stop, only what needs no provider: a note moved
+            # into an excluded folder still loses its vectors.
+            if provider_stopped and not excluded:
+                continue
             try:
                 # Skip files matching exclude patterns. Drop any pre-existing
                 # embeddings (in case the file was indexed before exclusion was
                 # configured) and stamp embedded_content_hash so the indexer
                 # doesn't keep re-checking it.
-                if index_status.embedding_excluded(row.file_path, exclude_patterns):
+                if excluded:
                     # **Certified exactly like the embedding path, and for the
                     # same reason.** This branch used to stamp by `id` alone,
                     # which made it the one way to mark a row embedded without
@@ -6772,7 +6784,8 @@ async def _embed_vault_pinned(
                         log_suffix, "the hash-mismatch backlog",
                         len(unembedded) - i,
                     )
-                    break
+                    provider_stopped = True
+                    continue
                 # Past this line the note has reached the provider path, so it
                 # has reached a note *boundary* whatever happens next — that is
                 # what the `finally` below keys on.
@@ -6877,6 +6890,11 @@ async def _embed_vault_pinned(
                 # embedded, no error. The count and the first message go into
                 # the row so the history can tell the two apart.
                 outcome.record_failure(e)
+                if entered_embed:
+                    # Tried last from now on, like a provider failure: a note
+                    # whose storing always fails would spend the budget first
+                    # at every pass and starve the notes behind it.
+                    _embed_failed_notes.setdefault(user_id, set()).add((row.id, row.content_hash))
                 logger.warning(
                     f"Failed to embed {row.file_path}: {type(e).__name__}: {e}"
                 )
@@ -7107,6 +7125,8 @@ async def _reconcile_exclusions(
     # The same accounting rule as the backlog's, over the same `outcome` and
     # the same `budget`.
     accounting = _ProviderCallAccounting(outcome, budget)
+    rows = _failed_notes_last(scope, rows, _sweep_failed_notes)
+    provider_stopped = False
     for visited, row in enumerate(rows):
         entered_embed = False
         accounting.begin()
@@ -7137,6 +7157,10 @@ async def _reconcile_exclusions(
         # with vectors. Nothing to decide and nothing written — which is the
         # overwhelmingly common case, so it is the cheap one.
         if excluded != bool(row.has_vectors):
+            continue
+        # Past the provider stop, only what needs no provider: a newly excluded
+        # note's vectors still go.
+        if provider_stopped and not excluded:
             continue
 
         try:
@@ -7224,7 +7248,8 @@ async def _reconcile_exclusions(
                     len(rows) - visited,
                 )
                 clean = False
-                break
+                provider_stopped = True
+                continue
             # Past this line the note has reached the provider path, so it has
             # reached a note boundary whatever happens next.
             entered_embed = True
@@ -7238,6 +7263,7 @@ async def _reconcile_exclusions(
             )
             accounting.reconcile(result)
             budget.record_provider_result(result)
+            _remember_provider_result(scope, row, result, _sweep_failed_notes)
 
             if result.outcome in (
                 NoteEmbedOutcome.EMBEDDED,
@@ -7292,6 +7318,8 @@ async def _reconcile_exclusions(
             # line scrolls away and the run row is what survives a redeploy.
             clean = False
             outcome.record_failure(e)
+            if entered_embed:
+                _sweep_failed_notes.setdefault(scope, set()).add((row.id, row.content_hash))
             logger.warning(
                 "Reconciliation failed for %s: %s", row.file_path, e
             )
