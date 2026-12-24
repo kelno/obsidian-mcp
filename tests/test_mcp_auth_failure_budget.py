@@ -579,3 +579,20 @@ def test_the_salt_is_per_process_and_random():
     rate_limits.reset_state_for_tests()
     assert rate_limits._address_salt != before
     assert len(before) >= 16
+
+
+def test_the_bearer_scheme_is_read_in_any_case():
+    """RFC 9110, 11.1. `bearer` was answered "Missing Bearer token" and charged to the address's failures."""
+    seen = []
+
+    class Middleware(mcp_auth.APIKeyMiddleware):
+        async def _authenticate(self, request, scope, token):
+            seen.append(token)
+
+    async def nothing(*args):
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    scope = {"type": "http", "method": "GET", "path": "/mcp/", "query_string": b"", "scheme": "https",
+             "headers": [(b"authorization", b"bearer omcp_x")], "client": ("192.0.2.1", 1), "server": ("h", 443)}
+    asyncio.run(Middleware(nothing)(scope, nothing, nothing))
+    assert seen == ["omcp_x"]

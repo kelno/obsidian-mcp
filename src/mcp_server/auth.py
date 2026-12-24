@@ -622,7 +622,7 @@ class APIKeyMiddleware:
 
         auth_header = request.headers.get("authorization", "")
 
-        if not auth_header.startswith("Bearer "):
+        if auth_header[:7].lower() != "bearer ":  # the scheme's case doesn't count (RFC 9110, 11.1)
             # Charged like every other 401 — this is the *cheapest* probe there
             # is, so a budget that skipped it would bound nothing: a prober
             # would simply stop sending a token. Charged directly rather than
