@@ -37,6 +37,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
+from urllib.parse import unquote
 
 import icalendar
 
@@ -103,11 +104,13 @@ class PassReport:
 
 @dataclasses.dataclass
 class PushState:
-    """What one pass hands the next: only the mass-delete guard's count."""
+    """What one pass hands the next: the mass-delete guard's count, and what was logged and when."""
 
     held: frozenset[str] = frozenset()
     held_passes: int = 0
     last_skip: str | None = None
+    #: When each task that could not be made into an event was last logged, by key.
+    unrendered: dict[str, float] = dataclasses.field(default_factory=dict)
     skip_logged_at: float = 0.0
 
 
@@ -374,7 +377,8 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
         for key in sorted(gone):
             await _delete(dav, ours[key], report)
         writes, unrendered = await asyncio.to_thread(_to_write, cfg, want, ours, at, tz, now)
-        report.failed += unrendered
+        report.failed += len(unrendered)
+        _log_unrendered(state, unrendered)
         for key, existing, name, text in writes:
             try:
                 if existing is None:
@@ -395,6 +399,12 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
 # Reading and rendering events takes milliseconds each, and there is one of each per task: these two run in a
 # thread, or every call the server is answering would wait for them.
 
+def _key_from_name(href: str) -> str | None:
+    """The task key in the object name the push gives its events, or None for any other name."""
+    uid = unquote(href.rsplit("/", 1)[-1]).removesuffix(".ics")
+    return uid.removeprefix(UID_PREFIX) or None if uid.startswith(UID_PREFIX) else None
+
+
 def _by_task(stored: list[client.CalendarObject]) -> tuple[dict[str, client.CalendarObject],
                                                            list[client.CalendarObject]]:
     """The push's own events by task key, and the ones to delete because their task has two."""
@@ -404,7 +414,9 @@ def _by_task(stored: list[client.CalendarObject]) -> tuple[dict[str, client.Cale
         try:
             key = _push_key(obj.data)
         except ical.EventError:
-            continue
+            # Its name still says whose it is. Left out, it would hold the name its task's new event needs,
+            # and stay for good once the task is ticked.
+            key = _key_from_name(obj.href)
         if key is None:
             continue   # not the push's: left alone
         if key in ours:
@@ -419,25 +431,36 @@ def _by_task(stored: list[client.CalendarObject]) -> tuple[dict[str, client.Cale
 
 def _to_write(cfg: config.CalDavSettings, want: dict[str, Wanted], ours: dict[str, client.CalendarObject],
               at: dt.time | None, tz: dt.tzinfo, now: dt.datetime
-              ) -> tuple[list[tuple[str, client.CalendarObject | None, str, str]], int]:
+              ) -> tuple[list[tuple[str, client.CalendarObject | None, str, str]], dict[str, Exception]]:
     """`(task key, its event if it has one, the event's object name, its text)` for each task whose event is
-    missing or no longer says what it should, and how many tasks could not be made into an event.
+    missing or no longer says what it should, and the error of each task that could not be made into
+    an event.
 
     All of them are prepared before the first is written, so a task or an event that breaks costs only itself.
     """
-    out, failed = [], 0
+    out, failed = [], {}
     for key, item in sorted(want.items()):
         try:
             text = render(item, at, cfg.tasks_spacing_minutes, cfg.tasks_length_minutes, tz, now)
             shape = _shape(_parsed_event(text))
-        except Exception:  # noqa: BLE001 - logged and counted; the other tasks go on
-            logger.exception("caldav task push: task %s could not be made into an event", key)
-            failed += 1
+        except Exception as exc:  # noqa: BLE001 - logged and counted by the pass; the other tasks go on
+            failed[key] = exc
             continue
         existing = ours.get(key)
         if existing is None or _stored_shape(existing) != shape:
             out.append((key, existing, client.new_object_name(item.uid), text))
     return out, failed
+
+
+def _log_unrendered(state: PushState, failed: dict[str, Exception]) -> None:
+    """Log each task that could not be made into an event once, then every hour while it lasts: it fails at
+    every pass until someone changes the task."""
+    clock = _clock() if failed else 0.0
+    state.unrendered = {key: at for key, at in state.unrendered.items() if key in failed}
+    for key, exc in failed.items():
+        if key not in state.unrendered or clock - state.unrendered[key] >= SKIP_RELOG_SECONDS:
+            state.unrendered[key] = clock
+            logger.error("caldav task push: task %s could not be made into an event", key, exc_info=exc)
 
 
 def _stored_shape(obj: client.CalendarObject) -> tuple | None:

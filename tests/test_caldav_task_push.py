@@ -11,6 +11,7 @@ import asyncio
 import datetime as dt
 import logging
 import os
+import re
 import tempfile
 import threading
 
@@ -24,6 +25,7 @@ import pytest  # noqa: E402
 
 from src.plugins.caldav import client as caldav_client  # noqa: E402
 from src.plugins.caldav import config as caldav_config  # noqa: E402
+from src.plugins.caldav import ical  # noqa: E402
 from src.plugins.caldav import task_push  # noqa: E402
 from src.plugins.caldav import tools as caldav_tools  # noqa: E402
 from src.services.fork_tasks import format as tf  # noqa: E402
@@ -199,6 +201,53 @@ def test_a_stored_event_that_cannot_be_read_is_rewritten_and_costs_no_other(serv
     assert (report.created, report.changed, report.failed) == (1, 1, 0)
     assert set(events(server)) == {"draps-lit", "arroser-plantes"}
     assert not asyncio.run(push([item(SHEETS), item(OTHER)])).changes()
+
+
+UNREADABLE = {
+    "bad trigger": lambda t: re.sub(r"TRIGGER[^\r\n]*", "TRIGGER:soon", t),
+    "no end": lambda t: t.replace("END:VEVENT\r\n", ""),
+    "cut short": lambda t: t[: t.index("BEGIN:VEVENT") + 40],
+}
+
+
+@pytest.mark.parametrize("broken", UNREADABLE.values(), ids=UNREADABLE)
+def test_a_stored_event_whose_text_does_not_parse_is_known_by_its_name(server, broken):
+    def spoil():
+        [(href, text)] = server.objects_in(PUSH_CAL).items()
+        text = broken(text)
+        with pytest.raises(ical.EventError):
+            task_push._push_key(text)
+        server.objects[href] = (server._etag(text), text)
+
+    asyncio.run(push([item(SHEETS)]))
+    spoil()
+    report = asyncio.run(push([item(SHEETS)]))
+    assert (report.created, report.changed, report.failed) == (0, 1, 0)
+    assert set(events(server)) == {"draps-lit"}
+    spoil()
+    assert asyncio.run(push([])).deleted == 1   # ticked meanwhile
+    assert not server.objects_in(PUSH_CAL)
+
+
+def test_an_unreadable_event_with_another_name_is_left_alone(server):
+    asyncio.run(push([item(SHEETS)]))
+    [href] = server.objects_in(PUSH_CAL)
+    theirs = href.rsplit("/", 1)[0] + "/theirs.ics"
+    server.objects[theirs] = (server._etag("hello"), "hello")
+    asyncio.run(push([]))
+    assert set(server.objects_in(PUSH_CAL)) == {theirs}
+
+
+def test_a_task_that_cannot_be_rendered_is_logged_once_an_hour(server, monkeypatch, caplog):
+    clock = iter([0.0, 300.0, task_push.SKIP_RELOG_SECONDS + 1.0])
+    monkeypatch.setattr(task_push, "_clock", lambda: next(clock))
+    monkeypatch.setattr(task_push, "render", lambda *args: 1 / 0)
+    state = task_push.PushState()
+    counts = []
+    for _ in range(3):
+        assert asyncio.run(push([item(SHEETS)], state)).failed == 1
+        counts.append(caplog.text.count("draps-lit could not be made into an event"))
+    assert counts == [1, 1, 2]
 
 
 def test_a_task_that_cannot_be_rendered_costs_no_other(server, monkeypatch, caplog):
