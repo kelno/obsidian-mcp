@@ -213,3 +213,12 @@ def test_escape_stays_within_the_plugin_scope_guard():
     new = "kept <br> line\nother <name>\n"
     text, _ = angle_brackets.escape(old, new)
     assert not plugins._out_of_scope(old, new, text)
+
+
+@pytest.mark.parametrize("text", [
+    "---\ntags:\n  - net\n---\nRun:\n\n    curl <host>/status\n",
+    "> - a\n\n\tcurl <host>\n",
+    "***\n    curl <host>\n",
+])
+def test_an_earlier_list_does_not_hide_that_indented_code_is_code(text):
+    assert angle_brackets.escape(None, text)[0] == text
