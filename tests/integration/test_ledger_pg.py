@@ -2134,3 +2134,23 @@ async def test_a_topic_merged_again_still_leads_to_its_entries(ctx):
     # The refusal names a topic the next call can use, not another merged one.
     refused = await tools.ledger_add_impl("quirk", "x", topics=["relay"], details={"certainty": "tested"})
     assert "relay (merged into voice)" in refused.error, refused.error
+
+
+async def test_a_line_flagged_twice_keeps_both_reasons(ctx):
+    """An agent resolving the line must see every reason to doubt it, not only the last."""
+    a, b = await add_quirk("Alpha"), await add_quirk("Beta")
+    made = await tools.ledger_digest_edit_impl("v", "r", [
+        {"op": "create", "layout": "list", "title": "V", "description": "d"},
+        {"op": "add", "text": "A line", "sources": [a.ref, b.ref]}])
+    assert made.error is None, made.error
+    await tools.ledger_update_impl(ref=a.ref, expected_revision=1, reason="alpha is false", append="No longer.")
+    await tools.ledger_update_impl(ref=b.ref, expected_revision=1, reason="typo", title="Beta!")
+    line = (await tools.ledger_digest_impl("v", with_ids=True)).lines[0]
+    assert line["review_reason"] == f"{a.ref} changed: alpha is false; {b.ref} changed: typo"
+    # At the cap, the newest reason is whole.
+    long = "x" * (ledger.REASON_MAX - 20)
+    for revision, reason in ((2, long), (3, "the newest")):
+        await tools.ledger_update_impl(ref=b.ref, expected_revision=revision, reason=reason, title=f"Beta {revision}")
+    line = (await tools.ledger_digest_impl("v", with_ids=True)).lines[0]
+    assert len(line["review_reason"]) == ledger.REASON_MAX
+    assert line["review_reason"].endswith(f"…; {b.ref} changed: the newest")

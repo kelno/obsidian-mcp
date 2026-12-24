@@ -664,6 +664,17 @@ class Flagged:
     reason: str
 
 
+def _joined_reasons(earlier: str | None, reason: str) -> str:
+    """Every reason a line is under review for, newest last: `resolve` answers all of them at once.
+    Past `REASON_MAX`, the earlier ones are cut."""
+    if not earlier:
+        return reason
+    room = REASON_MAX - len(reason) - 2
+    if len(earlier) > room:
+        earlier = earlier[:max(0, room - 1)] + "…"
+    return f"{earlier}; {reason}"[-REASON_MAX:]
+
+
 async def flag_lines(session: AsyncSession, uid: int | None, line_ids: list[int], reason: str,
                      who: str, author: str | None) -> list[Flagged]:
     """Mark live lines for review, each with a history row; returns what was flagged."""
@@ -684,8 +695,8 @@ async def flag_lines(session: AsyncSession, uid: int | None, line_ids: list[int]
             user_id=line.user_id, line_id=line.id, revision=line.revision, action="flag", reason=reason,
             before=line_snapshot(line, None), created_by=who, author=author,
         ))
+        line.review_reason = _joined_reasons(line.review_reason, reason)
         line.needs_review = True
-        line.review_reason = reason
         line.revision += 1
         line.updated_at = func.now()
         out.append(Flagged(line.id, slug, line.text, reason))
