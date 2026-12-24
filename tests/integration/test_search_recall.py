@@ -579,7 +579,8 @@ def _owned(corpus, **filters):
 async def test_filtered_query_uses_the_hnsw_index(sessionmaker, corpus, queries):
     """Without this, every assertion below passes vacuously on a seq scan.
 
-    Asserted for *every* filter shape the recall SLO covers, not just one.
+    Asserted for *every* filter shape the recall SLO covers but a tag alone,
+    not just one.
     The shapes do not share a plan: they differ in what the planner thinks
     they select, and a shape that lands on seq scan + sort answers exactly
     (recall 1.0 by construction) while proving nothing about the approximate
@@ -590,7 +591,11 @@ async def test_filtered_query_uses_the_hnsw_index(sessionmaker, corpus, queries)
     missing = []
     for case, filters in sorted(cases.items()):
         plan = await _explain(sessionmaker, queries[0], mode="iterative", **filters)
-        if HNSW_INDEX not in plan:
+        if case == "tags":
+            # The matching tags are looked up inside the statement, so the
+            # planner assumes a rare one and scores that tag's notes exactly.
+            assert "ix_notes_metadata_tags" in plan and HNSW_INDEX not in plan, plan
+        elif HNSW_INDEX not in plan:
             missing.append(f"[{case}]\n{plan}")
     assert not missing, "\n\n".join(missing)
 

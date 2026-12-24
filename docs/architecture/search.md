@@ -236,6 +236,13 @@ which an AST test enforces. Weight `C` is unused.
 - **A note's tags** (`vault.extract_tags`, fork, D-125) are what Obsidian reads: inline ones by
   `vault.NOTE_TAG_RE`, frontmatter ones without a written `#`, a string split at
   spaces and commas, empty items dropped, accents composed (NFC).
+- **The `tags` filter** (`filters.tag_clause`, fork, D-125) matches in any case and a
+  parent with its nested tags, as Obsidian does, and takes the `#` `get_tags` prints:
+  an exact match answered "no notes" for a tag that exists. The owner's matching
+  tags are looked up first (a pass over the stored tags, 10 ms at 6,000 notes), and
+  the notes found by overlap, through the GIN index. The vector paths then score a
+  tag's notes exactly rather than walk the HNSW index: complete results, for about
+  10 ms per 1,000 chunks the tag covers.
 - **The tags text** is `fts.tags_text(tags)` over the list
   `vault.extract_tags` returns — exactly `notes_metadata.tags`, so the vector
   and the `tags` filter, `get_tags` and every displayed row agree. One line

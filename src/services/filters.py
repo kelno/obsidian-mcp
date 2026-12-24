@@ -5,7 +5,11 @@ filters to a `select` over `NoteMetadata`. Inlining the equivalents in callers
 risks divergence (escape rules, containment semantics).
 """
 
-from sqlalchemy import Select
+import unicodedata
+
+from sqlalchemy import Select, String, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import aliased
 
 from src.models.db import NoteMetadata
 from src.services import private_folders
@@ -24,6 +28,28 @@ def folder_prefix_clause(folder: str):
     return NoteMetadata.file_path.like(f"{escaped}%", escape="\\")
 
 
+def _owned_by(notes, user_id: int | None):
+    return notes.user_id.is_(None) if user_id is None else notes.user_id == user_id
+
+
+def tag_clause(tag: str, user_id: int | None):
+    """Notes carrying `tag` as Obsidian matches it: in any case, and nested tags
+    with their parent (`projet` finds `#Projet/maison`). A leading `#`, as
+    `get_tags` prints a tag, is dropped.
+
+    The owner's stored tags that match are looked up once, then the notes are
+    found by overlap with them, which keeps the GIN index on `tags` in use.
+    """
+    wanted = func.lower(unicodedata.normalize("NFC", tag.strip().removeprefix("#").rstrip("/")))
+    others = aliased(NoteMetadata)
+    stored = select(func.unnest(others.tags).label("tag")).where(_owned_by(others, user_id)).subquery()
+    spelled = func.lower(stored.c.tag)
+    matching = select(stored.c.tag).distinct().where(
+        or_(spelled == wanted, func.starts_with(spelled, wanted.op("||")("/")))
+    )
+    return NoteMetadata.tags.overlap(cast(func.array(matching.scalar_subquery()), ARRAY(String)))
+
+
 def apply_note_filters(
     stmt: Select,
     *,
@@ -37,7 +63,7 @@ def apply_note_filters(
     to a select over NoteMetadata.
 
     - `folder`: prefix match on `file_path`. LIKE wildcards (`%`, `_`, `\\`) are escaped.
-    - `tags`: ARRAY containment (`notes_metadata.tags @> ARRAY[...]`). AND semantics.
+    - `tags`: every one of them (`tag_clause`).
     - `frontmatter`: JSONB containment (`notes_metadata.frontmatter @> :json`). Strict types.
     - `user_id`: **always** scoped, by a total mapping — `None` appends
       `notes_metadata.user_id IS NULL` and an `int` appends
@@ -62,8 +88,8 @@ def apply_note_filters(
     # is always ambiguous and always re-runs exact (see `semantic_search`).
     if folder:
         stmt = stmt.where(folder_prefix_clause(folder))
-    if tags:
-        stmt = stmt.where(NoteMetadata.tags.contains(tags))
+    for tag in tags or ():
+        stmt = stmt.where(tag_clause(tag, user_id))
     if frontmatter:
         stmt = stmt.where(NoteMetadata.frontmatter.contains(frontmatter))
     # `private`: "exclude" leaves out notes under a private folder, "only"
@@ -77,8 +103,4 @@ def apply_note_filters(
             stmt = stmt.where(under_private)
         else:
             raise ValueError(f"private must be 'exclude' or 'only', not {private!r}")
-    if user_id is None:
-        stmt = stmt.where(NoteMetadata.user_id.is_(None))
-    else:
-        stmt = stmt.where(NoteMetadata.user_id == user_id)
-    return stmt
+    return stmt.where(_owned_by(NoteMetadata, user_id))

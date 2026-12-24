@@ -91,3 +91,24 @@ async def test_a_cut_list_never_gives_its_cap_as_the_total(indexed, call, whole)
 async def test_the_backlinks_header_gives_the_real_total(indexed):
     await indexed({"Hub.md": "x\n", **{f"Many/{i}.md": "[[Hub]]\n" for i in range(3)}})
     assert "3 backlinks" in str(await tools.get_backlinks_impl("Hub.md", limit=2)).splitlines()[0]
+
+
+@pytest.mark.parametrize("tag", ["Projet/Maison", "#Projet/Maison", "projet/maison", "projet", "#PROJET"])
+async def test_a_tag_filter_matches_as_obsidian_does(indexed, tag):
+    """`get_tags` prints `#Projet/Maison`, so the filter takes that spelling, any case, and a parent tag."""
+    await indexed({"a.md": "une note #Projet/Maison\n", "b.md": "autre #projets et #pro\n"})
+    out = str(await tools.list_notes_impl(tags=[tag]))
+    assert "`a.md`" in out and "`b.md`" not in out
+
+
+async def test_every_listed_tag_is_still_required(indexed):
+    await indexed({"a.md": "#un #deux\n", "b.md": "#un\n"})
+    out = str(await tools.list_notes_impl(tags=["un", "deux"]))
+    assert "`a.md`" in out and "`b.md`" not in out
+    assert str(await tools.list_notes_impl(tags=["un", "trois"])).startswith("No markdown files")
+
+
+async def test_a_tag_holding_like_wildcards_matches_only_itself(indexed):
+    await indexed({"a.md": "#a_b/c\n", "b.md": "#axb/c\n"})
+    out = str(await tools.list_notes_impl(tags=["a_b"]))
+    assert "`a.md`" in out and "`b.md`" not in out

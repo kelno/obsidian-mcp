@@ -13,10 +13,11 @@ The system SHALL provide a single helper function that applies optional `folder`
 - **THEN** the helper SHALL escape LIKE wildcards (`%`, `_`, `\`) in the folder string and apply a `file_path LIKE 'Projects/100\%/%' ESCAPE '\'` predicate
 - **AND** the helper SHALL not apply a folder predicate when `folder` is None or empty string
 
-#### Scenario: Tag filter uses ARRAY containment
+#### Scenario: Tag filter matches as Obsidian does
 
 - **WHEN** the helper is invoked with `tags=["project", "active"]`
-- **THEN** the helper SHALL apply a predicate equivalent to `notes_metadata.tags @> ARRAY['project','active']::text[]`
+- **THEN** the helper SHALL keep the notes carrying both, whatever the case of either spelling
+- **AND** a tag SHALL match the tags nested under it (`project` matches `project/house`), and a leading `#` SHALL be ignored
 - **AND** the helper SHALL not apply a tag predicate when `tags` is None or an empty list
 
 #### Scenario: Frontmatter filter uses JSONB containment
