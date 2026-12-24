@@ -5921,6 +5921,23 @@ async def find_orphans_impl(folder: str | None = None, limit: int = 50) -> str:
     return "\n".join(lines)
 
 
+_LINE_WITH_BREAK_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
+
+
+def _note_diff(path: str, old: str, new: str) -> str:
+    """A unified diff in which every header and changed line stands on its own line.
+
+    A last line with no line break is marked as `diff` does: run into the
+    next one, `-old` and `+new` read as a single removed line.
+    """
+    import difflib
+
+    diff = difflib.unified_diff(
+        _LINE_WITH_BREAK_RE.findall(old), _LINE_WITH_BREAK_RE.findall(new), fromfile=path, tofile=path)
+    return "".join(
+        line if line.endswith(("\n", "\r")) else f"{line}\n\\ No newline at end of file\n" for line in diff)
+
+
 @_tracked(
     "edit_note",
     # `replace_frontmatter` is logged because it is the destructive-intent flag
@@ -6292,14 +6309,7 @@ async def edit_note_impl(
         if dry_run:
             if new_content == existing:
                 return f"No changes for {path}"
-            import difflib
-            diff = "".join(difflib.unified_diff(
-                existing.splitlines(keepends=True),
-                new_content.splitlines(keepends=True),
-                fromfile=path,
-                tofile=path,
-                lineterm="",
-            ))
+            diff = _note_diff(path, existing, new_content)
             if not diff:
                 return f"No changes for {path}"
             return (diff + plugin_run.render(shift=stamp_shift, dry_run=True)
@@ -13330,17 +13340,6 @@ def _task_recurrence_error(tool: str, value, path: str) -> BodyOutcome | None:
         "Nothing was written.", "recurrence_unsupported", path)
 
 
-def _task_diff(path: str, old: str, new: str) -> str:
-    import difflib
-
-    # The lines keep their own terminators; the default `lineterm` ends the
-    # `---` / `+++` / `@@` header lines, which `lineterm=""` ran together.
-    return "".join(difflib.unified_diff(
-        old.splitlines(keepends=True), new.splitlines(keepends=True),
-        fromfile=path, tofile=path,
-    ))
-
-
 async def _refresh_task_rows(uid: int | None, target, published: bytes):
     """D10 R1, after a confirmed publication. Never raises; a refresh that
     cannot run leaves the write standing (`index: may lag (<code>)`)."""
@@ -13446,7 +13445,7 @@ async def _run_task_write(
                 lines.append("diff:")
                 # The diff BODY is note content (prefixed `+`/`-`/` `, so no
                 # line of it can start a row); only its header names the path.
-                lines.append(_task_diff(_escape_task_path(rel), existing, new_text))
+                lines.append(_note_diff(_escape_task_path(rel), existing, new_text))
                 return "\n".join(lines)
             try:
                 err, _ = await _confirmed_publication(
@@ -14429,9 +14428,9 @@ def _move_dry_run(plan, src_rel: str, dst_rel: str, src_text: str, dst_text: str
              *_move_lines(plan, plan.removal, src_rel, dst_rel, dst_text, effective, dry_run=True)]
     if plan.insert is not None:
         lines.append("destination diff:")
-        lines.append(_task_diff(_escape_task_path(dst_rel), dst_text, plan.insert.new_text))
+        lines.append(_note_diff(_escape_task_path(dst_rel), dst_text, plan.insert.new_text))
     lines.append("source diff:")
-    lines.append(_task_diff(_escape_task_path(src_rel), src_text, plan.removal.new_text))
+    lines.append(_note_diff(_escape_task_path(src_rel), src_text, plan.removal.new_text))
     return "\n".join(lines)
 
 
