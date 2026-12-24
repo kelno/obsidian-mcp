@@ -454,7 +454,8 @@ async def list_notes(
     the indexed content hash changes.
 
     Args:
-        folder: Vault-relative folder path (e.g. "Cards/", "Projects/"). Empty for vault root.
+        folder: Vault-relative folder prefix (e.g. "Cards/", "Projects/"; without its final "/" it also matches
+            "Cards 2/"). Empty for vault root.
         limit: Maximum number of results (default 50).
         tags: Optional list of tag names; only notes carrying ALL listed tags match, in any case,
             nested ones (`a/b`) with their parent (e.g. ["idea"]).

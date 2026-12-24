@@ -112,3 +112,14 @@ async def test_a_tag_holding_like_wildcards_matches_only_itself(indexed):
     await indexed({"a.md": "#a_b/c\n", "b.md": "#axb/c\n"})
     out = str(await tools.list_notes_impl(tags=["a_b"]))
     assert "`a.md`" in out and "`b.md`" not in out
+
+
+@pytest.mark.parametrize("folder", ["/", ".", "./", "/Food/", "./Food/", "Food/", ""])
+async def test_a_folder_is_read_however_it_is_spelled(indexed, folder):
+    """`list_notes` itself prints the root as `/`, and `list_files` takes `.`: an empty answer would read as an
+    empty vault."""
+    await indexed({"Food/Vin.md": "vin\n", "Else.md": "vin\n"})
+    out = str(await tools.list_notes_impl(folder=folder))
+    assert "`Food/Vin.md`" in out
+    assert ("`Else.md`" in out) == (folder.strip("./") == "")
+    assert "`Food/Vin.md`" in str(await tools.search_notes_impl("vin", folder=folder))

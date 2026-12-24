@@ -236,6 +236,9 @@ which an AST test enforces. Weight `C` is unused.
 - **A note's tags** (`vault.extract_tags`, fork, D-125) are what Obsidian reads: inline ones by
   `vault.NOTE_TAG_RE`, frontmatter ones without a written `#`, a string split at
   spaces and commas, empty items dropped, accents composed (NFC).
+- **The `folder` filter** (`filters.folder_prefix_clause`, fork, D-125) is a prefix of the
+  vault-relative path; `/`, `.` and a leading `/` or `./` are read from the root,
+  where they answered that the vault holds no note.
 - **The `tags` filter** (`filters.tag_clause`, fork, D-125) matches in any case and a
   parent with its nested tags, as Obsidian does, and takes the `#` `get_tags` prints:
   an exact match answered "no notes" for a tag that exists. The owner's matching

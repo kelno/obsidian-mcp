@@ -11,6 +11,7 @@ The system SHALL provide a single helper function that applies optional `folder`
 
 - **WHEN** the helper is invoked with `folder="Projects/100%/"`
 - **THEN** the helper SHALL escape LIKE wildcards (`%`, `_`, `\`) in the folder string and apply a `file_path LIKE 'Projects/100\%/%' ESCAPE '\'` predicate
+- **AND** `/`, `.` and a leading `/` or `./` SHALL be read from the vault root
 - **AND** the helper SHALL not apply a folder predicate when `folder` is None or empty string
 
 #### Scenario: Tag filter matches as Obsidian does

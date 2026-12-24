@@ -5,6 +5,7 @@ filters to a `select` over `NoteMetadata`. Inlining the equivalents in callers
 risks divergence (escape rules, containment semantics).
 """
 
+import re
 import unicodedata
 
 from sqlalchemy import Select, String, cast, func, or_, select
@@ -23,8 +24,9 @@ def folder_prefix_clause(folder: str):
     """The `folder` predicate: a prefix match on `notes_metadata.file_path`,
     with the LIKE wildcards (`%`, `_`, `\\`) escaped. Shared by
     `apply_note_filters` and `list_tasks` (#350), so both read a folder the
-    same way."""
-    escaped = _escape_like(folder)
+    same way: `/`, `.` and a leading `/` or `./` all start at the vault's root,
+    since the tools show the root as `/` and `list_files` takes `.`."""
+    escaped = _escape_like(re.sub(r"^(?:\.?/+)+|^\.$", "", folder))
     return NoteMetadata.file_path.like(f"{escaped}%", escape="\\")
 
 
