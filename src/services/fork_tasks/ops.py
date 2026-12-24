@@ -943,24 +943,31 @@ DETAIL_INDENT = "    "
 DETAIL_MARKER = "- "
 
 
-def task_block_end(lines: list[tuple[str, str]], index: int, path: str) -> int:
-    """The index one past the last line under the top-level task at `index`: the indented lines below it, blank
-    lines between them included, as upstream's `continuation_block` reads a task's block (trailing blank lines
-    stay where they are).
-
-    A line in the block that is a quote line or a code fence is refused, as upstream's `move_task` refuses it: a
-    fence moved without the rest of its block, or a quote moved under another item, would change how the lines
-    around it are read.
-    """
+def lines_under_end(lines: list[tuple[str, str]], index: int) -> int:
+    """The index one past the last line under the task at `index`: the indented lines below it, blank lines between
+    them included, as upstream's `continuation_block` reads a task's block, without the blank lines after them."""
     from src.services.task_write import continuation_block
 
     contents = [c for c, _ in lines]
     end = continuation_block(contents, index)
     # Upstream counts any deeper quote as belonging, but an unindented `>` ends a list item in CommonMark, so a
-    # callout after the task is not under it.
-    end = next((j for j in range(index + 1, end) if contents[j].startswith(">")), end)
+    # callout after a task outside one is not under it.
+    if not contents[index].startswith(">"):
+        end = next((j for j in range(index + 1, end) if contents[j].startswith(">")), end)
     while end > index + 1 and not contents[end - 1].strip():
         end -= 1
+    return end
+
+
+def task_block_end(lines: list[tuple[str, str]], index: int, path: str) -> int:
+    """`lines_under_end` of the top-level task at `index`, for moving its block.
+
+    A line in the block that is a quote line or a code fence is refused, as upstream's `move_task` refuses it: a
+    fence moved without the rest of its block, or a quote moved under another item, would change how the lines
+    around it are read.
+    """
+    contents = [c for c, _ in lines]
+    end = lines_under_end(lines, index)
     for j in range(index + 1, end):
         stripped = contents[j].lstrip(" \t")
         if stripped.startswith(">"):

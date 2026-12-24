@@ -11425,6 +11425,7 @@ async def set_task_status_impl(
                     uid, "set_task_status", target.rel, [expected_line], task_settings, registry)),
                     by_line, named_path)
             result = list(change.tasks)
+            under = _task_ops.lines_under_end(located.lines, located.index) - located.index - 1
             if settings.tasks_always_id and result:
                 # Every task carries an id. A recurring task ticked done hands
                 # its id to its next occurrence, so the id keeps naming the
@@ -11491,6 +11492,14 @@ async def set_task_status_impl(
             written.notes = (written.notes or []) + [
                 f"This task repeats, so its next occurrence was written at line {next_line} ({where}), as the "
                 f"Tasks plugin writes it.{tail}"]
+            if under and len(result) == 2 and change.next_index == 0:
+                # The plugin's placement, kept, so the task still to do has lost its context unless the agent is told.
+                first_under = reported_line + 1
+                at = f"line {first_under}" if under == 1 else f"lines {first_under}-{first_under + under - 1}"
+                written.notes.append(
+                    f"The {under} line{'s' if under > 1 else ''} indented under the task stayed under the done one, at "
+                    f"{at}, as the Tasks plugin leaves them, so the next occurrence has none. What it still needs "
+                    f"(its context, its subtasks), move right under line {next_line} with edit_note, unchanged.")
             upcoming = result[change.next_index]
             ticked = located.task
             if settings.tasks_always_id:

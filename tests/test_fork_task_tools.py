@@ -434,6 +434,33 @@ async def test_ticking_a_recurring_task_writes_its_next_occurrence_above_it(vaul
     assert REINDEXED == [("n.md", read(vault, "n.md"))]
 
 
+async def test_a_recurring_tick_says_where_the_lines_under_the_task_stayed(vault):
+    line = "- [ ] water plants 🔁 every week 📅 2026-10-31"
+    under = "    - the key is at Ann's\n\n    - [ ] feed them\n"
+    result = await status(vault, f"{line}\n{under}- [ ] other\n", 1, line, status="done")
+    assert read(vault, "n.md").splitlines()[1].startswith("- [x]")
+    assert read(vault, "n.md").endswith(under + "- [ ] other\n")
+    [stayed] = [n for n in result.notes if "stayed under" in n]
+    assert "3 lines" in stayed and "lines 3-5" in stayed and "line 1" in stayed
+
+
+async def test_a_recurring_tick_in_a_callout_counts_the_callouts_own_nested_lines(vault):
+    line = "> - [ ] a 🔁 every day 📅 2026-10-31"
+    result = await status(vault, f"> [!todo]\n{line}\n>     - why\n> - [ ] b\n", 2, line, status="done")
+    assert any("1 line " in n and "at line 4" in n for n in result.notes)
+
+
+async def test_a_recurring_tick_whose_next_occurrence_has_the_lines_says_nothing_about_them(vault):
+    line = "- [ ] a 🔁 every day 📅 2026-10-31"
+    write_settings(vault, {**OWNER_SETTINGS, "recurrenceOnNextLine": True})
+    result = await status(vault, f"{line}\n    - why\n", 1, line, status="done")
+    assert not any("stayed under" in n for n in result.notes)
+    write_settings(vault)
+    line = "- [ ] a 🔁 every day 🏁 delete 📅 2026-10-31"
+    result = await status(vault, f"{line}\n    - why\n", 1, line, status="done")
+    assert not any("stayed under" in n for n in result.notes)
+
+
 async def test_next_occurrence_below_with_the_plugin_setting(vault):
     write_settings(vault, {**OWNER_SETTINGS, "recurrenceOnNextLine": True})
     text = "- [ ] a 🔁 every day 📅 2026-10-31"
