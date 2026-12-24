@@ -308,3 +308,28 @@ async def test_a_bare_name_obsidian_would_have_to_choose_between_two_notes_is_no
     assert vault["Src/s.md"] == "[[A/log2]]\n"
     await vault.move("B/New2.md", "B/Log.md")
     assert vault["Src/t.md"] == "[[A/Log]]\n"
+
+
+@pytest.mark.parametrize("name, written", [
+    ("L'été", "'[[L''été|l''ancien]]'"),
+    ("L'été", '"[[L\'\\xE9t\\xE9]]"'),
+    ("a\\b", '"[[a\\\\b#x \\"y\\"]]"'),
+])
+async def test_a_name_escaped_in_its_quotes_is_the_note_s(vault, name, written):
+    """Read as written, `'[[L''été]]'` named no note, so the link stayed behind, unsaid."""
+    vault[f"{name}.md"] = f"---\nself: {written}\n---\nx\n"
+    vault["S.md"] = f"---\nup: {written}\n---\n[[{name}]]\n"
+    before = yaml.safe_load(written)
+    out = await vault.move(f"{name}.md", "L'hiver.md")
+    now = before.replace(name, "L'hiver")
+    assert yaml.safe_load(vault["S.md"].split("---\n")[1]) == {"up": now}, out
+    assert yaml.safe_load(vault["L'hiver.md"].split("---\n")[1]) == {"self": now}, out
+    assert vault["S.md"].endswith("---\n[[L'hiver]]\n")
+
+
+async def test_a_property_link_left_behind_is_named(vault, monkeypatch):
+    vault["Old.md"] = "x\n"
+    vault["S.md"] = '---\nup: "[[Ol\\x64]]"\n---\n[[Old]]\n'
+    monkeypatch.setattr(tools, "_as_its_quotes_read", lambda content: lambda start, raw: raw)
+    out = await vault.move("Old.md", "New.md")
+    assert "S.md" in out and "by hand" in out

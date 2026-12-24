@@ -6704,6 +6704,10 @@ def _rewrite_links_in_text(
         """
         return content[start:start + len(masked_slice)] == masked_slice
 
+    # A property's quotes may escape what a link holds. Every part of a rewrite is
+    # put together as it reads, and escaped again when it is spliced in.
+    plain = _as_its_quotes_read(content)
+
     from_stem = PurePosixPath(from_rel).stem
 
     def _renamed_display(display: str) -> str:
@@ -6732,8 +6736,8 @@ def _rewrite_links_in_text(
         target_raw = m.group("target")
         if not _unmasked_target(m.start("target"), target_raw):
             continue
-        rest = _kept(m.start("rest"), m.group("rest") or "")
-        target, escape = split_table_pipe(target_raw, rest.startswith("|"))
+        rest = plain(m.start("rest"), _kept(m.start("rest"), m.group("rest") or ""))
+        target, escape = split_table_pipe(plain(m.start("target"), target_raw), rest.startswith("|"))
         target = target.strip()
         if not target:
             continue
@@ -6762,14 +6766,14 @@ def _rewrite_links_in_text(
     for link in scan_md_links(masked, **MDLINK_REWRITE_FLAGS):
         if not _unmasked_target(link.href_start, link.href):
             continue
-        href = link.href.strip()
+        href = plain(link.href_start, link.href).strip()
         if not href or is_web_href(href):
             continue
         new_path = _new_path(unquote(href).removesuffix(".md"))
         if new_path is None:
             continue
-        anchor = _kept(link.anchor_start, link.anchor)
-        text = _kept(link.text_start, link.text)
+        anchor = plain(link.anchor_start, _kept(link.anchor_start, link.anchor))
+        text = plain(link.text_start, _kept(link.text_start, link.text))
         if new_path == to_rel:
             text = _renamed_display(text)
         # Resolved from where the source is now, written relative to where it
@@ -6796,21 +6800,57 @@ def _still_names_old_place(content: str, from_rel: str, source_path: str, output
                            pre_move_index: dict, post_move_index: dict) -> bool:
     """Whether `content`, once rewritten, still holds a link the move breaks: a form the
     rewriter doesn't write, such as `[text](<Old.md>)`. The result then says so."""
-    from src.services.links import FULL_NOTE, extract_links, resolve_target
+    from src.services.links import FULL_NOTE, extract_links, extract_property_links, resolve_target
+    from src.services.vault import parse_frontmatter
 
     moved = pre_move_index["paths"].get(from_rel)
     return any(
         resolve_target(link.target, source_path, pre_move_index) == moved
         and resolve_target(link.target, output_path, post_move_index) != moved
-        for link in extract_links(content, context=FULL_NOTE)
+        for link in (*extract_links(content, context=FULL_NOTE), *extract_property_links(parse_frontmatter(content)[0]))
     )
+
+
+def _as_its_quotes_read(content: str):
+    """A function from a position in `content` and the text there to that text as it reads: in a quoted
+    property, `L''été` is `L'été`. Elsewhere, the text itself."""
+    from src.services.vault import parse_frontmatter_diagnose
+
+    spans: list[tuple[int, int, str]] | None = None
+
+    def read(start: int, raw: str) -> str:
+        nonlocal spans
+        if "''" not in raw and "\\" not in raw:
+            return raw
+        if spans is None:
+            diagnosis = parse_frontmatter_diagnose(content)[2]
+            spans = []
+            if diagnosis.valid and diagnosis.yaml_text:
+                at = diagnosis.block.index(diagnosis.yaml_text)
+                spans = [(at + s.start_mark.index, at + s.end_mark.index, s.style)
+                         for s in _yaml_scalars(diagnosis.yaml_text) if s.style in ("'", '"')]
+        for begin, end, style in spans:
+            if begin < start < end:
+                return _read_quoted(raw, style)
+        return raw
+
+    return read
+
+
+def _read_quoted(raw: str, style: str) -> str:
+    """Part of a quoted YAML text, read. As it is when the part doesn't stand alone, such as half an escape."""
+    try:
+        return yaml.safe_load(style + raw + style)
+    except yaml.YAMLError:
+        return raw
 
 
 def _splice_keeping_properties(content: str, rewrites: list[tuple[int, int, str]], source_path: str) -> str:
     """`_splice_rewrites`, with each new name in a property escaped as the quotes around that link need.
 
     `up: '[[Old]]'` renamed to `L'été` must become `up: '[[L''été]]'`, while
-    `"[[Old]]"` and a plain value take the name as it is. Refused unless every
+    `"[[Old]]"` and a plain value take the name as it is. The new texts come as
+    they read (`_as_its_quotes_read`). Refused unless every
     property then reads as before with the new names in it.
     """
     from src.services.vault import parse_frontmatter_diagnose
@@ -6829,14 +6869,14 @@ def _splice_keeping_properties(content: str, rewrites: list[tuple[int, int, str]
         if start >= block_end:
             pass
         elif i >= 0 and end <= at + scalars[i].end_mark.index:
-            # What the link keeps, such as its display text, is escaped already, so it is read before it is escaped.
-            escapes = {"'": [("'", "''")], '"': [("\\", "\\\\"), ('"', '\\"')]}.get(scalars[i].style, [])
-            old = content[start:end]
-            for plain, written in reversed(escapes):
-                old, new = old.replace(written, plain), new.replace(written, plain)
+            style, old = scalars[i].style, content[start:end]
+            if style in ("'", '"'):
+                old = _read_quoted(old, style)
             expected[i] = expected[i].replace(old, new)
-            for plain, written in escapes:
-                new = new.replace(plain, written)
+            if style == "'":
+                new = new.replace("'", "''")
+            elif style == '"':
+                new = json.dumps(new, ensure_ascii=False)[1:-1]
         elif i + 1 < len(starts) and starts[i + 1] < end:
             # `up: [[Old]]` with no quotes is a list in a list, whose scalar is the name.
             expected[i + 1] = new.strip("[]")
