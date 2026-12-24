@@ -126,6 +126,10 @@ reads `Artist - Song` as "without song", so a search for a note's exact title
 answered that it does not exist. `-draft`, attached to its word, still
 excludes, and a quoted phrase is left as it is.
 
+A query of stop words only parses to nothing under every config, and matches
+nothing whatever the vault holds, so `keyword_search` says that nothing was
+searched rather than "No results" (fork, D-125).
+
 `matched_terms` is per config: for each config whose parse is a plain
 conjunction of ≤ 32 units, the count of its positive units present in the
 vector over that count; the row renders the pair with the greatest ratio

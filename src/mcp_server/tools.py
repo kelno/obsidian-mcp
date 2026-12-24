@@ -2309,6 +2309,9 @@ async def search_notes_impl(
             counts=counts,
         )
     hidden = _private_hidden_suffix(counts)
+    if counts.get("stop_words_only"):
+        return (f"'{query}' holds only words the keyword index leaves out (stop words such as `it` or `the`), so "
+                "nothing was searched. Add a more specific word, or use `semantic_search`.")
     if not results:
         return f"No results for '{query}'" + hidden
     return render_keyword_results(query, results, full_page=len(results) >= limit) + hidden

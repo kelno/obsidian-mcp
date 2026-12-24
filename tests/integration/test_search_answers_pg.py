@@ -151,3 +151,11 @@ async def test_a_neighborhood_is_truncated_only_when_a_note_is_left_out(indexed)
     assert "truncated" not in str(await tools.get_neighborhood_impl("Hub.md", depth=2, limit=3))
     cut = str(await tools.get_neighborhood_impl("Hub.md", depth=2, limit=2))
     assert "2 notes, truncated" in cut
+
+
+async def test_a_query_of_stop_words_only_is_not_called_a_miss(indexed, monkeypatch):
+    monkeypatch.setattr(settings, "fts_configs", ["english"])
+    await indexed({"n.md": "it is there\n"})
+    out = str(await tools.search_notes_impl("it is"))
+    assert "nothing was searched" in out
+    assert str(await tools.search_notes_impl("zorglub")) == "No results for 'zorglub'"

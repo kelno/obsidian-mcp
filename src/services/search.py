@@ -354,6 +354,8 @@ class KeywordArm:
     any_query: object = None
     plan: FallbackPlan | None = None
     fallback: str = "not_needed"
+    #: No config left a word to look for, so the empty answer is no evidence.
+    stop_words_only: bool = False
 
 
 async def keyword_arm_rows(
@@ -383,12 +385,15 @@ async def keyword_arm_rows(
 
     snippet_rows = settings.keyword_snippet_rows
     plan: FallbackPlan | None = None
+    stop_words_only = False
     fallback = "not_needed"
     any_query = None
     if len(results) < limit or snippet_rows > 0:
         # PostgreSQL's parse of the caller's query, never the caller's string
         # (design D3). Needed for the fallback and for `matched_terms`.
-        plan = fallback_plan(await _parsed_texts(session, query))
+        parsed = await _parsed_texts(session, query)
+        plan = fallback_plan(parsed)
+        stop_words_only = all(p == "" for p in parsed)
     if len(results) < limit:
         if plan is not None and plan.eligible:
             any_query = fallback_tsquery(plan, query)
@@ -403,7 +408,7 @@ async def keyword_arm_rows(
             fallback = "skipped"
     return KeywordArm(
         rows=results, and_query=and_query, any_query=any_query, plan=plan,
-        fallback=fallback,
+        fallback=fallback, stop_words_only=stop_words_only,
     )
 
 
@@ -607,7 +612,8 @@ async def full_text_search(
     sets `counts["private_hidden"]` to the number of private matches that
     would have been among these results: every one when the results did not
     fill the limit, else those ranked ahead of the last result shown; at
-    most `limit`, as for the vector searches.
+    most `limit`, as for the vector searches. `counts["stop_words_only"]` says
+    whether the query left nothing to look for.
     """
     limit = max(1, min(limit, 500))
 
@@ -642,6 +648,8 @@ async def full_text_search(
         frontmatter=frontmatter, user_id=user_id, private=private,
     )
     results = arm.rows
+    if counts is not None:
+        counts["stop_words_only"] = arm.stop_words_only
     if private is not None and counts is not None:
         counts["private_hidden"] = await _count_private_hidden(
             session, arm, limit=limit, folder=folder, tags=tags, frontmatter=frontmatter,
