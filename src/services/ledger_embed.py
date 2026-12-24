@@ -392,13 +392,14 @@ async def meaning_search(session: AsyncSession, uid: int | None, query: str, fil
 
 # ── Reset (make reset-embeddings, the panel's reset) ─────────────────────────
 
-async def reset_vectors(session: AsyncSession, dim: int) -> None:
-    """Drop every ledger vector, retype the column, mark every entry unembedded.
+async def reset_vectors(session: AsyncSession, dim: int | None = None) -> None:
+    """Drop every ledger vector, retype the column when `dim` is given, mark every entry unembedded.
 
     Called by both reset paths inside their own locked transaction, beside the
     notes' reset, so the ledger's vectors are never left in the previous
     model's space under the new fingerprint. The sweep rebuilds them.
     """
     await session.execute(delete(LedgerEmbedding))
-    await session.execute(text(f"ALTER TABLE ledger_embeddings ALTER COLUMN embedding TYPE vector({int(dim)})"))
+    if dim is not None:
+        await session.execute(text(f"ALTER TABLE ledger_embeddings ALTER COLUMN embedding TYPE vector({int(dim)})"))
     await session.execute(update(LedgerEntry).values(embedded_hash=None).execution_options(synchronize_session=False))

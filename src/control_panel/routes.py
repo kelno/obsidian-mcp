@@ -2559,7 +2559,11 @@ async def _health_strip(session: AsyncSession, user) -> dict:
     uid = _scope_user_id(user)
     is_admin = _is_admin(user)
 
-    runs = await recent_indexer_runs(session, uid, limit=1)
+    # The index and embed stages each write their own row, so the newest one
+    # alone says "ok" while the other stage fails on every tick. When the
+    # process says something is wrong, the newest row that says so too is the
+    # one to show; with none, the strip says "degraded".
+    runs = await recent_indexer_runs(session, uid)
     last_run = runs[0] if runs else None
     degraded = (
         indexer_health.failing_now(uid) or indexer_health.snapshot()["status"] == "degraded"
@@ -3193,6 +3197,10 @@ async def trigger_reembed(
                 await fresh.execute(
                     update(NoteMetadata).values(embedded_content_hash=None)
                 )
+                # The agent ledger's vectors share the fingerprint, as in the
+                # dimension reset: left in place, they would pass for vectors
+                # of the configuration recorded below.
+                await ledger_embed.reset_vectors(fresh)
                 # And the fingerprint, in that same locked transaction. This
                 # path wipes every vector, so the rows the next startup will
                 # verify are the rows the *current* configuration is about to

@@ -2260,3 +2260,23 @@ async def test_words_joined_by_a_slash_are_found_one_by_one(ctx):
     q = await add_quirk("ledger_add/ledger_update refuse a tab")
     for query in ("ledger_update", "ledger_add/ledger_update"):
         assert [e.ref for e in (await tools.ledger_search_impl(query=query, mode="words")).by_words] == [q.ref], query
+
+
+async def test_reembed_leaves_no_ledger_vector_of_the_previous_configuration(sessionmaker, ctx, monkeypatch):
+    from src.control_panel import routes
+    from src.services.index_state import KEY_EMBEDDING_FINGERPRINT, embedding_fingerprint, get_state, set_state
+
+    await add_quirk("An entry")
+    await embed_all(sessionmaker)
+    async with sessionmaker() as s:   # those vectors were built under another configuration
+        await set_state(s, KEY_EMBEDDING_FINGERPRINT, '{"model":"previous"}'); await s.commit()
+    monkeypatch.setattr(routes, "async_session", sessionmaker)
+    monkeypatch.setattr(routes, "_spawn", lambda c: c.close())
+    async with sessionmaker() as s:
+        r = await routes.trigger_reembed(token=routes._reembed_serializer().dumps("x"), request=None, session=s, user=object())
+    assert r.status_code == 303
+    async with sessionmaker() as s:
+        assert await get_state(s, KEY_EMBEDDING_FINGERPRINT) == embedding_fingerprint()
+        trusted = (await s.execute(text("SELECT count(*) FROM ledger_entries WHERE embedded_hash = content_hash"))).scalar()
+        vectors = (await s.execute(text("SELECT count(*) FROM ledger_embeddings"))).scalar()
+    assert (trusted, vectors) == (0, 0)
