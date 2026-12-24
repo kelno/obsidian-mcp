@@ -328,3 +328,17 @@ async def test_list_reports_recent_mtime(vault):
     result = await tools.list_files_impl(".")
     assert "fresh.txt" in result
     assert Path(str(vault / "fresh.txt")).exists()
+
+
+async def test_an_entry_that_cannot_be_read_does_not_hide_its_folder(vault):
+    """One broken link, or a file synced away mid-listing, would else answer that the folder doesn't exist."""
+    folder = vault / "Mixed"
+    folder.mkdir()
+    (folder / "a.txt").write_text("x")
+    (folder / "broken.txt").symlink_to("gone.txt")
+    (folder / "outside.txt").symlink_to("/etc/hostname")
+    for recursive in (False, True):
+        out = str(await tools.list_files_impl("Mixed", recursive=recursive))
+        assert "3 entries" in out and "- `Mixed/a.txt` (1B" in out
+        assert "- `Mixed/broken.txt` (can't be read" in out and "- `Mixed/outside.txt` (can't be read" in out
+        assert str(vault) not in out and "/etc" not in out

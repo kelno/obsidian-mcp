@@ -839,6 +839,8 @@ All four enforce the same traversal guard and the same dot-dir guard (`is_hidden
 
 ### The `list_files` pattern cap (#204)
 
+An entry whose stat fails (a broken link, a link out of the vault, a file Syncthing removed mid-listing) is listed as unreadable, by its own path: it made the whole listing answer `not_found`, with the server's absolute path in it.
+
 `list_dir` refuses a `pattern` longer than `MAX_LIST_PATTERN_CHARS` (1,024)
 with a `ValueError` — the exception `list_files_impl` already maps to an
 in-band refusal — and the message names the constant.

@@ -3295,7 +3295,9 @@ def list_dir(
 
     Returns ``(entries, truncated)``. Each entry is a dict with
     ``path`` (vault-relative POSIX), ``is_dir``, ``size`` (bytes), and
-    ``mtime`` (epoch float). Dot-directories — and a dot-directory `folder` —
+    ``mtime`` (epoch float), or ``unreadable`` instead of the last two for a
+    broken link, a link out of the vault, or a file gone since the folder was
+    read. Dot-directories — and a dot-directory `folder` —
     are rejected/omitted via `validate_visible_path`.
 
     Non-recursive (default): immediate children only — subdirectories (always)
@@ -3329,9 +3331,15 @@ def list_dir(
     vault = _vault_root(user_id).resolve()
 
     def _entry(p: Path, is_dir: bool) -> dict:
-        st = p.stat()
+        try:
+            st = p.stat()
+            shown = p.resolve().relative_to(vault)
+        except (OSError, ValueError):
+            # Listed all the same: one such entry must not make the whole
+            # folder look missing.
+            return {"path": p.relative_to(vault).as_posix(), "is_dir": False, "unreadable": True}
         return {
-            "path": p.resolve().relative_to(vault).as_posix(),
+            "path": shown.as_posix(),
             "is_dir": is_dir,
             "size": st.st_size,
             "mtime": st.st_mtime,

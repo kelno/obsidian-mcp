@@ -8903,7 +8903,9 @@ async def list_files_impl(
         header += ", truncated"
     lines = [header + ":\n"]
     for e in entries:
-        if e["is_dir"]:
+        if e.get("unreadable"):
+            lines.append(f"- `{e['path']}` (can't be read: a broken link, a link out of the vault, or a file just removed)")
+        elif e["is_dir"]:
             lines.append(f"- 📁 `{e['path']}/`")
         else:
             mod = datetime.fromtimestamp(e["mtime"], timezone.utc).strftime(
