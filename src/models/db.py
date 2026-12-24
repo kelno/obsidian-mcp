@@ -2801,7 +2801,7 @@ class LedgerEntryWords(Base):
     """An entry's search words, stored (migration 1005): derived, like its vectors.
 
     `words` is `ledger.search_document()` as computed for the entry at
-    `revision` under the ordered `FTS_CONFIGS` named in `configs`. A row is
+    `revision` under the text form and ordered `FTS_CONFIGS` named in `configs`. A row is
     current only while both still match the entry and the settings; a search
     reads current rows through the GIN index and computes the words of every
     other entry on the spot, so a missing or outdated row costs speed, never a

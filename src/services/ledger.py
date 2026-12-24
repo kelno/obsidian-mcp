@@ -778,22 +778,31 @@ async def view_hints(session: AsyncSession, uid: int | None, topic_ids: list[int
 def search_document():
     """The words an entry is found by: its ref, title, body and own fields.
 
+    Slashes are read as spaces, here and in `tsquery_for`: PostgreSQL takes
+    `ledger_add/ledger_update` for one path, which neither name would find.
+    A change to this text changes `WORDS_FORM`.
+
     The one expression for them: `store_words` stores it per entry, and
     `words_hits` computes it on the spot for an entry without a current
     stored row, so both give the same vector and the same rank.
     """
-    doc = func.concat_ws(" ", LedgerEntry.ref, *text_columns())
+    doc = func.replace(func.concat_ws(" ", LedgerEntry.ref, *text_columns()), "/", " ")
     parts = [func.to_tsvector(literal(cfg).cast(text_regconfig()), doc) for cfg in settings.fts_configs]
     return reduce(lambda a, b: a.op("||")(b), parts)
 
 
+#: Which text `search_document` reads, part of a stored row's key, so that rows of another form are
+#: computed again rather than read.
+WORDS_FORM = "slash-split"
+
+
 def words_configs() -> str:
-    """The `FTS_CONFIGS` a stored row's words are computed under, in order.
+    """The form and the `FTS_CONFIGS` a stored row's words are computed under, in order.
 
     In order, not sorted: `||` shifts the right vector's positions, which
     `ts_rank_cd` reads, so another order can give other ranks.
     """
-    return ",".join(settings.fts_configs)
+    return f"{WORDS_FORM}:{','.join(settings.fts_configs)}"
 
 
 def _current_words():
@@ -903,7 +912,8 @@ def text_regconfig():
 
 
 def tsquery_for(query: str, *, any_word: bool = False):
-    """The query as a tsquery under every configured FTS config (OR-ed)."""
+    """The query as a tsquery under every configured FTS config (OR-ed), read as `search_document` is."""
+    query = query.replace("/", " ")
     if any_word:
         words = dict.fromkeys(re.findall(r"\w{3,}", query.lower()))
         query = " or ".join(words) if words else query

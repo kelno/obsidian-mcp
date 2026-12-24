@@ -2254,3 +2254,9 @@ async def test_a_removed_entrys_ref_is_not_reused_after_an_export_and_import(ses
     path.write_text(json.dumps({"counters": {"quirks": 3}}), encoding="utf-8")
     with pytest.raises(ledger_import.ImportError_, match="counters"):
         await ledger_import.run(args)
+
+
+async def test_words_joined_by_a_slash_are_found_one_by_one(ctx):
+    q = await add_quirk("ledger_add/ledger_update refuse a tab")
+    for query in ("ledger_update", "ledger_add/ledger_update"):
+        assert [e.ref for e in (await tools.ledger_search_impl(query=query, mode="words")).by_words] == [q.ref], query
