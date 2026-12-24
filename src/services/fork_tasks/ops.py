@@ -621,14 +621,16 @@ def with_block_id(task: tf.Task, previous_id: str = "", others: frozenset[str] |
 
 
 #: A line ending with a block id, as Obsidian reads one.
-_LINE_BLOCK_ID_RE = re.compile(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$", re.MULTILINE)
+_LINE_BLOCK_ID_RE = re.compile(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$")
 
 
 def note_block_ids(text: str, except_lines: tuple[int, ...] = ()) -> set[str]:
     """Every block id a line of `text` ends with, except at the 1-based `except_lines`."""
     skip = set(except_lines)
     out = set()
-    for number, line in enumerate(text.splitlines(), start=1):
+    # The scanner's lines, which `except_lines` counts in: `str.splitlines` also breaks at U+2028 or a form feed,
+    # so a task below one would find its own block id on "another" line and lose it.
+    for number, (line, _) in enumerate(split_lines(text), start=1):
         if number in skip:
             continue
         if (m := _LINE_BLOCK_ID_RE.search(line)) is not None:

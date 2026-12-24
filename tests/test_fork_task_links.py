@@ -142,6 +142,15 @@ async def test_no_block_id_another_line_of_the_note_already_has(indexed, blocks,
     assert result.open_url == BASE + "n"
 
 
+@pytest.mark.parametrize("break_", [" ", "\x0c", "\x85"])
+async def test_a_unicode_line_break_above_a_task_does_not_cost_it_its_block_id(indexed, blocks, break_):
+    note(indexed, "n.md", f"pasted{break_}text\n- [ ] a 🆔 x1 ^x1\n")
+    assert (await tools.edit_task_impl(id="x1", priority="high")).error is None
+    assert read(indexed, "n.md").endswith("\n- [ ] a 🆔 x1 ⏫ ^x1\n")
+    assert (await tools.set_task_status_impl(id="x1", status="done")).error is None
+    assert read(indexed, "n.md").endswith(" ^x1\n")
+
+
 async def test_a_rename_to_an_id_no_block_can_hold_drops_the_old_block(indexed, blocks):
     note(indexed, "n.md", "- [ ] c 🆔 c1 ^c1\n")
     await tools.edit_task_impl(id="c1", new_id="c_2")
