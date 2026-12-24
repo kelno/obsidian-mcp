@@ -172,3 +172,13 @@ async def test_a_slash_in_a_title_or_alias_does_not_hide_its_words(indexed):
     await indexed({"n.md": "---\ntitle: Entrée/Sortie\naliases: [Input/Output]\n---\nx\n"})
     for query in ("Sortie", "output"):
         assert "`n.md`" in str(await tools.search_notes_impl(query))
+
+
+@pytest.mark.parametrize("stored, asked", [("NFD", "NFC"), ("NFC", "NFD")])
+async def test_accents_match_whatever_their_unicode_form(indexed, stored, asked):
+    """Text pasted from macOS or a PDF holds decomposed accents, which look the same and match nothing."""
+    from unicodedata import normalize
+
+    await indexed({"n.md": normalize(stored, "La crème pâtissière\n")})
+    out = str(await tools.search_notes_impl(normalize(asked, "pâtissière")))
+    assert "`n.md`" in out and "«pâtissière»" in out

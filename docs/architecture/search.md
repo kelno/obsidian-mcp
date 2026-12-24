@@ -132,6 +132,11 @@ token. The configs, and so the fingerprint, are the same; a stored vector gets
 the words when its note is next indexed, which an extraction-version bump or
 `make rebuild-tsvectors` does for all.
 
+**Accents are composed (NFC) on both sides (fork, D-125)**, by `fts.composed`:
+text pasted from macOS or a PDF holds an accent apart from its letter, reads
+the same and matched nothing. The stored excerpt is composed too, so the
+match is highlighted. Accents still count: `creme` does not find `crème`.
+
 **A hyphen standing alone is punctuation (fork, D-125).** Every query goes
 through `fts.websearch_text` first, `ledger_search`'s included: PostgreSQL
 reads `Artist - Song` as "without song", so a search for a note's exact title

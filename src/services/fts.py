@@ -81,6 +81,7 @@ eligible and ineligible configs a query produces.
 """
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from functools import reduce
 
@@ -345,6 +346,13 @@ def note_aliases(frontmatter: dict | None) -> list[str]:
 SLASH_WORD_MAX_CHARS = 256
 
 
+def composed(value: str) -> str:
+    """`value` with each accent in one character (NFC). Text pasted from macOS
+    or a PDF holds them apart, which reads the same and matches nothing, so
+    what is indexed and what is asked both go through here."""
+    return unicodedata.normalize("NFC", value)
+
+
 def with_slash_words(value: str) -> str:
     """`value`, then the words it joins with slashes, each on its own.
 
@@ -359,18 +367,19 @@ def with_slash_words(value: str) -> str:
 
 def title_text(title: str) -> str:
     """The title for the vector's title bind."""
-    return with_slash_words(title)
+    return with_slash_words(composed(title))
 
 
 def body_binds(content: str) -> dict[str, str]:
     """The body for the vector's `:content` bind, and the excerpt stored with it."""
+    content = composed(content)
     return {"content": with_slash_words(content), "excerpt": excerpt_of(content)}
 
 
 def aliases_text(frontmatter: dict | None) -> str:
     """The aliases joined for the vector's `:aliases` bind, cut at
     `FTS_ALIASES_MAX_CHARS` characters."""
-    return with_slash_words("\n".join(note_aliases(frontmatter))[:FTS_ALIASES_MAX_CHARS])
+    return with_slash_words(composed("\n".join(note_aliases(frontmatter)))[:FTS_ALIASES_MAX_CHARS])
 
 
 def tags_text(tags: list[str] | None) -> str:
@@ -425,9 +434,9 @@ def websearch_text(query: str) -> str:
     A hyphen standing alone is punctuation (``Artist - Song``), but PostgreSQL
     reads it as "without the next word", which hides the note whose very title
     was asked for. Only a hyphen attached to its word excludes, as the tool
-    description says.
+    description says. Accents are composed, as in the index (:func:`composed`).
     """
-    return _QUOTED_OR_LONE_HYPHEN_RE.sub(lambda m: m[0] if m[0][0] == '"' else " ", query)
+    return _QUOTED_OR_LONE_HYPHEN_RE.sub(lambda m: m[0] if m[0][0] == '"' else " ", composed(query))
 
 
 def combined_tsquery(query: str):
