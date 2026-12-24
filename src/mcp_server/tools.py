@@ -5250,6 +5250,14 @@ async def create_note_impl(
 _LINK_EXCERPT_CHARS = 120
 
 
+#: Endings of the files Obsidian embeds that are not notes. A closed list, since
+#: a note's name may hold a dot (`[[Notes v1.2]]`).
+_ATTACHMENT_SUFFIXES = tuple(
+    ".avif .bmp .gif .jpeg .jpg .png .svg .webp .flac .m4a .mp3 .ogg .wav .3gp .mkv .mov .mp4 .ogv .webm .pdf "
+    ".base .canvas".split()
+)
+
+
 def _link_excerpt(link_text: str | None) -> str:
     """`link_text` flattened to one line and clipped, with an ellipsis when
     it was actually clipped (silent truncation reads as the note's real
@@ -5427,9 +5435,14 @@ async def get_links_impl(path: str, limit: int = 100) -> str:
     # owned set, and calling such a link "resolved" would print a `None` title
     # and path for it.
     resolved = [r for r in rows if r.resolved_id is not None]
-    dangling = [r for r in rows if r.resolved_id is None]
+    unresolved = [r for r in rows if r.resolved_id is None]
+    # The index holds notes only, so it can't say whether an attachment exists.
+    dangling, files = [], []
+    for r in unresolved:
+        (files if r.target_path.lower().endswith(_ATTACHMENT_SUFFIXES) else dangling).append(r)
     lines = [
-        f"`{path}` — {len(resolved)} resolved, {len(dangling)} dangling — "
+        f"`{path}` — {len(resolved)} resolved, {len(dangling)} dangling"
+        f"{f', {len(files)} to files' if files else ''} — "
         f"truncated: {truncated}:\n"
     ]
     if resolved:
@@ -5442,6 +5455,12 @@ async def get_links_impl(path: str, limit: int = 100) -> str:
     if dangling:
         lines.append("\n**Dangling:**")
         for r in dangling:
+            lines.append(
+                f"- {r.kind} → `{r.target_path}` — `{_link_excerpt(r.link_text)}`"
+            )
+    if files:
+        lines.append("\n**Files (attachments, not checked: `list_files` shows whether one exists):**")
+        for r in files:
             lines.append(
                 f"- {r.kind} → `{r.target_path}` — `{_link_excerpt(r.link_text)}`"
             )

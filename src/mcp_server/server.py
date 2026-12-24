@@ -786,7 +786,8 @@ async def get_links(path: str, limit: int = 100) -> str:
     """Outgoing links from `path` — both resolved and dangling.
 
     Useful for "what does this note depend on?" or finding broken references
-    that need follow-up notes.
+    that need follow-up notes. Links to attachments (images, PDFs, canvases) are
+    listed apart, unchecked, since the index holds notes only.
 
     The result carries a `truncated` field. `truncated: true` means this note
     holds more links than the indexer's per-note cap and the list is the first

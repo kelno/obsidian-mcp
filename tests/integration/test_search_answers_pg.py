@@ -123,3 +123,14 @@ async def test_a_folder_is_read_however_it_is_spelled(indexed, folder):
     assert "`Food/Vin.md`" in out
     assert ("`Else.md`" in out) == (folder.strip("./") == "")
     assert "`Food/Vin.md`" in str(await tools.search_notes_impl("vin", folder=folder))
+
+
+async def test_an_attachment_is_not_called_a_broken_link(indexed):
+    """The index holds notes only, so it can't say an image is missing."""
+    root = await indexed({"n.md": "![[photo.png]] [[Gone]] [[Notes v1.2]]\n"})
+    (root / "photo.png").write_bytes(b"x")
+    out = str(await tools.get_links_impl("n.md"))
+    assert "0 resolved, 2 dangling, 1 to files" in out
+    dangling, files = out.split("**Dangling:**")[1].split("**Files")
+    assert "Gone" in dangling and "v1.2" in dangling and "photo.png" not in dangling
+    assert "photo.png" in files and "not checked" in files
