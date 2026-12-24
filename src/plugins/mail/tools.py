@@ -731,7 +731,7 @@ async def save_mail_draft_impl(text: str, to: list[str] | None = None, subject: 
                 recipients, title = old.to or recipients, old.subject or title
                 thread = thread if parent is not None else (old.in_reply_to, old.references)
             draft = message.Draft(
-                sender=_sender_for(acct, parent or (dataclasses.replace(old, to=[], cc=[]) if old else None)),
+                sender=_sender_for(acct, dataclasses.replace(old, to=[], cc=[]) if old is not None else parent),
                 to=given_to if given_to or (old is not None and to is not None) else _readable(recipients),
                 cc=given_cc if cc is not None or old is None else _readable(old.cc),
                 bcc=given_bcc if bcc is not None or old is None else _readable(old.bcc),

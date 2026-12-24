@@ -518,6 +518,15 @@ async def test_a_replaced_draft_keeps_the_recipients_subject_and_thread_not_give
     assert emptied.to is None and emptied.bcc == ["c@example.com"]
 
 
+async def test_a_replaced_reply_keeps_the_address_the_owner_sends_it_from(inbox):
+    parent = await _id_of("Holiday photos")
+    inbox.add(OWNER, Mail("Drafts", OWNER, ["a@example.com"], "Re: Holiday photos", "Thansk.",
+                          when("2026-12-11 10:00")))
+    result = await call("save_mail_draft")(replaces=await _id_of("Re: Holiday photos", folder="Drafts"),
+                                           reply_to=parent, text="Thanks.")
+    assert result.sender == OWNER
+
+
 async def test_a_draft_with_attachments_is_never_replaced(inbox):
     inbox.add(OWNER, Mail("Drafts", OWNER, ["a@example.com"], "File", "See atached.", when("2026-12-11 10:00"),
                           attachments=[("file.pdf", "application/pdf", b"%PDF-1.4")]))
