@@ -714,6 +714,23 @@ async def test_a_change_across_folders_is_checked_whole_before_anything_changes(
     assert code(unlisted) == "not_found"
 
 
+async def test_a_change_cut_off_on_a_later_folder_never_says_its_emails_stayed(inbox, monkeypatch):
+    # The connection may break after the server did it, so only the agent's look can tell.
+    inbox.add(OWNER, Mail("Spam", "Shop <s@shop.example>", [OWNER], "Sale", "Now.", when("2026-12-11 10:00")))
+    emails = [await _id_of("Statement"), await _id_of("Sale", folder="Spam")]
+    move = mail_imap.Session.move
+
+    def breaking(session, uids, folder):
+        move(session, uids, folder)
+        if session.opened.name == "Spam":
+            raise mail_imap.MailError("mail_unavailable", "The connection broke; look before trying again.")
+
+    monkeypatch.setattr(mail_imap.Session, "move", breaking)
+    result = await call("move_mail")(emails=emails, folder="Archive")
+    assert "1 email was already moved" in result.error and "look before trying again" in result.error
+    assert "stayed" not in result.error
+
+
 async def test_nothing_is_moved_or_deleted_from_a_folder_that_gathers_others(inbox):
     eid = await _id_of("Statement", folder="All Mail")
     result = await call("delete_mail")(emails=[eid])

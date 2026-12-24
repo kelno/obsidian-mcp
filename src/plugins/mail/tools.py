@@ -927,7 +927,7 @@ async def _change(emails: list[str], action: str, check, apply) -> tuple[int, li
                 raise
             raise _Refusal(exc.code, f"{changed} email{'s' if changed > 1 else ''} {'were' if changed > 1 else 'was'} "
                            f"already {action}{f' to {destination!r}' if destination else ''}, but then this failed "
-                           f"for the emails in {eid.folder!r}, which stayed as they were: {exc.message}") from exc
+                           f"for the emails in {eid.folder!r}: {exc.message}") from exc
         if count == 0:
             notes.append(f"None of the {len(uids)} email{'s' if len(uids) > 1 else ''} given in {eid.folder!r} is "
                          "there any more (moved or deleted since listed), so nothing changed there.")
