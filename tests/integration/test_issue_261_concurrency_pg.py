@@ -293,7 +293,7 @@ async def test_named_publication_move_import_quota_and_logging_real_sessions(env
     async def fetched(*args, **kwargs):
         async def chunks():
             yield b'imported bytes'
-        yield SimpleNamespace(chunks=chunks(), final_url='https://fixture.example/source')
+        yield SimpleNamespace(chunks=chunks(), final_url='https://fixture.example/source', content_type='application/octet-stream')
     monkeypatch.setattr(transfer, 'fetch_url_guarded', fetched)
     monkeypatch.setattr(settings, '_public_origin_explicit', True)
     monkeypatch.setattr(settings, 'base_url', 'https://fixture.example')

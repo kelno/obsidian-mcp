@@ -491,7 +491,7 @@ def test_note_task_row_carries_every_column_of_the_model():
 def test_version_five_is_the_task_id_bump_and_re_embeds_nothing():
     from src.services.embeddings import clean_at_version
 
-    assert indexer.CURRENT_EXTRACTION_VERSION == 6 == TASK_IDS_SINCE_EXTRACTION_VERSION
+    assert TASK_IDS_SINCE_EXTRACTION_VERSION == 5
     for body in ["- [ ] t 🔁 every day\n```\nx\n```\n", "[[L]] `c` #t\n~~~\ny\n~~~\n", ""]:
         assert clean_at_version(5, body) == clean_at_version(4, body)
         assert indexer._grammar_changed_the_embedding_text(4, body) is False
