@@ -301,3 +301,14 @@ async def test_the_owners_state_now_decides(owners, sessionmaker, client, captur
     refused = captured.named("transfer_refused")
     assert refused[-2]["reason"] == "ledger_link_credential"
     assert refused[-2]["route"] == "/transfer/ledger/info" and refused[-2]["token_tag"].startswith("sha:")
+
+
+async def test_the_page_shows_a_history_longer_than_an_agents_answer(ctx, client, monkeypatch):
+    monkeypatch.setattr(tools.settings, "max_read_response_chars", 1_000)
+    added = await tools.ledger_add_impl("quirk", "A quirk", details={"certainty": "tested"})
+    for revision in range(1, 4):
+        changed = await tools.ledger_update_impl(ref=added.ref, expected_revision=revision, reason="r",
+                                                 body=f"{revision} " + "x" * 1_000)
+        assert changed.error is None, changed.error
+    history = (await info(client, added.view_url)).json()["entry"]["history"]
+    assert [v["revision"] for v in history] == [1, 2, 3]

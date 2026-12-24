@@ -12231,16 +12231,20 @@ async def ledger_search_impl(
             vector_task.cancel()
 
 
-@_tracked("ledger_get", ["refs", "history", "include_private"], refusal_result=_ledger_gate(LedgerGetResult))
-async def ledger_get_impl(refs: list[str], history: bool = False, include_private: bool = False) -> LedgerGetResult:
-    return await _ledger_get_body(current_user_id.get(), refs, history=history, include_private=include_private,
-                                  view=await _ledger_view_claims())
+@_tracked("ledger_get", ["refs", "history", "include_private", "history_before"],
+          refusal_result=_ledger_gate(LedgerGetResult))
+async def ledger_get_impl(refs: list[str], history: bool = False, include_private: bool = False,
+                          history_before: int | None = None) -> LedgerGetResult:
+    return await _ledger_get_body(current_user_id.get(), refs, history=history or history_before is not None,
+                                  include_private=include_private, history_before=history_before,
+                                  view=await _ledger_view_claims(), cap=int(settings.max_read_response_chars))
 
 
 async def _ledger_get_body(uid, refs: list[str], *, history: bool, include_private: bool,
-                           view: "_ledger_view.Claims | None") -> LedgerGetResult:
+                           view: "_ledger_view.Claims | None", cap: int | None,
+                           history_before: int | None = None) -> LedgerGetResult:
     """`ledger_get`'s answer for owner `uid`, shared by the tool and the ledger page
-    (`ledger_view_payload`), which has no MCP request around it."""
+    (`ledger_view_payload`), which has no MCP request around it and no `cap`."""
     try:
         refs = _ledger.bounded_list(refs, "refs")
         if not refs:
@@ -12261,7 +12265,6 @@ async def _ledger_get_body(uid, refs: list[str], *, history: bool, include_priva
                 links, links_note = await _ledger_task_links(session, uid)
     except _ledger.LedgerError as exc:
         return _ledger_refused(LedgerGetResult, exc)
-    cap = int(settings.max_read_response_chars)
     out, not_returned, used, notes = [], [], 0, ([links_note] if links_note else [])
     for entry in entries:
         citing = (links or {}).get(_ledger_tasks.canonical(entry.ref), [])
@@ -12289,17 +12292,19 @@ async def _ledger_get_body(uid, refs: list[str], *, history: bool, include_priva
             view_url=_ledger_view.link(view, entry.ref),
         )
         size = _ledger.json_size(item.model_dump())
-        if out and used + size > cap:
+        if out and cap is not None and used + size > cap:
             not_returned.append(entry.ref)
             continue
         if history:
-            versions = past.get(entry.id, [])
+            versions = [v for v in past.get(entry.id, []) if history_before is None or v["revision"] < history_before]
             kept = list(versions)
-            while kept and used + size + _ledger.json_size(kept) > cap:
+            # Always one version, so that reading back with history_before gets through any history.
+            while cap is not None and len(kept) > 1 and used + size + _ledger.json_size(kept) > cap:
                 kept.pop(0)
             if len(kept) < len(versions):
                 notes.append(f"{entry.ref}: the {len(versions) - len(kept)} oldest version(s) of its history were "
-                             "left out to stay within the response cap, so read it alone to see more.")
+                             "left out to stay within the response cap, so read them with "
+                             f"ledger_get([\"{entry.ref}\"], history_before={kept[0]['revision']}).")
             item.history = kept
             size += _ledger.json_size(kept)
         out.append(item)
@@ -12684,16 +12689,16 @@ async def ledger_view_payload(claims: "_ledger_view.Claims") -> dict | None:
     """What the ledger page shows for a redeemed link (`/transfer/ledger/info`), or None
     when its entry is not the link owner's (any more).
 
-    `ledger_get`'s own answer for the link's owner, with history and without the
-    text of tasks in private folders, so the page shows exactly what an agent
-    reads. Each ref the entry points to gets its own link (`links`), with the
+    `ledger_get`'s own answer for the link's owner, with its whole history (no
+    response cap) and without the text of tasks in private folders, so the page
+    shows what an agent reads. Each ref the entry points to gets its own link (`links`), with the
     same credential and end as this one: following links never extends a link.
     `ledger_get`'s notes are left out: they are written for agents (call again
     with…, mention it to the owner only as…), and the page shows what they
     describe itself (a task in a private folder says so on its line).
     """
     result = await _ledger_get_body(claims.user_id, [claims.ref], history=True, include_private=False,
-                                    view=None)
+                                    view=None, cap=None)
     if not result.entries:
         return None
     entry = result.entries[0].model_dump(exclude_none=True)

@@ -2044,6 +2044,7 @@ async def ledger_search(
 @mcp.tool(title="Ledger get", annotations=_LEDGER_READ)
 async def ledger_get(
     refs: list[str], history: bool = False, include_private: Annotated[bool, _D_PRIVATE_LEDGER_GET] = False,
+    history_before: int | None = None,
 ) -> LedgerGetResult:
     """Read agent-ledger entries in full by ref, optionally with their history.
 
@@ -2066,8 +2067,11 @@ async def ledger_get(
     Args:
         refs: entry refs.
         history: include past versions (default false).
+        history_before: only the versions before this revision, for a history too long for one answer
+            (a note then gives the call).
     """
-    return await ledger_get_impl(refs, history=history, include_private=include_private)
+    return await ledger_get_impl(refs, history=history, include_private=include_private,
+                                 history_before=history_before)
 
 
 # ── ledger_add / ledger_update parameters ───────────────────────────────────

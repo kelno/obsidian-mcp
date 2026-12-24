@@ -2174,3 +2174,27 @@ async def test_cited_by_quotes_the_citing_line_below_a_unicode_line_separator(se
         await session.commit()
     changed = await tools.ledger_update_impl(ref=q.ref, expected_revision=1, reason="r", title="Alpha two")
     assert changed.cited_by["notes"] == [{"ref": "n.md:3", "text": f"The citing line [{q.ref}]"}]
+
+
+async def test_a_long_history_is_read_whole_in_several_calls(ctx, monkeypatch):
+    monkeypatch.setattr(tools.settings, "max_read_response_chars", 5_000)
+    q = await add_quirk("Alpha")
+    for revision in range(1, 7):
+        changed = await tools.ledger_update_impl(ref=q.ref, expected_revision=revision, reason="r",
+                                                 body=f"{revision} " + "x" * 1_000)
+        assert changed.error is None, changed.error
+    seen, before = [], None
+    while True:
+        got = await tools.ledger_get_impl([q.ref], history=True, history_before=before)
+        page = [v["revision"] for v in got.entries[0].history]
+        assert page and len(seen) < 6, "each call reaches further back"
+        seen = page + seen
+        if not got.notes:
+            break
+        assert f"history_before={page[0]}" in got.notes[0], got.notes
+        before = page[0]
+    assert seen == [1, 2, 3, 4, 5, 6]
+    # One version larger than the cap still comes, so the reading never stalls.
+    monkeypatch.setattr(tools.settings, "max_read_response_chars", 1_000)
+    got = await tools.ledger_get_impl([q.ref], history=True)
+    assert [v["revision"] for v in got.entries[0].history] == [6]
