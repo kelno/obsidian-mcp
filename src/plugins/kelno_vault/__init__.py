@@ -124,8 +124,10 @@ async def _full_path_links(write: plugins.NoteWrite, new: str) -> tuple[str, lin
         index = link_paths.NoteIndex([*paths, write.path])
 
         def on_disk(target: str) -> bool:
-            """Whether the note a full-path link names is a visible file in the caller's vault."""
+            """Whether the note a full path names is a visible file in the caller's vault, or the one being written."""
             note = target if target.lower().endswith(".md") else target + ".md"
+            if note == write.path:
+                return True
             try:
                 return vault.validate_visible_path(note, user_id=write.user_id).is_file()
             except (ValueError, OSError):

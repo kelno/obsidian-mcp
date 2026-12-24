@@ -115,6 +115,12 @@ def test_a_full_path_the_index_lacks_is_looked_up_on_disk():
     assert "[[Areas/New/New|New]]" not in out
 
 
+def test_a_bare_name_never_gets_a_path_that_is_gone_from_disk():
+    text, report = lp.rewrite(None, "See [[Areas]]", lp.NoteIndex(NOTES), lambda _path: False)
+    assert text == "See [[Areas]]" and not report.rewritten
+    assert "no longer on disk" in lp.render(report)
+
+
 @pytest.mark.parametrize("path", ["Areas/C#/Rust.md", "Areas/Home [old]/Rust.md"])
 def test_a_path_no_link_can_hold_leaves_the_bare_name(path):
     text, report = lp.rewrite(None, "See [[Rust]]", lp.NoteIndex([path]))

@@ -185,9 +185,10 @@ def rewrite(old: str | None, new: str, index: NoteIndex,
     tools only, and the task check compares lines the same way.
 
     `index` comes from the search index, which lags the disk by minutes, so a
-    note created moments ago is missing from it (ledger F86). `on_disk` takes
-    a full-path target and says whether its note is on disk: asked only for a
-    full path the index doesn't have, so a clean write costs no file lookup.
+    note created moments ago is missing from it (ledger F86), and one moved
+    in Obsidian is still at its old place. `on_disk` takes a full path and
+    says whether its note is on disk: asked for a full path the index doesn't
+    have, and for the path a bare name is about to get.
     """
     report = LinkReport()
     if "[[" not in new:
@@ -234,6 +235,10 @@ def rewrite(old: str | None, new: str, index: NoteIndex,
                     report.unknown_names.append((i + 1, raw))
                 continue
             path = candidates[0][:-3]
+            if on_disk and not on_disk(candidates[0]):
+                report.left.append((i + 1, raw, f"was last seen at `{path}`, which is no longer on disk (moved, renamed or "
+                                                "deleted in the last minutes), so find the note and write its full path"))
+                continue
             if _NO_LINK_RE.search(path):
                 report.left.append((i + 1, raw, f"is `{path}`, whose full path no link can hold, because a `#`, `^`, `|`, "
                                                 "`[` or `]` in it ends or splits the link. The bare name works"))
