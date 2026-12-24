@@ -12192,8 +12192,15 @@ async def ledger_search_impl(
                     # is still worth seeing (ledger F34's agent test).
                     ranked = await by_words_query(any_word=True)
                     if ranked:
-                        notes.append("No entry holds every word of the query, so by_words lists entries sharing any "
-                                     "of them, best first, which is a weaker sign of a duplicate.")
+                        notes.append("No entry within the filters holds every word of the query, so by_words lists "
+                                     "entries sharing any of them, best first, which is a weaker sign of a duplicate.")
+                    others = (await session.execute(_ledger.words_hits(
+                        _ledger_summary_columns(), dataclasses.replace(filters, statuses=_ledger.ALL_STATUSES).where(uid),
+                        _ledger.tsquery_for(query), _ledger.SIMILAR_MAX))).all()
+                    if others:
+                        notes.append("Outside the status asked for, these hold every word: "
+                                     + ", ".join(f"{r.ref} ({r.status})" for r in others)
+                                     + ". Read them before logging the same thing again.")
                 words = ([exact] if exact is not None else []) + [
                     r for r in ranked if exact is None or r.id != exact.id]
             meaning = None

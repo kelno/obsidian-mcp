@@ -987,7 +987,7 @@ async def test_words_fall_back_to_any_word_when_no_entry_holds_them_all(ctx):
     await add_quirk("Node-RED light flow ignores brightness below 5%", area="home")
     result = await tools.ledger_search_impl(query="Homepie brightness preset", mode="words")
     assert [e.ref for e in result.by_words] == ["Q1"]
-    assert any("No entry holds every word" in n for n in result.notes)
+    assert any("No entry within the filters holds every word" in n for n in result.notes)
     exact = await tools.ledger_search_impl(query="light brightness", mode="words")
     assert [e.ref for e in exact.by_words] == ["Q1"] and not any("every word" in n for n in exact.notes or [])
 
@@ -2198,3 +2198,16 @@ async def test_a_long_history_is_read_whole_in_several_calls(ctx, monkeypatch):
     monkeypatch.setattr(tools.settings, "max_read_response_chars", 1_000)
     got = await tools.ledger_get_impl([q.ref], history=True)
     assert [v["revision"] for v in got.entries[0].history] == [6]
+
+
+async def test_a_closed_entry_holding_every_word_is_named_when_no_active_one_does(ctx):
+    """An agent looking for a duplicate must not read "no entry" when one is only closed."""
+    closed = await add_quirk("Homepie brightness preset")
+    await tools.ledger_update_impl(ref=closed.ref, expected_revision=1, reason="fixed", status="stale")
+    near = await add_quirk("Brightness ignored below 5%")
+    result = await tools.ledger_search_impl(query="Homepie brightness preset", mode="words")
+    assert [e.ref for e in result.by_words] == [near.ref]
+    assert any(f"{closed.ref} (stale)" in n for n in result.notes), result.notes
+    # Also with nothing to list.
+    alone = await tools.ledger_search_impl(query="Homepie preset", mode="words")
+    assert not alone.by_words and any(f"{closed.ref} (stale)" in n for n in alone.notes), alone.notes
