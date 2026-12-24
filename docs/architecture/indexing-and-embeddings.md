@@ -682,8 +682,7 @@ yields one chunk where #355 yielded none.
 
 - Links: the wikilink graph is extracted from note bodies into `note_links`
   (`src/services/links.py`, code stripped first) and resolved at index time,
-  Obsidian-style: filename first, a bare name shared by several notes going to
-  the one in the source's own folder, else the first alphabetically. On
+  as Obsidian does ([vault-tools.md](vault-tools.md), "What a link names"). On
   startup an empty `note_links` triggers a one-shot backfill.
 - Embeddings: pluggable provider, `EmbeddingProvider` Protocol with three
   implementations (Ollama, OpenAI, native TEI). Single `EMBEDDING_PROVIDER`

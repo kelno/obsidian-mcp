@@ -907,7 +907,7 @@ async def move_note(
 
     {plugin_text}
 
-    Arguments: `from_path`, `to_path` (must not exist; parent directories are created), `rewrite_links`
+    Arguments: `from_path`, `to_path` (ends in `.md` and must not exist; parent directories are created), `rewrite_links`
     (default False) and the optional `expected_hash` precondition. A move alone leaves every link
     to the old name broken, and the result names the notes holding one. Every refusal the server raises ends with one
     machine-readable `MCP-REFUSAL {"code":…}` line; an undeclared or mistyped argument is rejected by
@@ -925,8 +925,8 @@ async def move_note(
     With `rewrite_links=True`, every source note that links to this note is rewritten in place — wikilinks,
     embeds, path-style links, links in properties, and bare-href markdown links `[text](Old.md)`, whose new
     href is written relative to the linking note's own folder; angle-bracket hrefs `[text](<Old.md>)` are
-    **not** rewritten. Aliases and anchors survive. **The moved note's own links are kept working as well**,
-    to itself and to others. The rewrites are planned
+    **not** rewritten. Aliases and anchors survive. **The moved note's own links to notes are kept working as
+    well**. The rewrites are planned
     before anything changes: if one would push a source past the note size limit, or the planning would exceed
     the aggregate memory bound, the whole move is refused before any file is touched, naming the source or the
     count.

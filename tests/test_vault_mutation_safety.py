@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 
 import src.mcp_server.tools as tools
 from src.mcp_server.auth import current_permission
+from src.services.links import build_vault_index
 from src.services import vault as vault_service
 from src.services import vault_fs
 from src.models.db import NoteLink, NoteMetadata
@@ -202,10 +203,7 @@ async def test_frontmatter_detects_intervening_change(offline, monkeypatch):
 
 
 def test_markdown_link_rewrite_is_relative_to_source_folder():
-    index = {
-        "paths": {"old/target.md": 7},
-        "stems": {"target": [("old/target.md", 7)]},
-    }
+    index = build_vault_index([("old/target.md", 7)])
     content = "[target](../old/target.md#section)"
     rewritten, count = tools._rewrite_links_in_text(
         content,
@@ -219,10 +217,7 @@ def test_markdown_link_rewrite_is_relative_to_source_folder():
 
 
 def test_moved_note_path_style_self_link_is_rewritten():
-    index = {
-        "paths": {"old/target.md": 7},
-        "stems": {"target": [("old/target.md", 7)]},
-    }
+    index = build_vault_index([("old/target.md", 7)])
     rewritten, count = tools._rewrite_links_in_text(
         "Self: [[old/target#section]]",
         "old/target.md",
@@ -235,10 +230,7 @@ def test_moved_note_path_style_self_link_is_rewritten():
 
 
 def test_moved_note_markdown_self_link_is_relative_to_new_folder():
-    index = {
-        "paths": {"old/folder/target.md": 7},
-        "stems": {"target": [("old/folder/target.md", 7)]},
-    }
+    index = build_vault_index([("old/folder/target.md", 7)])
     rewritten, count = tools._rewrite_links_in_text(
         "Self: [target](target.md#section)",
         "old/folder/target.md",
@@ -252,10 +244,7 @@ def test_moved_note_markdown_self_link_is_relative_to_new_folder():
     assert rewritten == "Self: [renamed](renamed.md#section)"
 
 
-_FOO_INDEX = {
-    "paths": {"Old/Path/Foo.md": 7, "Other.md": 8},
-    "stems": {"Foo": [("Old/Path/Foo.md", 7)], "Other": [("Other.md", 8)]},
-}
+_FOO_INDEX = build_vault_index([("Old/Path/Foo.md", 7), ("Other.md", 8)])
 
 
 @pytest.mark.parametrize(

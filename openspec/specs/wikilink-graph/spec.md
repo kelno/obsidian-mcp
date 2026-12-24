@@ -41,20 +41,25 @@ The system SHALL resolve each extracted link's target string to a `target_note_i
 - **WHEN** a wikilink is `[[Folder/Subfolder/Note]]` and a note exists at `Folder/Subfolder/Note.md`
 - **THEN** the link's `target_note_id` SHALL be set to that note's ID
 
-#### Scenario: Bare-name wikilink prefers same-folder match
+#### Scenario: Bare-name wikilink names the vault root's note first
 
-- **WHEN** the link is `[[Foo]]` and notes exist at both `<source-dir>/Foo.md` and `Other/Foo.md`
-- **THEN** resolution SHALL prefer `<source-dir>/Foo.md`
+- **WHEN** the link is `[[Foo]]` and notes exist at both `Foo.md` and `<source-dir>/Foo.md`
+- **THEN** resolution SHALL select `Foo.md`, as Obsidian does
+
+#### Scenario: Bare-name wikilink prefers a note under the source's folder
+
+- **WHEN** the link is `[[Foo]]`, no `Foo.md` exists at the vault's root, and notes exist at both `<source-dir>/Sub/Foo.md` and `Other/Foo.md`
+- **THEN** resolution SHALL select `<source-dir>/Sub/Foo.md`
 
 #### Scenario: Bare-name wikilink with single match across vault
 
-- **WHEN** the link is `[[Foo]]`, no same-folder match exists, and exactly one note in the vault has stem `Foo`
+- **WHEN** the link is `[[Foo]]` and exactly one note in the vault has stem `Foo`
 - **THEN** that note SHALL be selected
 
 #### Scenario: Ambiguous bare-name fallback
 
-- **WHEN** the link is `[[Foo]]`, no same-folder match exists, and multiple notes share the stem `Foo`
-- **THEN** the alphabetically-first matching path SHALL be selected and recorded
+- **WHEN** the link is `[[Foo]]`, none is at the vault's root or under the source's folder, and multiple notes share the stem `Foo`
+- **THEN** the shortest matching path SHALL be selected and recorded, the alphabetically first among equals
 - **AND** the original target string SHALL still be stored in `target_path`
 
 #### Scenario: Unresolved link stored as dangling
@@ -104,7 +109,7 @@ The system SHALL expose an MCP tool `get_links(path)` that returns the list of l
 #### Scenario: Resolved and dangling shown together
 
 - **WHEN** the source note has both resolved links and dangling references
-- **THEN** the response SHALL include both, each row carrying `target_path`, `target_title` (NULL for dangling), `kind` (`link`/`embed`/`markdown`), `link_text`, `resolved` (boolean), and `position`
+- **THEN** the response SHALL include both, each row carrying `target_path`, `target_title` (NULL for dangling), `kind` (`link`/`embed`/`markdown`/`property`), `link_text`, `resolved` (boolean), and `position`
 
 #### Scenario: Source note has no outgoing links
 

@@ -154,10 +154,10 @@ async def test_a_move_that_takes_a_namesakes_links_gives_them_back(vault):
 
 
 async def test_the_moved_notes_own_links_keep_naming_the_same_notes(vault):
-    vault["Work/Index.md"] = vault["Perso/Index.md"] = vault["B/Other.md"] = "x\n"
+    vault["Work/Index.md"] = vault["P/Index.md"] = vault["B/Other.md"] = "x\n"
     vault["Work/Old.md"] = "[[Index]] [o](../B/Other.md) [[B/Other|o]]\n"
-    await vault.move("Work/Old.md", "Perso/Deep/Old.md")
-    assert vault["Perso/Deep/Old.md"] == "[[Work/Index]] [o](../../B/Other.md) [[B/Other|o]]\n"
+    await vault.move("Work/Old.md", "P/Deep/Old.md")
+    assert vault["P/Deep/Old.md"] == "[[Work/Index]] [o](../../B/Other.md) [[B/Other|o]]\n"
 
 
 async def test_a_link_follows_the_notes_that_come_and_go_though_its_own_note_is_unchanged(vault):
@@ -219,3 +219,81 @@ async def test_a_destination_without_md_is_refused_with_both_readings(vault, to)
     out = await vault.move("Old.md", to)
     assert "invalid_argument" in out and vault["Old.md"] == "x\n"
     assert f"{to.rstrip('/')}.md" in out and f"{to.rstrip('/')}/Old.md" in out
+
+
+@pytest.mark.parametrize("notes, source, link, named", [
+    (["Log.md", "A/Log.md"], "A/S.md", "[[Log]]", "Log.md"),                          # the root first
+    (["Archive/log2.md", "B/A/log2.md"], "B/S.md", "[[log2]]", "B/A/log2.md"),        # then under the source's folder
+    (["A/Deep/Log.md", "Zed/Log.md"], "S/S.md", "[[Log]]", "Zed/Log.md"),             # then the shortest path
+    (["Archive/Plan.md", "A/Archive/Plan.md"], "A/S.md", "[p](Archive/Plan.md)", "Archive/Plan.md"),
+    (["Archive/Plan.md", "A/Archive/Plan.md"], "A/S.md", "[p](./Archive/Plan.md)", "A/Archive/Plan.md"),
+    (["A/Log.md"], "S.md", "[[Log.MD]]", "A/Log.md"),
+])
+async def test_among_namesakes_a_link_names_the_one_obsidian_opens(vault, notes, source, link, named):
+    for note in notes:
+        vault[note] = "x\n"
+    vault[source] = f"see {link}\n"
+    await vault.index()
+    assert [note for note in notes if source in await vault.backlinks(note)] == [named]
+
+
+async def test_each_property_takes_the_new_name_as_its_own_quotes_need(vault):
+    """One escape was used for the whole block: `"[[Old]]"` became `"[[L''été]]"`, a link to nothing."""
+    vault["Old.md"] = "x\n"
+    vault["S.md"] = (
+        "---\nup: '[[Old|l''ancien]]'\nrelated:\n  - \"[[Old|a \\\"b\\\"]]\"\nplain: see [[Old]] too\nflow: [[Old]]\n"
+        "text: |\n  [[Old]]\n# [[Old]]\n---\nx [[Old]]\n")
+    out = await vault.move("Old.md", "L'été.md")
+    new = "[[L'été]]"
+    block, body = vault["S.md"].split("---\n")[1:]
+    assert yaml.safe_load(block) == {
+        "up": "[[L'été|l'ancien]]", "related": ['[[L\'été|a "b"]]'], "plain": f"see {new} too",
+        "flow": [["L'été"]], "text": f"{new}\n"}, out
+    assert f"# {new}\n" in block and body == f"x {new}\n"
+
+
+async def test_a_name_a_property_cannot_hold_as_written_is_refused(vault):
+    vault["Old.md"] = "x\n"
+    vault["S.md"] = "---\nup: [[Old]]\n---\nx [[Old]]\n"
+    out = await vault.move("Old.md", "A, B.md")
+    assert "content_unsafe" in out and vault["Old.md"] == "x\n"
+
+
+async def test_a_rewritten_href_names_the_moved_note(vault):
+    vault["Archive/Plan.md"] = vault["A/Plan.md"] = "x\n"
+    vault["A/S.md"] = "see [p](Plan.md)\n"
+    await vault.move("A/Plan.md", "A/Archive/Plan.md")
+    assert vault["A/S.md"] == "see [p](./Archive/Plan.md)\n"
+    await vault.index()
+    assert "A/S.md" in await vault.backlinks("A/Archive/Plan.md")
+
+
+async def test_a_bare_link_does_not_care_what_its_folder_is_called(vault):
+    vault["Foo.md"] = "x\n"
+    vault["S.md"] = "see [[Foo]]\n"
+    out = await vault.move("Foo.md", "C#/Foo.md")
+    assert "Moved" in out and vault["S.md"] == "see [[Foo]]\n"
+    vault["S.md"] = "see [[C/Foo]] [[Foo]]\n"
+    out = await vault.move("C#/Foo.md", "D/F#.md")
+    assert "invalid_argument" in out and "Choose a name without these" in out
+
+
+async def test_a_name_taken_from_a_note_no_link_can_path_to_says_which_note_is_in_the_way(vault):
+    vault["P [old]/Log.md"] = vault["Trip.md"] = "x\n"
+    vault["S.md"] = "see [[Log]]\n"
+    out = await vault.move("Trip.md", "A/Log.md")
+    assert "P [old]/Log.md" in out and "rename that note first" in out
+
+
+async def test_a_plain_move_names_the_links_it_takes_from_a_namesake(vault):
+    vault["Projects/Log.md"] = vault["Trip.md"] = "x\n"
+    vault["S.md"] = "see [[Log]] and [[Log.md]]\n"
+    out = await vault.move("Trip.md", "A/Log.md", rewrite_links=False)
+    assert "now open A/Log.md: S.md (named Projects/Log.md)" in out
+
+
+async def test_a_namesake_link_with_its_extension_keeps_its_note_too(vault):
+    vault["Projects/Log.md"] = vault["Trip.md"] = "x\n"
+    vault["S.md"] = "see [[Log.md]]\n"
+    await vault.move("Trip.md", "A/Log.md")
+    assert vault["S.md"] == "see [[Projects/Log.md]]\n"

@@ -5,8 +5,7 @@ Two-pass parser:
    regexes for `[[wikilinks]]`, `![[embeds]]`, and `[label](path.md)` markdown
    links. Returns one `ExtractedLink` per match.
 2. `resolve_target(target, source_path, vault_index)` maps the raw target
-   string to a note ID using Obsidian-style filename-first resolution with
-   same-folder preference.
+   string to the ID of the note Obsidian would open.
 
 This module also owns the shared fence recognizer (`scan_fences`, `mask_code`)
 every consumer that must ignore fenced code goes through — the `code-masking`
@@ -887,55 +886,46 @@ def resolve_target(
 
     `vault_index` comes from `build_vault_index`.
 
-    Resolution order (mirrors Obsidian defaults):
-      1. A target with a folder or `.md`: the note at that path; `./` and
-         `../` are relative to the source's folder, and nothing else is tried
-         for them.
-      2. The note at that path under the source's folder.
-      3. With a folder, the notes whose path **ends** with the target
-         (`Work/Log` names `Areas/Work/Log.md`), never one that only shares
-         its file name: a link to a note that is gone must stay dangling, or
-         `move_note` would repoint it at a namesake.
-         Without one, the notes with that name.
-      4. Among several: the source's folder, else alphabetical.
-      5. Nothing: None (dangling).
+    Resolution order (Obsidian's `getLinkpathDest`, read in 1.16.2):
+      1. `./` and `../` are relative to the source's folder, and nothing else
+         is tried for them.
+      2. The note at exactly that path from the vault's root, for a bare name
+         too.
+      3. The notes whose path **ends** with the target (`Work/Log` names
+         `Areas/Work/Log.md`), never one that only shares its file name: a
+         link to a note that is gone must stay dangling, or `move_note` would
+         repoint it at a namesake. Those whose path starts with the source's
+         folder come first, subfolders included, then the shortest path (a
+         tie goes to the alphabet, where Obsidian's order is arbitrary).
+      4. Nothing: None (dangling).
 
-    A match by exact spelling wins over one that only matches ignoring case
-    and Unicode composition.
+    Letter case and Unicode composition don't count, except between paths
+    that differ by nothing else. Two of Obsidian's fallbacks are left out,
+    since a link that names nothing exactly is safer dangling: `X/Log` for
+    `BX/Log.md`, and a relative path tried again from elsewhere.
     """
     name = _normalize(target)
     if not name:
         return None
-    has_md = name.endswith(".md")
-    name = name[:-3] if has_md else name
+    if name.lower().endswith(".md"):
+        name = name[:-3]
     src_dir = _source_dir(source_path)
 
     if name.startswith(("./", "../")):
         joined = os.path.normpath(os.path.join(src_dir, name)).replace(os.sep, "/")
         return _note_at(joined, vault_index)
-    if name.startswith("/"):
-        return _note_at(name.lstrip("/"), vault_index)
+    found = _note_at(name.lstrip("/"), vault_index)
+    if found is not None or name.startswith("/"):
+        return found
 
-    has_folder = "/" in name
-    if has_folder or has_md:
-        found = _note_at(name, vault_index)
-        if found is not None:
-            return found
-    if src_dir:
-        found = _note_at(f"{src_dir}/{name}", vault_index)
-        if found is not None:
-            return found
-
-    stem = os.path.basename(name)
-    exact = vault_index.get("stems", {}).get(stem, [])
-    folded = vault_index.get("folded_stems", {}).get(_fold(stem), [])
-    if has_folder:
-        exact = [c for c in exact if c[0][:-3].endswith("/" + name)]
-        folded = [c for c in folded if _fold(c[0][:-3]).endswith("/" + _fold(name))]
-    candidates = exact or folded
+    folded = _fold(name)
+    candidates = vault_index.get("stems", {}).get(os.path.basename(folded), [])
+    if "/" in name:
+        candidates = [c for c in candidates if c[0].endswith(f"/{folded}.md")]
     if not candidates:
         return None
-    return min(candidates, key=lambda c: (os.path.dirname(c[0]) != src_dir, c[0]))[1]
+    near = _fold(src_dir)
+    return min(candidates, key=lambda c: (not c[0].startswith(near), len(c[0]), c[1]))[2]
 
 
 def _note_at(path_no_ext: str, vault_index: dict) -> int | None:
@@ -949,7 +939,7 @@ def _note_at(path_no_ext: str, vault_index: dict) -> int | None:
 
 def build_vault_index(rows) -> dict:
     """Build a `vault_index` dict from an iterable of `(file_path, id)` tuples."""
-    index: dict = {"paths": {}, "stems": {}, "folded_paths": {}, "folded_stems": {}}
+    index: dict = {"paths": {}, "stems": {}, "folded_paths": {}}
     for file_path, note_id in rows:
         add_to_vault_index(index, file_path, note_id)
     return index
@@ -959,10 +949,9 @@ def add_to_vault_index(index: dict, file_path: str, note_id: int) -> None:
     entry = (file_path, note_id)
     stem = os.path.splitext(os.path.basename(file_path))[0]
     index["paths"][file_path] = note_id
-    index["stems"].setdefault(stem, []).append(entry)
-    index.setdefault("folded_stems", {}).setdefault(_fold(stem), []).append(entry)
-    folded_paths = index.setdefault("folded_paths", {})
     key = _fold(file_path)
+    index["stems"].setdefault(_fold(stem), []).append((key, file_path, note_id))
+    folded_paths = index.setdefault("folded_paths", {})
     folded_paths[key] = min(entry, folded_paths.get(key, entry))
 
 
@@ -970,7 +959,7 @@ def link_name(target: str) -> str:
     """The note name a target or a path ends with, folded: a path that comes or goes
     can change what a link names only when both end with the same one."""
     name = os.path.basename(_normalize(target))
-    return _fold(name[:-3] if name.endswith(".md") else name)
+    return _fold(name[:-3] if name.lower().endswith(".md") else name)
 
 
 def normalize_target(target: str) -> str:

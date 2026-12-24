@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import binascii
+import bisect
 import copy
 import dataclasses
 import enum
@@ -27,6 +28,7 @@ from types import SimpleNamespace
 from urllib.parse import quote, unquote, urlsplit
 
 import pydantic_core
+import yaml
 from mcp.server.fastmcp import Image
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -6558,7 +6560,14 @@ def _splice_rewrites(
 
 
 class MoveNameBreaksLinks(Exception):
-    """A wikilink cannot hold the new path: `[[C# notes]]` names heading " notes" of note "C"."""
+    """A wikilink cannot hold the path a link would need: `[[C# notes]]` names heading " notes" of note "C".
+
+    `moved` is False when the path is another note's, whose bare name the moved note would take.
+    """
+
+    def __init__(self, path: str, moved: bool):
+        self.moved = moved
+        super().__init__(path)
 
 
 class MoveBreaksProperties(Exception):
@@ -6722,14 +6731,14 @@ def _rewrite_links_in_text(
         new_path = _new_path(target)
         if new_path is None:
             continue
-        if any(ch in new_path for ch in "[]|#^"):
-            raise MoveNameBreaksLinks(new_path)
-        has_md = target.endswith(".md")
+        has_md = target.lower().endswith(".md")
         new_target = to_stem
         if "/" in target or has_md or resolve_target(to_stem, output_path, post_move_index) != from_id or (
             new_path != to_rel
         ):
             new_target = new_path.removesuffix(".md") + (".md" if has_md else "")
+        if any(ch in new_target for ch in "[]|#^"):
+            raise MoveNameBreaksLinks(new_path, moved=new_path == to_rel)
         embed_prefix = "!" if m.group("embed") else ""
         # The anchor class excludes `|`, so the first `|` in `rest` opens the
         # alias.
@@ -6754,8 +6763,11 @@ def _rewrite_links_in_text(
             text = _renamed_display(text)
         # Resolved from where the source is now, written relative to where it
         # will be: these differ for the moved note's own links.
-        relative = _href(posixpath.relpath(new_path, PurePosixPath(output_path).parent.as_posix()))
-        rewrites.append((link.start, link.end, f"[{text}]({relative}{anchor})"))
+        relative = posixpath.relpath(new_path, PurePosixPath(output_path).parent.as_posix())
+        if resolve_target(relative, output_path, post_move_index) != post_move_index["paths"][new_path]:
+            # `Archive/Plan.md` names the one at the vault's root first.
+            relative = f"./{relative}"
+        rewrites.append((link.start, link.end, f"[{text}]({_href(relative)}{anchor})"))
 
     if not rewrites:
         return content, 0
@@ -6782,10 +6794,11 @@ def _still_names_old_place(content: str, from_rel: str, source_path: str, output
 
 
 def _splice_keeping_properties(content: str, rewrites: list[tuple[int, int, str]], source_path: str) -> str:
-    """`_splice_rewrites`, with a quote in the new name escaped when a property's own quotes need it.
+    """`_splice_rewrites`, with each new name in a property escaped as the quotes around that link need.
 
-    `up: '[[Old]]'` renamed to `L'été` must become `up: '[[L''été]]'`, or
-    every property of the note stops being readable.
+    `up: '[[Old]]'` renamed to `L'été` must become `up: '[[L''été]]'`, while
+    `"[[Old]]"` and a plain value take the name as it is. Refused unless every
+    property then reads as before with the new names in it.
     """
     from src.services.vault import parse_frontmatter_diagnose
 
@@ -6793,12 +6806,38 @@ def _splice_keeping_properties(content: str, rewrites: list[tuple[int, int, str]
     block_end = len(diagnosis.block)
     if not diagnosis.valid or not any(start < block_end for start, _, _ in rewrites):
         return _splice_rewrites(content, rewrites, source_path)
-    for old, new in (("", ""), ("'", "''"), ('"', '\\"')):
-        escaped = [(a, b, r.replace(old, new) if old and a < block_end else r) for a, b, r in rewrites]
-        result = _splice_rewrites(content, escaped, source_path)
-        if parse_frontmatter_diagnose(result)[2].valid:
-            return result
-    raise MoveBreaksProperties(source_path)
+    at = diagnosis.block.index(diagnosis.yaml_text) if diagnosis.yaml_text else 0
+    scalars = _yaml_scalars(diagnosis.yaml_text)
+    starts = [at + scalar.start_mark.index for scalar in scalars]
+    expected = [scalar.value for scalar in scalars]
+    escaped = []
+    for start, end, new in rewrites:
+        i = bisect.bisect_right(starts, start) - 1
+        if start >= block_end:
+            pass
+        elif i >= 0 and end <= at + scalars[i].end_mark.index:
+            # What the link keeps, such as its display text, is escaped already, so it is read before it is escaped.
+            escapes = {"'": [("'", "''")], '"': [("\\", "\\\\"), ('"', '\\"')]}.get(scalars[i].style, [])
+            old = content[start:end]
+            for plain, written in reversed(escapes):
+                old, new = old.replace(written, plain), new.replace(written, plain)
+            expected[i] = expected[i].replace(old, new)
+            for plain, written in escapes:
+                new = new.replace(plain, written)
+        elif i + 1 < len(starts) and starts[i + 1] < end:
+            # `up: [[Old]]` with no quotes is a list in a list, whose scalar is the name.
+            expected[i + 1] = new.strip("[]")
+        escaped.append((start, end, new))
+    result = _splice_rewrites(content, escaped, source_path)
+    after = parse_frontmatter_diagnose(result)[2]
+    if not after.valid or [scalar.value for scalar in _yaml_scalars(after.yaml_text)] != expected:
+        raise MoveBreaksProperties(source_path)
+    return result
+
+
+def _yaml_scalars(yaml_text: str) -> list[yaml.ScalarToken]:
+    """The scalars of a block that parses, in order: a link outside them all is in a comment."""
+    return [token for token in yaml.scan(yaml_text, Loader=yaml.SafeLoader) if isinstance(token, yaml.ScalarToken)]
 
 
 def _rewrite_failure_warning(
@@ -7093,6 +7132,27 @@ def _archive_counterpart_hint(uid: int | None, from_rel: str, to_rel: str) -> st
     )
 
 
+async def _links_ending_with(session, uid: int | None, path: str) -> dict[int, tuple[str, str]]:
+    """The resolved links whose text ends with the name of `path`: link id → the note holding it, the note it names."""
+    from sqlalchemy import func, or_, select
+    from sqlalchemy.orm import aliased
+
+    from src.models.db import NoteLink, NoteMetadata
+    from src.services.links import link_name
+
+    target = aliased(NoteMetadata)
+    written = func.lower(func.normalize(NoteLink.target_path))
+    name = link_name(path)
+    rows = await session.execute(
+        select(NoteLink.id, NoteMetadata.file_path, target.file_path.label("names"))
+        .join(NoteMetadata, NoteLink.source_note_id == NoteMetadata.id)
+        .join(target, NoteLink.target_note_id == target.id)
+        .where(or_(written.endswith(name, autoescape=True), written.endswith(f"{name}.md", autoescape=True)),
+               _owner_predicate_for(target, uid), _note_owner_predicate(uid))
+    )
+    return {r.id: (r.file_path, r.names) for r in rows.all()}
+
+
 async def _linking_notes(session, uid: int | None, path: str) -> set[str]:
     """The notes, other than `path`, holding a link that names it."""
     from sqlalchemy import select
@@ -7118,6 +7178,14 @@ def _links_left_note(from_rel: str, notes: list[str], *, rewrote: bool) -> str:
            if rewrote else "(rewrite_links=True does it with the move)")
     return (f"{len(notes)} note(s) still link to {from_rel}, which no longer names this note: "
             f"{shown}{more}. Update those links {how}")
+
+
+def _links_taken_note(to_rel: str, taken: list[tuple[str, str]]) -> str:
+    """Said when the note's new place takes links that named another note of that name."""
+    shown = ", ".join(f"{source} (named {names})" for source, names in taken[:MOVE_LEFT_LINKS_SHOWN])
+    more = f" and {len(taken) - MOVE_LEFT_LINKS_SHOWN} more" if len(taken) > MOVE_LEFT_LINKS_SHOWN else ""
+    return (f"links in {len(taken)} note(s) that named another note now open {to_rel}: {shown}{more}. "
+            "Give those links the other note's full path if that is the one they mean")
 
 
 MOVE_LEFT_LINKS_SHOWN = 10
@@ -7267,19 +7335,9 @@ async def _move_note_locked(
                     # The new place can also take links from a namesake
                     # (`[[Log]]`), so the notes holding links by that name are
                     # planned too; most turn out to need nothing.
-                    name_q = (
-                        select(NoteMetadata.file_path)
-                        .join(NoteLink, NoteLink.source_note_id == NoteMetadata.id)
-                        .where(
-                            NoteLink.target_note_id.is_not(None),
-                            func.lower(NoteLink.target_path).endswith(
-                                PurePosixPath(to_rel).stem.lower(), autoescape=True),
-                            _note_owner_predicate(uid),
-                        )
-                        .distinct()
-                    )
                     linking = set(rewrite_sources)
-                    rewrite_sources.extend(r.file_path for r in (await session.execute(name_q)).all())
+                    namesakes = await _links_ending_with(session, uid, to_rel)
+                    rewrite_sources.extend(sorted({source for source, _ in namesakes.values()}))
                     rewrite_sources = list(dict.fromkeys(rewrite_sources))
                     only_namesakes = set(rewrite_sources) - linking
 
@@ -7483,11 +7541,14 @@ async def _move_note_locked(
                     )
                 except MoveNameBreaksLinks as e:
                     drop(read_target)
+                    why = (f"so the links in {original_src_path} would break" if e.moved else
+                           f"and {to_rel} would take its bare name in {original_src_path}")
+                    advice = ("a name without these characters" if e.moved else
+                              "another name, or rename that note first")
                     return _body_refusal(
                         f"Move aborted: a wikilink can't hold the path {e} (`#`, `^`, `|`, `[` and `]` "
-                        f"mean something else in it), so the links in {original_src_path} would break. "
-                        "Nothing was moved, rewritten or reindexed. Choose a name without these "
-                        "characters.", "invalid_argument")
+                        f"mean something else in it), {why}. "
+                        f"Nothing was moved, rewritten or reindexed. Choose {advice}.", "invalid_argument")
                 except MoveBreaksProperties as e:
                     drop(read_target)
                     return _body_refusal(
@@ -7746,6 +7807,7 @@ async def _move_note_locked(
 
         db_failed = False
         left_behind: list[str] = []
+        taken: list[tuple[str, str]] = []
         try:
             async with async_session() as session:
                 # **This transaction writes a keyword vector, so it is a
@@ -7864,11 +7926,18 @@ async def _move_note_locked(
                 # change, so what the new name breaks or attaches is settled
                 # here. The notes rewritten below are derived again anyway.
                 linked_before = await _linking_notes(session, uid, to_rel)
+                named_before = await _links_ending_with(session, uid, to_rel)
                 await _reresolve_scope_links(
                     session, uid, names={link_name(from_rel), link_name(to_rel)},
                     except_sources=rewritten_sources,
                 )
                 left_behind = sorted(linked_before - await _linking_notes(session, uid, to_rel))
+                named_after = await _links_ending_with(session, uid, to_rel)
+                taken = sorted({
+                    (source, names) for link, (source, names) in named_before.items()
+                    if names != to_rel and source not in rewritten_sources
+                    and named_after.get(link, ("", ""))[1] == to_rel
+                })
                 # The change-feed `moved` event, **in this transaction** (#351,
                 # D3): this update is what tells the next pass there was no
                 # move, so an event committed separately and lost would be lost
@@ -8043,6 +8112,8 @@ async def _move_note_locked(
 
         if left_behind := sorted({*left_behind, *unwritten_forms} - set(failed_rewrite_sources)):
             parts.append(_links_left_note(from_rel, left_behind, rewrote=rewrite_links))
+        if taken:
+            parts.append(_links_taken_note(to_rel, taken))
 
         if moved_rewrite_conflicted:
             # A post-rename partial success, and the one case that reports no
