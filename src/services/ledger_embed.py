@@ -34,6 +34,7 @@ from types import SimpleNamespace
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth.session import current_user_id
 from src.config import settings
 from src.database import async_session
 from src.models.db import LedgerEmbedding, LedgerEntry
@@ -324,14 +325,33 @@ class MeaningResult:
     error: str | None = None
 
 
+#: Query embeddings at the provider, by caller and query; a search joins the one already asked for.
+_queries: dict[tuple[int | None, str], "asyncio.Task[list[float]]"] = {}
+
+
 async def query_vector(query: str) -> list[float]:
     """The query's embedding, within `LEDGER_QUERY_EMBED_TIMEOUT_SECONDS` (TimeoutError past it).
 
     `ledger_search` starts it as a task before its other reads, so the
     provider works while the words list is found.
+
+    Past the timeout only the wait ends: the request goes on and its vector
+    lands in the query cache, so the agent's next try finds it, where a
+    cancelled one would start from nothing against the same slow provider.
     """
-    return await asyncio.wait_for(get_embedding(query, kind="query"),
-                                  timeout=float(settings.ledger_query_embed_timeout_seconds))
+    key = (current_user_id.get(), query)
+    task = _queries.get(key)
+    if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+        task = _queries[key] = asyncio.create_task(get_embedding(query, kind="query"))
+        task.add_done_callback(lambda done: _query_ended(key, done))
+    return await asyncio.wait_for(asyncio.shield(task), timeout=float(settings.ledger_query_embed_timeout_seconds))
+
+
+def _query_ended(key, task) -> None:
+    if _queries.get(key) is task:
+        del _queries[key]
+    if not task.cancelled():
+        task.exception()  # retrieved: nobody may be waiting any more
 
 
 async def meaning_search(session: AsyncSession, uid: int | None, query: str, filters: "ledger.Filters",
@@ -366,7 +386,8 @@ async def meaning_search(session: AsyncSession, uid: int | None, query: str, fil
     except asyncio.TimeoutError:
         return MeaningResult([], await count_unembedded(), error=(
             f"the embedding provider did not answer within {settings.ledger_query_embed_timeout_seconds:g} s, "
-            "so there is no meaning list this time, but the words list is complete."))
+            "so there is no meaning list this time, but the words list is complete. Its answer is kept when it comes, "
+            "so the same search again in a minute may have the meaning list."))
     except Exception as exc:  # noqa: BLE001 - reported to the caller, words still answer
         return MeaningResult([], await count_unembedded(), error=(
             f"the embedding provider is unavailable ({type(exc).__name__}), so there is no meaning list this "

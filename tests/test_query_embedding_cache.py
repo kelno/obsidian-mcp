@@ -242,6 +242,55 @@ async def test_the_ledger_query_vector_goes_through_the_cache(provider):
     assert len(provider.calls) == 1
 
 
+async def test_a_ledger_query_past_its_timeout_goes_on_and_answers_the_next_try(provider, monkeypatch):
+    from src.services import ledger_embed
+
+    monkeypatch.setattr(settings, "ledger_query_embed_timeout_seconds", 0.05)
+    provider.gate = asyncio.Event()
+    with pytest.raises(asyncio.TimeoutError):
+        await ledger_embed.query_vector("what failed")
+    # Asked again while the first request still runs: the same request, not a second one.
+    with pytest.raises(asyncio.TimeoutError):
+        await ledger_embed.query_vector("what failed")
+    assert len(provider.calls) == 1
+    provider.gate.set()
+    assert await ledger_embed.query_vector("what failed") == [11.0, 0.25, -0.5]
+    assert len(provider.calls) == 1
+    assert ledger_embed._queries == {}
+
+
+async def test_a_ledger_query_failing_after_its_timeout_is_asked_again(provider, monkeypatch):
+    from src.services import ledger_embed
+
+    monkeypatch.setattr(settings, "ledger_query_embed_timeout_seconds", 0.05)
+    provider.gate, provider.fail_with = asyncio.Event(), RuntimeError("down")
+    with pytest.raises(asyncio.TimeoutError):
+        await ledger_embed.query_vector("what failed")
+    provider.gate.set()
+    await asyncio.sleep(0.01)
+    provider.fail_with = None
+    assert await ledger_embed.query_vector("what failed") == [11.0, 0.25, -0.5]
+    assert len(provider.calls) == 2
+
+
+async def test_a_ledger_query_is_not_shared_between_users(provider, monkeypatch):
+    from src.auth.session import current_user_id
+    from src.services import ledger_embed
+
+    monkeypatch.setattr(settings, "ledger_query_embed_timeout_seconds", 0.05)
+    provider.gate = asyncio.Event()
+    for user in (1, 2):
+        token = current_user_id.set(user)
+        try:
+            with pytest.raises(asyncio.TimeoutError):
+                await ledger_embed.query_vector("what failed")
+        finally:
+            current_user_id.reset(token)
+    assert len(provider.calls) == 2
+    provider.gate.set()
+    await asyncio.sleep(0.01)
+
+
 async def test_each_user_has_their_own_entries(provider):
     """A hit is fast enough to tell apart from a miss, so on a multi-user
     deployment one tenant's search never answers another's (review, 2026-11-19)."""
