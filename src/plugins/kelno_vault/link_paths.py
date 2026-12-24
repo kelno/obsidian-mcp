@@ -66,7 +66,7 @@ class LinkReport:
     unresolved: list[tuple[int, str]] = field(default_factory=list)       # a full path to no note, on disk either
     unknown_names: list[tuple[int, str]] = field(default_factory=list)    # a bare name no indexed note has
     path_after: list[tuple[int, str]] = field(default_factory=list)       # (line, code span repeating the link's path)
-    left: list[tuple[int, str, str]] = field(default_factory=list)        # (line, link, why it kept its bare name)
+    left: list[tuple[int, str, str]] = field(default_factory=list)        # (line, link, why it was left)
 
     def __bool__(self) -> bool:
         return bool(self.rewritten or self.ambiguous or self.unresolved or self.unknown_names or self.path_after
@@ -90,6 +90,11 @@ class NoteIndex:
 
     def named(self, name: str) -> list[str]:
         return sorted(self.by_name.get(name.lower(), []))
+
+    def ending_in(self, target: str) -> list[str]:
+        """The notes whose path ends in the partial path `target`, which Obsidian resolves to one of them."""
+        end = "/" + _without_md(target).lower() + ".md"
+        return [p for p in self.named(_without_md(os.path.basename(target))) if p.lower().endswith(end)]
 
     def has_path(self, target: str) -> bool:
         t = target.lower()
@@ -223,7 +228,12 @@ def rewrite(old: str | None, new: str, index: NoteIndex,
             if "/" in name:
                 if (_is_note_target(os.path.basename(name), index) and not index.has_path(name)
                         and not (on_disk and on_disk(name))):
-                    report.unresolved.append((i + 1, raw))
+                    longer = index.ending_in(name)
+                    if longer:
+                        report.left.append((i + 1, raw, f"holds only the end of a note's path ({', '.join(longer[:5])}"
+                                                        + (", …" if len(longer) > 5 else "") + "), so write the full path"))
+                    else:
+                        report.unresolved.append((i + 1, raw))
                 continue
             if not _is_note_target(name, index):
                 continue                              # an attachment: `![[photo.png]]`

@@ -115,6 +115,13 @@ def test_a_full_path_the_index_lacks_is_looked_up_on_disk():
     assert "[[Areas/New/New|New]]" not in out
 
 
+def test_a_partial_path_is_not_called_a_link_to_no_note():
+    text, report = run("See [[Champignons/Champignons|x]] and [[Nope/Champignons|y]]")
+    assert text == "See [[Champignons/Champignons|x]] and [[Nope/Champignons|y]]"
+    assert [r[1] for r in report.unresolved] == ["[[Nope/Champignons|y]]"]
+    assert "only the end of a note's path (Archive/Areas/Champignons/Champignons.md, Areas/" in lp.render(report)
+
+
 def test_a_bare_name_never_gets_a_path_that_is_gone_from_disk():
     text, report = lp.rewrite(None, "See [[Areas]]", lp.NoteIndex(NOTES), lambda _path: False)
     assert text == "See [[Areas]]" and not report.rewritten
