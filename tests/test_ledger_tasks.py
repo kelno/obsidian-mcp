@@ -43,6 +43,11 @@ def refs(items):
     ("an escaped \\[F12]", []),
     ("- item\n    ```\n    [Q14]\n    ```\n", []),       # an indented fence in a list
     ("```\n```python\n[Q14]\n```\n[F1]", ["F1"]),      # a fence with an info string does not close
+    ("- ```bash\n  make\n  [Q14]\n  ```\n- Rule. [F1]", ["F1"]),       # a fence on a list item's own line
+    ("1. ```\n   [Q14]\n   ```\n2. Rule. [F1]", ["F1"]),
+    ("- ```\n  never closed\n\nRule. [F1]", ["F1"]),                 # which ends with the item
+    ("> [!tip]\n> ```\n> [Q14]\n> ```\n> [F1]", ["F1"]),           # a fence in a callout
+    ("```make test``` runs it.\n\nRule. [F1]", ["F1"]),             # inline code at a line's start
     ("ledger F12", []),
     ("", []),
 ])
@@ -141,6 +146,12 @@ def test_changed_line_refs_reads_removed_and_rewritten_lines_only():
     changed, added = lc.changed_line_refs(old, new)
     assert refs(changed) == ["P54", "P80"]          # rule two only moved; the fenced line is an example
     assert refs(added) == ["F12"]                   # P54 was already cited
+
+
+def test_changed_line_refs_names_a_rule_rewritten_below_a_code_example():
+    old = "- ```bash\n  make\n  ```\n- A rule. [P41]\n"
+    changed, added = lc.changed_line_refs(old, old.replace("A rule.", "Another rule."))
+    assert (refs(changed), refs(added)) == (["P41"], [])
 
 
 def test_changed_line_refs_for_a_create_and_a_delete():

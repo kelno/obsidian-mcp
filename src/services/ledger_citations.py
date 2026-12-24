@@ -15,7 +15,7 @@ Matching rules, shared by every tool that reads citations:
   `[F12][x]` or `[x][F12]`, a reference definition `[F12]: …` at the start of
   a line, an image `![F12]`, an escaped bracket, a wikilink `[[F12]]`, a
   footnote `[^F12]`, and anything inside inline code or a fenced code block
-  (at any indentation), where refs are shown as examples rather than cited.
+  (in a list item or a callout too), where refs are shown as examples rather than cited.
   Two ref brackets side by side (`[P35][P48]`), a wikilink beside one
   (`[[Note]][Q14]`) and a checkbox right before one (`- [x][Q14]`) are
   citations.
@@ -28,6 +28,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from src.services.code_lines import fenced_lines
+
 #: One ref inside a bracket or bare: kind letter, then the number without its leading zeros.
 _REF = r"([QFPC])0*([0-9]{1,6})(?![0-9A-Za-z_])"
 #: A bracket of refs: `[Q14]`, `[P35, P48]`; leading zeros allowed (`[Q0014]`).
@@ -39,13 +41,8 @@ _REF_IN_BRACKET_RE = re.compile(r"([QFPC])0*([0-9]{1,6})")
 _BARE_RE = re.compile(r"(?<![\w#/\[^])" + _REF)
 #: Inline code: a run of backticks, then the shortest text up to the same run.
 _CODE_SPAN_RE = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
-#: A fence line, at any indentation (fences inside nested list items are indented),
-#: with what follows the fence: a closing fence has nothing but spaces after it.
-_FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 #: A list item's checkbox right before a bracket: `- [x][Q14]`.
 _CHECKBOX_LEAD_RE = re.compile(r"[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]+\[.\]\Z")
-#: Lines as Obsidian numbers them: split on newline only, ends kept.
-_LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")
 _REF_DEFINITION_LEAD_RE = re.compile(r"[ ]{0,3}\Z")
 
 #: A POSIX regex PostgreSQL can apply to keep only lines that may hold a
@@ -66,30 +63,13 @@ class Ref:
 def _masked(text: str, *, keep_fenced: bool = False) -> str:
     """`text` with code (fenced blocks, inline spans) blanked out, same length.
 
-    `keep_fenced` keeps the lines inside a fenced block (their inline spans
-    still blanked), blanking only the fence lines themselves: for the rule
-    check, which reads refs on fenced lines (`_rule_rows`).
+    `keep_fenced` keeps fenced blocks, their inline spans still blanked: for
+    the rule check, which reads refs on fenced lines (`_rule_rows`).
     """
-    out = []
-    fence: str | None = None
-    for line in _LINE_RE.findall(text):
-        stripped = line.rstrip("\r\n")
-        match = _FENCE_RE.match(stripped)
-        if fence is not None:
-            if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
-                    and not match.group(2).strip()):
-                fence = None
-            elif keep_fenced:
-                out.append(_CODE_SPAN_RE.sub(lambda m: " " * len(m.group(0)), line))
-                continue
-            out.append(" " * len(stripped) + line[len(stripped):])
-            continue
-        if match:
-            fence = match.group(1)
-            out.append(" " * len(stripped) + line[len(stripped):])
-            continue
-        out.append(_CODE_SPAN_RE.sub(lambda m: " " * len(m.group(0)), line))
-    return "".join(out)
+    lines = text.split("\n")
+    fenced = set() if keep_fenced else fenced_lines(lines)
+    return "\n".join(" " * len(line) if i in fenced else _CODE_SPAN_RE.sub(lambda m: " " * len(m.group(0)), line)
+                     for i, line in enumerate(lines))
 
 
 #: A list item's lead before its checkbox is short; a longer prefix is not one.
