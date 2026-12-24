@@ -915,7 +915,10 @@ def _content_hash(content: str) -> str:
 # for the operator's backfill progress only: a listing renders an id from the
 # row, never from the note's version.
 #
-# Version 6 (fork) re-derives links and tags. Links: a path or a web URL no
+# Version 6 (fork) re-derives links, tags, task lines and the keyword vector.
+# Tags follow Obsidian's rule, task lines are read outside the code blocks of
+# callouts and list items, and the vector holds words joined by a slash one by
+# one and accents in one Unicode form. Links: a path or a web URL no
 # longer falls back to a note that only shares its last part, `[[Name\|alias]]`
 # in a table names `Name`, letter case and Unicode composition don't count,
 # and links in properties have rows. The fence grammar did not change.
