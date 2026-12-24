@@ -81,9 +81,9 @@ def test_a_page_wrapped_in_a_form_keeps_its_text_without_the_controls():
 
 
 def test_a_listing_keeps_every_article_and_a_post_with_comments_only_itself():
-    listing = (b"<body><footer>Chrome</footer><h1>News</h1><article><h2>First</h2></article>"
-               b"<article><h2>Second</h2></article></body>")
-    assert _md(listing).content == "# News\n\n## First\n\n## Second"
+    listing = (b"<body><footer>Chrome</footer><h1>News</h1><article><header><h2>First</h2></header><p>One.</p>"
+               b"<footer><p>by Jane</p></footer></article><article><h2>Second</h2></article></body>")
+    assert _md(listing).content == "# News\n\n## First\n\nOne.\n\nby Jane\n\n## Second"
     post = b"<body><p>Menu</p><article><h1>Post</h1><article><p>A comment</p></article></article></body>"
     assert _md(post).content == "# Post\n\nA comment"
 

@@ -18,8 +18,8 @@ sidebars, footers, scripts. When the page marks its content with `<main>`,
 that element is kept; several articles are a listing (a blog's home, a thread),
 whose content is all of them. Otherwise the body is kept minus the
 page-chrome elements (`<nav>`, `<header>`, `<footer>`, `<aside>`). `<header>`
-and `<footer>` are only dropped in the second case: inside an article they
-usually hold its title and byline (Wikipedia's `<h1>` sits in a `<header>`
+and `<footer>` are only dropped in the second case, and never inside an
+article, where they usually hold its title and byline (Wikipedia's `<h1>` sits in a `<header>`
 inside `<main>`).
 
 **Links are dropped by default.** On an encyclopedia article the link targets
@@ -162,7 +162,8 @@ def html_to_markdown(html: str, *, page_url: str, keep_links: bool) -> tuple[str
     if root is None:
         root = soup.body or soup
         for tag in root.find_all(_PAGE_CHROME):
-            tag.decompose()
+            if tag.find_parent("article") is None:
+                tag.decompose()
 
     # `title` attributes are tooltips; markdownify renders a link's as a quoted
     # suffix that repeats the link text.
