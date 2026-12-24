@@ -186,6 +186,35 @@ def test_reading_and_rendering_the_events_leaves_the_event_loop_free(server, mon
     assert seen == {("render", False), ("_parsed_event", False), ("_push_key", False)}
 
 
+OTHER = "- [ ] #task Arroser les plantes #area/chez-moi 🆔 arroser-plantes ⏳ 2026-12-28 ^arroser-plantes"
+
+
+def test_a_stored_event_that_cannot_be_read_is_rewritten_and_costs_no_other(server):
+    asyncio.run(push([item(SHEETS)]))
+    [(href, text)] = server.objects_in(PUSH_CAL).items()
+    event = text[text.index("BEGIN:VEVENT"):]   # past the time zone, which has a DTSTART of its own
+    start = next(line for line in event.splitlines() if line.startswith("DTSTART"))
+    server.objects[href] = (server._etag(text + "x"), text.replace(start, f"{start}\r\n{start}"))
+    report = asyncio.run(push([item(SHEETS), item(OTHER)]))
+    assert (report.created, report.changed, report.failed) == (1, 1, 0)
+    assert set(events(server)) == {"draps-lit", "arroser-plantes"}
+    assert not asyncio.run(push([item(SHEETS), item(OTHER)])).changes()
+
+
+def test_a_task_that_cannot_be_rendered_costs_no_other(server, monkeypatch, caplog):
+    real = task_push.render
+
+    def render(want, *args):
+        if want.key == "arroser-plantes":
+            raise ValueError("no")
+        return real(want, *args)
+
+    monkeypatch.setattr(task_push, "render", render)
+    report = asyncio.run(push([item(SHEETS), item(OTHER)]))
+    assert (report.created, report.failed) == (1, 1) and set(events(server)) == {"draps-lit"}
+    assert "arroser-plantes could not be made into an event" in caplog.text
+
+
 def test_a_ticked_task_goes_and_its_next_occurrence_comes(server):
     asyncio.run(push([item(SHEETS)]))
     # Ticked with the task tools: the id moves to the next occurrence, two weeks on.

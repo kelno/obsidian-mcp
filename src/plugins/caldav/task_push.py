@@ -373,7 +373,9 @@ async def run_pass(cfg: config.CalDavSettings, items: list[SourceTask], today: d
 
         for key in sorted(gone):
             await _delete(dav, ours[key], report)
-        for key, existing, name, text in await asyncio.to_thread(_to_write, cfg, want, ours, at, tz, now):
+        writes, unrendered = await asyncio.to_thread(_to_write, cfg, want, ours, at, tz, now)
+        report.failed += unrendered
+        for key, existing, name, text in writes:
             try:
                 if existing is None:
                     await dav.put(client.object_href(calendar, name), text, create=True)
@@ -417,22 +419,36 @@ def _by_task(stored: list[client.CalendarObject]) -> tuple[dict[str, client.Cale
 
 def _to_write(cfg: config.CalDavSettings, want: dict[str, Wanted], ours: dict[str, client.CalendarObject],
               at: dt.time | None, tz: dt.tzinfo, now: dt.datetime
-              ) -> list[tuple[str, client.CalendarObject | None, str, str]]:
+              ) -> tuple[list[tuple[str, client.CalendarObject | None, str, str]], int]:
     """`(task key, its event if it has one, the event's object name, its text)` for each task whose event is
-    missing or no longer says what it should."""
-    out = []
+    missing or no longer says what it should, and how many tasks could not be made into an event.
+
+    All of them are prepared before the first is written, so a task or an event that breaks costs only itself.
+    """
+    out, failed = [], 0
     for key, item in sorted(want.items()):
-        text = render(item, at, cfg.tasks_spacing_minutes, cfg.tasks_length_minutes, tz, now)
+        try:
+            text = render(item, at, cfg.tasks_spacing_minutes, cfg.tasks_length_minutes, tz, now)
+            shape = _shape(_parsed_event(text))
+        except Exception:  # noqa: BLE001 - logged and counted; the other tasks go on
+            logger.exception("caldav task push: task %s could not be made into an event", key)
+            failed += 1
+            continue
         existing = ours.get(key)
-        if existing is not None:
-            try:
-                current = _parsed_event(existing.data)
-            except ical.EventError:
-                current = None
-            if current is not None and _shape(current) == _shape(_parsed_event(text)):
-                continue
-        out.append((key, existing, client.new_object_name(item.uid), text))
-    return out
+        if existing is None or _stored_shape(existing) != shape:
+            out.append((key, existing, client.new_object_name(item.uid), text))
+    return out, failed
+
+
+def _stored_shape(obj: client.CalendarObject) -> tuple | None:
+    """What a stored event says, or None when it can't be read (an app wrote two starts, say): it is then
+    rewritten."""
+    try:
+        event = _parsed_event(obj.data)
+        return None if event is None else _shape(event)
+    except Exception as exc:  # noqa: BLE001 - icalendar raises by property type; the rewrite repairs it
+        logger.info("caldav task push: an event could not be read (%s) and is written again", type(exc).__name__)
+        return None
 
 
 async def _delete(dav: client.Client, obj: client.CalendarObject, report: PassReport) -> None:
