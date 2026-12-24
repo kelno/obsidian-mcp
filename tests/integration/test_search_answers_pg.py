@@ -134,3 +134,13 @@ async def test_an_attachment_is_not_called_a_broken_link(indexed):
     dangling, files = out.split("**Dangling:**")[1].split("**Files")
     assert "Gone" in dangling and "v1.2" in dangling and "photo.png" not in dangling
     assert "photo.png" in files and "not checked" in files
+
+
+async def test_a_private_backlink_shows_no_link_text(indexed, monkeypatch):
+    """A display text is the private note's own words; the graph tools show its path and title only (D-116)."""
+    monkeypatch.setattr(settings, "private_folder_names", ["* (private)"])
+    await indexed({"Someone.md": "x\n", "Diary (private)/d.md": "[[Someone|my secret crush]]\n",
+                   "Open.md": "[[Someone|a friend]]\n"})
+    out = str(await tools.get_backlinks_impl("Someone.md"))
+    assert "`Diary (private)/d.md`" in out and "secret" not in out
+    assert "a friend" in out

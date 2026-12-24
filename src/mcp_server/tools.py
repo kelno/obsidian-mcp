@@ -5314,9 +5314,10 @@ async def get_backlinks_impl(path: str, limit: int = 50) -> str:
         return f"No backlinks to `{path}`"
     lines = [_found(len(rows), total, f"backlinks to `{path}`")]
     for r in rows:
-        excerpt = (r.link_text or "").replace("\n", " ")[:120]
+        # A link's display text is the note's own words, which a private note keeps to itself (D-116).
+        excerpt = "" if private_folders.is_private(r.file_path) else f" `{_link_excerpt(r.link_text)}`"
         lines.append(
-            f"- **{r.title}** (`{r.file_path}`) — {r.kind} `{excerpt}` @ pos {r.position}"
+            f"- **{r.title}** (`{r.file_path}`) — {r.kind}{excerpt} @ pos {r.position}"
         )
     return "\n".join(lines)
 
