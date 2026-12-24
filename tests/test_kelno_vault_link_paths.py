@@ -65,6 +65,11 @@ def test_in_a_table_the_pipe_is_escaped(written, expected):
     "See [[Areas|`cfg`]] now",                   # code inside the link: not touched
     "[[Areas|a`]] and [[Home|`b]]",              # code across two links: not touched
     "> ```\n> [[Areas]]\n> ```",                # a fence inside a quote
+    "Write ``[[Areas]]`` here",                  # a span between double backticks
+    "1. Do:\n\n    ```md\n    [[Areas]]\n    ```",   # a fence in a list item
+    "- Do:\n\t```md\n\t[[Areas]]\n\t```",
+    "- ```md\n  [[Areas]]\n  ```",                # on the item's own line
+    "Do:\n\n    [[Areas]]",                      # an indented code block
     "- [ ] #task see [[Areas]]",                 # a task's line is the task tools' to change
     "> - [x] done [[Areas]]",
 ])

@@ -20,8 +20,8 @@ write adds or changes only:
   path in code formatting right after a link (`` [[X/X|X]] (`X/X.md`) ``)
   repeats what the link holds and is flagged, never changed.
 
-Code spans, fenced blocks (inside quotes and callouts too), the frontmatter
-and checkbox lines (a task's line is the task tools' to change) are skipped.
+Code (spans, and fenced or indented blocks, in list items and callouts too:
+`src.services.code_lines`), the frontmatter and checkbox lines (a task's line is the task tools' to change) are skipped.
 Lines are compared as the task check compares them: line endings and
 surrounding spaces don't make a line new.
 In a table the pipe before the display text is escaped (`\\|`), and only
@@ -42,8 +42,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from src.services.links import FULL_NOTE, mask_code
-from src.services.note_lines import changed_lines, frontmatter_lines
+from src.services.code_lines import blank_code
+from src.services.note_lines import changed_lines
 
 #: A wikilink or embed: the move rewrite's grammar, target first.
 _WIKILINK_RE = re.compile(
@@ -93,30 +93,6 @@ class NoteIndex:
 
 
 _QUOTE_PREFIX_RE = re.compile(r"^[ \t]*(?:>[ \t]?)+")
-_FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
-
-
-def _quoted_code_lines(lines: list[str]) -> set[int]:
-    """Lines inside a fenced block within a quote or callout, which the link masker does not see."""
-    out, fence = set(), None
-    for i, line in enumerate(lines):
-        prefix = _QUOTE_PREFIX_RE.match(line)
-        if not prefix:
-            fence = None
-            continue
-        rest = line[prefix.end():].rstrip("\r")
-        m = _FENCE_RE.match(rest)
-        if fence is None:
-            if m:
-                fence = m.group(1)
-                out.add(i)
-        else:
-            out.add(i)
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
-                fence = None
-    return out
-
-
 _UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
 
 
@@ -192,12 +168,8 @@ def rewrite(old: str | None, new: str, index: NoteIndex,
     if "[[" not in new:
         return new, report
     lines = new.split("\n")
-    changed = changed_lines(old, new) - set(range(frontmatter_lines(lines))) - _quoted_code_lines(lines)
-    masked = mask_code(new, context=FULL_NOTE)
-    # The masker blanks a fenced block whole, its line breaks included: put
-    # them back so masked lines align with the note's.
-    masked = "".join("\n" if c == "\n" else m for c, m in zip(new, masked))
-    masked_lines = masked.split("\n")
+    changed = changed_lines(old, new)
+    masked_lines = blank_code(new).split("\n")
     table_rows = _table_rows(masked_lines)
     for i in sorted(changed):
         line, masked = lines[i], masked_lines[i]
