@@ -379,7 +379,7 @@ async def test_move_note_rewrites_unchanged_when_nothing_is_over_cap(
 
     # The move's DB updates still ran and committed: the metadata update,
     # the re-derive-marker clear for the sources (#311, D3), the link update.
-    assert len(journal.mutating()) == 3
+    assert len(journal.mutating()) == 2
     assert journal.commits == 1
 
 

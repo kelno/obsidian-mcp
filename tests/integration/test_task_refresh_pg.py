@@ -599,7 +599,7 @@ async def test_the_v4_to_v5_backfill_derives_every_note_and_re_embeds_nothing(
     await indexer.embed_vault()
     for rel in ("old.md", "two.md"):
         after = await note(sessionmaker, rel)
-        assert after.extraction_version == 5
+        assert after.extraction_version == 6
         assert after.embedded_content_hash == before[rel].embedded_content_hash
         await assert_converged(sessionmaker, vault, rel)
     rows = await stored(sessionmaker, "two.md")

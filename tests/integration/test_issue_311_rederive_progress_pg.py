@@ -413,14 +413,11 @@ async def test_a_b_a_keeps_only_progress_that_is_genuinely_as(
 async def test_move_note_under_b_cannot_carry_mutated_links_into_a(
     sessionmaker, vault
 ):
-    """Codex spec review r1, MAJOR: S marked under A; reassigned to B;
-    `move_note(T.md, U.md)` rewrites S's link row's `target_path` before any
-    pass under B rewrites S; back under A, S must be re-extracted from A's
-    bytes before provenance A is recorded."""
+    """S marked under A; reassigned to B; `move_note(T.md, U.md)` detaches
+    S's link before any pass under B rewrites S; back under A, S's link must
+    name A's `T.md` again before provenance A is recorded."""
     a = vault / "A2"
     b = vault / "B2"
-    # `[[T.md]]` stores `target_path = 'T.md'`, the form `move_note`'s
-    # `target_path` rewrite matches.
     write(a, {"S.md": "See [[T.md]]\n", "T.md": "t\n", "Stuck.md": "x\n"})
     write(b, {"S.md": "See [[T.md]]\n", "T.md": "t\n"})
     uid = await tenant(sessionmaker, a, "movenote")
@@ -436,12 +433,8 @@ async def test_move_note_under_b_cannot_carry_mutated_links_into_a(
         await reassign(sessionmaker, uid, b)
         out = await tools.move_note_impl("T.md", "U.md", rewrite_links=False)
         assert "Moved" in out, out
-        assert [t for t, _ in await links_of(sessionmaker, uid, "S.md")] == [
-            "U.md"
-        ], "the mutation under B that the marker must not carry forward"
-        assert (await tuples(sessionmaker, uid))["S.md"][1] is None, (
-            "move_note clears the marker of every source whose links it rewrote"
-        )
+        assert "S.md" in out, "the result names the note whose link the move broke"
+        assert await links_of(sessionmaker, uid, "S.md") == [("T.md", None)]
         assert (await tuples(sessionmaker, uid))["U.md"][1] is None
 
         await reassign(sessionmaker, uid, a)
@@ -500,12 +493,8 @@ async def test_an_external_rename_is_move_paired_and_marked(sessionmaker, vault)
         rows = await tuples(sessionmaker, uid)
         assert await note_id(sessionmaker, uid, "z.md") == a_id, "id preserved"
         assert rows["z.md"][1] is not None, "re-marked in the pass"
-        # The move rewrote src.md's link `target_path`, so src.md's marker was
-        # cleared; it is re-derived by the next pass.
-        assert rows["src.md"][1] is None
-        third = await run(uid)
-        assert third.notes_indexed == 1
-        assert (await tuples(sessionmaker, uid))["src.md"][1] is not None
+        assert await links_of(sessionmaker, uid, "src.md") == [("a", None)], (
+            "src.md still says [[a]], which names nothing now")
     finally:
         vault_service.clear_user_vault_cache(user_id=uid)
 

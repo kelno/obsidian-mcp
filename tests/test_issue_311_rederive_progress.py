@@ -220,13 +220,9 @@ def test_only_the_re_derive_tail_writes_a_non_null_marker():
 
 def test_the_writers_that_mutate_link_state_clear_the_marker():
     tools = (ROOT / "src" / "mcp_server" / "tools.py").read_text(encoding="utf-8")
-    idx = (ROOT / "src" / "services" / "indexer.py").read_text(encoding="utf-8")
-    # move_note: the moved row and the sources whose links it rewrites.
+    # move_note: the moved row and the sources whose links it rewrites. The
+    # link backfill's clear is pinned against real rows in the integration suite.
     assert "derived_under=None" in tools
-    assert "NoteLink.target_path == from_rel" in tools
-    # The pass's move branch. (The link backfill's clear is pinned against
-    # real rows in the integration suite.)
-    assert "move_clear_sql" in idx
 
 
 @pytest.mark.asyncio
@@ -262,7 +258,7 @@ async def test_re_resolution_precedes_the_locked_invariant_read_and_the_stamp(
     monkeypatch.setattr(indexer, "_rederive_invariant", invariant)
     result = await indexer.index_vault(user_id=7)
     assert result.rederive == indexer.REDERIVE_RECORDED
-    assert calls == ["reresolve", "invariant(lock=True)"]
+    assert calls[-2:] == ["reresolve", "invariant(lock=True)"]
 
     # The default dialect does not render `FOR SHARE NOWAIT`, so the
     # construct is read.

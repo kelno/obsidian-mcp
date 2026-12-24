@@ -239,6 +239,9 @@ _EXTRACTION_CLEANERS = {
     # untouched, so a v4-stamped row compares equal here and is NOT
     # re-embedded.
     5: clean_for_embedding,
+    # Version 6 changes links, tags and task lines only (see
+    # `CURRENT_EXTRACTION_VERSION`), so nothing is re-embedded.
+    6: clean_for_embedding,
 }
 
 

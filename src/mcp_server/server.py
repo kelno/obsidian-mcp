@@ -903,8 +903,8 @@ async def move_note(
     {plugin_text}
 
     Arguments: `from_path`, `to_path` (must not exist; parent directories are created), `rewrite_links`
-    (default False) and the optional `expected_hash` precondition. The index follows the move, so backlinks
-    keep working without rewriting source notes. Every refusal the server raises ends with one
+    (default False) and the optional `expected_hash` precondition. A move alone leaves every link
+    to the old name broken, and the result names the notes holding one. Every refusal the server raises ends with one
     machine-readable `MCP-REFUSAL {"code":…}` line; an undeclared or mistyped argument is rejected by
     protocol validation before the tool runs and carries no such line.
 
@@ -918,10 +918,10 @@ async def move_note(
     `no_incumbent`, `malformed_precondition`, `precondition_unavailable`, `precondition_required`.
 
     With `rewrite_links=True`, every source note that links to this note is rewritten in place — wikilinks,
-    embeds, path-style links, and bare-href markdown links `[text](Old.md)`, whose new href is written
-    relative to the linking note's own folder; angle-bracket hrefs `[text](<Old.md>)` are **not** rewritten.
-    Aliases and anchors survive. **The moved note's own body is rewritten as well**, so a self-reference
-    does not end up pointing at the old path. The rewrites are planned
+    embeds, path-style links, links in properties, and bare-href markdown links `[text](Old.md)`, whose new
+    href is written relative to the linking note's own folder; angle-bracket hrefs `[text](<Old.md>)` are
+    **not** rewritten. Aliases and anchors survive. **The moved note's own links are kept working as well**,
+    to itself and to others. The rewrites are planned
     before anything changes: if one would push a source past the note size limit, or the planning would exceed
     the aggregate memory bound, the whole move is refused before any file is touched, naming the source or the
     count.
@@ -992,8 +992,8 @@ async def delete_note(
     a delete never removes a note other than the one named; symlinked folders
     inside the vault work normally.
 
-    Dangling backlinks left behind by a delete are surfaced via
-    `get_backlinks` and `find_orphans`. See `get_vault_guide` for context.
+    The links other notes hold to it stay in them, broken: ask
+    `get_backlinks` before the delete, since afterwards it knows no such note. See `get_vault_guide` for context.
 
     **`expected_hash` — binding a write to the bytes you read.** Optional by default — omitted, the
     delete proceeds against whatever is on disk — unless the deployment requires it, when an omitted hash

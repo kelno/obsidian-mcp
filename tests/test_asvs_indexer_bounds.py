@@ -329,7 +329,7 @@ def test_the_changed_path_rebuild_extracts_through_to_thread(tmp_path, monkeypat
     session = _RecordingSession([_Row("a.md", 1)])
     _run_rebuild(session, tmp_path, ["a.md"], {"a.md": "[[B]]"}, [])
 
-    assert "extract_links_bounded" in dispatched, dispatched
+    assert "_note_links" in dispatched, dispatched
 
 
 def _to_thread_targets(func) -> set[str]:
@@ -381,14 +381,15 @@ def test_the_backfill_dispatches_bounded_extraction_off_the_loop():
     """The one-shot backfill walks the whole vault in a single pass, so it is
     the longest-running holder of the loop in the process."""
     targets = _to_thread_targets(indexer._link_backfill_pinned)
-    assert "extract_links_bounded" in targets, targets
+    assert "_read_links_beneath" in targets, targets
 
 
 def test_the_backfill_uses_the_bounded_extractor_with_the_cap():
     """Belt and braces on the same call site: the bound is only a bound if the
     cap is actually passed."""
-    source = inspect.getsource(indexer._link_backfill_pinned)
-    assert "max_links=MAX_LINKS_PER_NOTE" in source
+    assert "_note_links(" in inspect.getsource(indexer._read_links_beneath)
+    links, truncated = indexer._note_links([], "[[a]] " * (indexer.MAX_LINKS_PER_NOTE + 1))
+    assert len(links) == indexer.MAX_LINKS_PER_NOTE and truncated
 
 
 # ── 4. The version-2 bump re-derives links without re-embedding ───────────
@@ -405,9 +406,8 @@ _CORPUS = [
 ]
 
 
-def test_the_extraction_version_is_four():
-    # 3 → 4 for task extraction (#350); see `test_note_tasks_extractor.py`.
-    assert indexer.CURRENT_EXTRACTION_VERSION == 5
+def test_the_extraction_version():
+    assert indexer.CURRENT_EXTRACTION_VERSION == 6
 
 
 def test_version_two_cleans_identically_to_version_one():

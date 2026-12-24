@@ -245,7 +245,7 @@ async def test_frontmatter_lines_count_and_fields_land(sessionmaker, vault):
         6, datetime.date(2026, 11, 1), "high", ["work"], "open",
     )
     row = await note(sessionmaker, "f.md")
-    assert row.extraction_version == indexer.CURRENT_EXTRACTION_VERSION == 5
+    assert row.extraction_version == indexer.CURRENT_EXTRACTION_VERSION == 6
     # #428: the pass records which bytes the rows describe, and every
     # version-5 column is written.
     assert row.tasks_source_hash == row.content_hash
@@ -327,7 +327,7 @@ async def test_the_v3_backfill_stamps_the_current_version_and_re_embeds_nothing(
     await indexer.index_vault()
     await indexer.embed_vault()
     after = await note(sessionmaker, "old.md")
-    assert after.extraction_version == indexer.CURRENT_EXTRACTION_VERSION == 5
+    assert after.extraction_version == indexer.CURRENT_EXTRACTION_VERSION == 6
     assert after.embedded_content_hash == before.embedded_content_hash == after.content_hash
     assert await tasks_of(sessionmaker, "old.md") == ["backfilled"]
     assert "not yet scanned for tasks: 0 notes" in await tools.list_tasks_impl()

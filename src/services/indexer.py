@@ -12,7 +12,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait as wait_futures
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -90,8 +90,11 @@ from src.services.index_state import (
     state_table_exists,
 )
 from src.services.links import (
+    ExtractedLink,
     build_vault_index,
     extract_links_bounded,
+    extract_property_links,
+    link_name,
     resolve_target,
 )
 from src.services.fork_tasks.index import delete_task_rows, insert_task_rows, task_rows
@@ -910,7 +913,12 @@ def _content_hash(content: str) -> str:
 # `src.services.tasks.TASK_IDS_SINCE_EXTRACTION_VERSION` names this version,
 # for the operator's backfill progress only: a listing renders an id from the
 # row, never from the note's version.
-CURRENT_EXTRACTION_VERSION = 5
+#
+# Version 6 (fork) re-derives links and tags. Links: a path or a web URL no
+# longer falls back to a note that only shares its last part, `[[Name\|alias]]`
+# in a table names `Name`, letter case and Unicode composition don't count,
+# and links in properties have rows. The fence grammar did not change.
+CURRENT_EXTRACTION_VERSION = 6
 
 
 def _grammar_changed_the_embedding_text(stamped_version: int, body: str) -> bool:
@@ -3848,6 +3856,7 @@ async def _index_vault_attempt(
         # pass treats every note as changed and therefore holds the whole
         # vault's parsed bodies for the duration of the pass.
         path_to_content: dict[str, str] = {}
+        path_to_property_links: dict[str, list[ExtractedLink]] = {}
         # Each changed note's task lines (`task_scan`), from the same raw text
         # the body came from, written next to its links below.
         path_to_tasks: dict[str, tuple] = {}
@@ -3972,6 +3981,7 @@ async def _index_vault_attempt(
                     withholding.append(entry)
                 continue
             path_to_content[rel_path] = content
+            path_to_property_links[rel_path] = extract_property_links(frontmatter)
             path_to_tasks[rel_path] = fork_note_tasks
             path_to_line_offset[rel_path] = frontmatter_line_offset(raw, content)
             title = _note_title(frontmatter, found.name)
@@ -4065,7 +4075,9 @@ async def _index_vault_attempt(
         # than one path on either side (ambiguous — could be a real duplicate).
         new_by_hash: dict[str, list[str]] = {}
         for e in to_upsert:
-            if e["file_path"] not in existing:
+            # Two empty notes have nothing in common: pairing them would send
+            # the links to a deleted `Untitled.md` to an unrelated new note.
+            if e["file_path"] not in existing and e["file_size"]:
                 new_by_hash.setdefault(e["content_hash"], []).append(e["file_path"])
         deleted_by_hash: dict[str, list[str]] = {}
         for p in deleted_paths:
@@ -4163,24 +4175,6 @@ async def _index_vault_attempt(
             move_upd_stmt = text(move_upd_sql).bindparams(
                 bindparam("tags", type_=ARRAY(String))
             )
-            # Rewrite stored `target_path` strings that referenced the old
-            # path. Two forms: the full path (`Folder/Old.md`) and the
-            # extension-stripped form (`Folder/Old`) the extractor stores for
-            # markdown links. Bare-name `[[noteName]]` references survive
-            # untouched — their `target_note_id` is preserved via id reuse
-            # and the stem doesn't change on a folder-only move.
-            move_clear_sql = (
-                "UPDATE notes_metadata SET derived_under = NULL "
-                "WHERE derived_under IS NOT NULL AND id IN ("
-                "SELECT source_note_id FROM note_links WHERE target_path = :old "
-                f"AND source_note_id IN (SELECT id FROM notes_metadata WHERE {user_clause}))"
-            )
-            move_tp_sql = (
-                "UPDATE note_links SET target_path = :new "
-                "WHERE target_path = :old "
-                f"AND source_note_id IN (SELECT id FROM notes_metadata WHERE {user_clause})"
-            )
-
             entry_by_path = {e["file_path"]: e for e in to_upsert}
             poisoned_moves: list[PoisonCandidate] = []
             for old, new in moves:
@@ -4200,21 +4194,8 @@ async def _index_vault_attempt(
                 if user_id is not None:
                     params["uid"] = user_id
 
-                old_no_ext = old[:-3] if old.endswith(".md") else old
-                new_no_ext = new[:-3] if new.endswith(".md") else new
-
-                async def _move(params=params, old=old, new=new,
-                                old_no_ext=old_no_ext, new_no_ext=new_no_ext):
+                async def _move(params=params):
                     await session.execute(move_upd_stmt, params)
-                    for o, n in [(old, new), (old_no_ext, new_no_ext)]:
-                        tp_params: dict = {"new": n, "old": o}
-                        if user_id is not None:
-                            tp_params["uid"] = user_id
-                        # #311, D3: the rewrite changes the sources' extracted
-                        # link state without changing their path, hash or
-                        # extraction version, so their markers are cleared.
-                        await session.execute(text(move_clear_sql), tp_params)
-                        await session.execute(text(move_tp_sql), tp_params)
 
                 # One savepoint per move (D3, site 1): a poison failure,
                 # confirmed by one retry (C8), quarantines the destination,
@@ -4615,6 +4596,11 @@ async def _index_vault_attempt(
                 changed_for_derivation,
                 user_id=user_id,
                 path_to_content=path_to_content,
+                path_to_property_links=path_to_property_links,
+                changed_names=(
+                    {p for p in upsert_hash if p not in existing}
+                    | deleted_paths | {old for old, _ in moves}
+                ),
                 skips=link_skips,
                 poisoned=poisoned_links,
                 skipped_paths=underived,
@@ -5111,26 +5097,32 @@ async def _rederive_invariant(session, user_id: int, facts, *, lock: bool):
     return len(pending), pending, False
 
 
-async def _reresolve_scope_links(session, user_id: int) -> int:
-    """Re-resolve every link row of `user_id`'s scope against its final rows.
+async def _reresolve_scope_links(
+    session, user_id: int | None, vault_index: dict | None = None, names: set[str] | None = None,
+    except_sources: Collection[str] = (),
+) -> int:
+    """Re-resolve link rows of `user_id`'s scope against its current rows.
 
-    #311, D7. A re-derive that carried rows forward resolved their links in an
-    earlier pass, against a row set that may have held rows since pruned; a
-    single complete re-derive would have resolved them against the final set.
+    What a link names depends on which notes exist, not only on the note
+    holding it: a namesake that appears, goes or is renamed can attach it,
+    detach it or send it elsewhere, while the note holding it stays unchanged
+    and is not derived again. `names` limits this to links ending with one of
+    those note names (`links.link_name`); `except_sources` are notes about to be
+    derived again anyway. A re-derive that carried rows
+    forward (#311, D7) passes none and re-resolves everything.
+
     Resolution is `resolve_target(target_path, source path, index)` — the
     stored target is exactly what the extractor resolved, except at the
     1,024-character storage cap, where it may be truncated and is left as is
     (L3). Reads no file; writes `target_note_id` only where it differs.
     Returns the number of rows changed.
     """
-    rows = (
-        await session.execute(
-            select(NoteMetadata.file_path, NoteMetadata.id).where(
-                NoteMetadata.user_id == user_id
-            )
-        )
-    ).all()
-    vault_index = build_vault_index([(r.file_path, r.id) for r in rows])
+    owner = NoteMetadata.user_id.is_(None) if user_id is None else NoteMetadata.user_id == user_id
+    if vault_index is None:
+        rows = (
+            await session.execute(select(NoteMetadata.file_path, NoteMetadata.id).where(owner))
+        ).all()
+        vault_index = build_vault_index([(r.file_path, r.id) for r in rows])
     links = (
         await session.execute(
             select(
@@ -5140,16 +5132,24 @@ async def _reresolve_scope_links(session, user_id: int) -> int:
                 NoteMetadata.file_path,
             )
             .join(NoteMetadata, NoteLink.source_note_id == NoteMetadata.id)
-            .where(NoteMetadata.user_id == user_id)
+            .where(owner)
         )
     ).all()
-    changes = []
-    for link in links:
-        if len(link.target_path) >= 1024:
-            continue
-        target = resolve_target(link.target_path, link.file_path, vault_index)
-        if target != link.target_note_id:
-            changes.append({"lid": link.id, "tid": target})
+
+    def changed_rows() -> list[dict]:
+        changes = []
+        for link in links:
+            if len(link.target_path) >= 1024 or link.file_path in except_sources:
+                continue
+            if names is not None and link_name(link.target_path) not in names:
+                continue
+            target = resolve_target(link.target_path, link.file_path, vault_index)
+            if target != link.target_note_id:
+                changes.append({"lid": link.id, "tid": target})
+        return changes
+
+    # Off the event loop: a vault holds tens of thousands of links.
+    changes = await asyncio.to_thread(changed_rows)
     if changes:
         await session.execute(
             text("UPDATE note_links SET target_note_id = :tid WHERE id = :lid"),
@@ -5245,12 +5245,21 @@ async def _update_fork_tasks_for_changed(
             poisoned.append((path, code))
 
 
+def _note_links(property_links: list[ExtractedLink], body: str) -> tuple[list[ExtractedLink], bool]:
+    """One note's links, its properties' first, within `MAX_LINKS_PER_NOTE`; and whether that cut any."""
+    kept = property_links[:MAX_LINKS_PER_NOTE]
+    links, truncated = extract_links_bounded(body, max_links=MAX_LINKS_PER_NOTE - len(kept))
+    return kept + links, truncated or len(kept) < len(property_links)
+
+
 async def _update_links_for_changed(
     session,
     vault: Path,
     changed_paths: list[str],
     user_id: int | None = None,
     path_to_content: dict[str, str] | None = None,
+    path_to_property_links: dict[str, list[ExtractedLink]] | None = None,
+    changed_names: Collection[str] | None = None,
     skips: list[str] | None = None,
     poisoned: list[tuple[str, str]] | None = None,
     skipped_paths: set[str] | None = None,
@@ -5265,8 +5274,10 @@ async def _update_links_for_changed(
 
     Builds a fresh `vault_index` from `notes_metadata`, then for every changed
     note: deletes existing rows, extracts links, resolves targets, inserts.
-    Finally, runs a re-resolution pass to attach previously-dangling rows
-    whose `target_path` matches any of the changed notes.
+    Finally re-resolves the scope's other links (`_reresolve_scope_links`)
+    against `changed_names`, the paths that came, went or were renamed; every
+    changed path when omitted. `path_to_property_links` holds the links each
+    changed note's properties carry.
 
     In multi-user mode the vault_index is scoped to `user_id` so a user's
     wikilinks cannot resolve to another user's note (they share the same
@@ -5361,7 +5372,7 @@ async def _update_links_for_changed(
                 # the stall to the longest single scan step rather than to
                 # zero; the linear grammars are what make that step short.
                 links, truncated = await asyncio.to_thread(
-                    extract_links_bounded, content, max_links=MAX_LINKS_PER_NOTE
+                    _note_links, (path_to_property_links or {}).get(path, []), content
                 )
                 note_rows = [
                     {
@@ -5453,59 +5464,11 @@ async def _update_links_for_changed(
                 )
             )
 
-    # Re-resolution pass: any newly-arrived note may resolve previously
-    # dangling rows. We patch `target_note_id` for rows whose `target_path`
-    # matches one of the changed paths in a few canonical forms.
-    #
-    # In multi-user mode we restrict the UPDATE to rows whose source note
-    # belongs to the same user — otherwise alice's newly-created `foo.md`
-    # would silently get attached as the target of bob's dangling
-    # `[[foo]]` link.
-    #
-    # The bare-stem form (`[[Foo]]`) is only safe to match when exactly one
-    # note in the vault carries that stem. With a shared stem the resolver
-    # (`resolve_target`) uses same-folder preference and an alphabetical
-    # tie-break, so a blind `target_path = stem` match here would mis-attach
-    # dangling rows that belong to a *different* note. Ambiguous stems stay
-    # dangling and resolve later when their own source note is reindexed.
-    stems: dict[str, list[tuple[str, int]]] = vault_index["stems"]
-    for path in changed_paths:
-        nid = paths_to_id.get(path)
-        if nid is None:
-            continue
-        stem = os.path.splitext(os.path.basename(path))[0]
-        path_no_ext = path[:-3] if path.endswith(".md") else path
-        # Always-safe canonical forms keyed to the exact stored path.
-        params: dict = {
-            "nid": nid,
-            "full": path,
-            "no_ext": path_no_ext,
-        }
-        # Only fold in the bare stem when it maps to a single note.
-        if len(stems.get(stem, [])) == 1:
-            params["stem"] = stem
-        in_clause = ", ".join(f":{p}" for p in ("full", "no_ext", "stem")
-                              if p in params)
-        where_extra = ""
-        if user_id is None:
-            where_extra = (
-                " AND source_note_id IN ("
-                "SELECT id FROM notes_metadata WHERE user_id IS NULL)"
-            )
-        else:
-            params["uid"] = user_id
-            where_extra = (
-                " AND source_note_id IN ("
-                "SELECT id FROM notes_metadata WHERE user_id = :uid)"
-            )
-        reresolve_sql = (
-            "UPDATE note_links "
-            "SET target_note_id = :nid "
-            "WHERE target_note_id IS NULL "
-            f"AND target_path IN ({in_clause})"
-            f"{where_extra}"
+    names = changed_paths if changed_names is None else changed_names
+    if names:
+        await _reresolve_scope_links(
+            session, user_id, vault_index, {link_name(p) for p in names}
         )
-        await session.execute(text(reresolve_sql), params)
     return paths_to_id
 
 
@@ -5881,14 +5844,15 @@ async def link_backfill_pass(user_id: int | None = None):
             await _link_backfill_pinned(user_id, vault, root_fd, stats)
 
 
-def _read_body_beneath(root_fd: int, rel_path: str) -> str | None:
-    """The parsed body of one note, or None if it cannot be read or decoded.
+def _read_links_beneath(root_fd: int, rel_path: str) -> tuple[list[ExtractedLink], bool] | None:
+    """One note's links (`_note_links`), or None if it cannot be read or decoded.
     For the link backfill; runs on a worker thread."""
     try:
         raw, _stat = read_note_beneath(root_fd, rel_path)
     except (UnicodeDecodeError, OSError):
         return None
-    return parse_frontmatter(raw)[1]
+    frontmatter, body = parse_frontmatter(raw)
+    return _note_links(extract_property_links(frontmatter), body)
 
 
 def _read_body_and_hash(root_fd: int, rel_path: str) -> tuple[dict, str, str]:
@@ -5976,18 +5940,16 @@ async def _link_backfill_pinned(
             for i, row in enumerate(rows, start=1):
                 # The read and the parse off the loop (#278): this walks the
                 # whole vault. The DB work stays here, in this transaction.
-                content = await asyncio.to_thread(
-                    _read_body_beneath, root_fd, row.file_path
+                found = await asyncio.to_thread(
+                    _read_links_beneath, root_fd, row.file_path
                 )
-                if content is None:
+                if found is None:
                     continue
+                links, truncated = found
                 # Counted as indexed only once its bytes were read: an
                 # unreadable note is scanned and not rebuilt, and the two
                 # numbers differing is exactly how an operator sees that.
                 stats.notes_indexed += 1
-                links, truncated = await asyncio.to_thread(
-                    extract_links_bounded, content, max_links=MAX_LINKS_PER_NOTE
-                )
                 for link in links:
                     target_id = resolve_target(link.target, row.file_path, vault_index)
                     buffer.append({

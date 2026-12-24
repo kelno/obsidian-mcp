@@ -111,22 +111,10 @@ async def test_link_index_vault_query_is_null_owned(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_link_reresolution_update_is_null_owned(tmp_path):
-    note = tmp_path / "note.md"
-    note.write_text("no links", encoding="utf-8")
-    row = SimpleNamespace(file_path="note.md", id=7)
-    session = _Session([_Result([row])])
-
-    await indexer._update_links_for_changed(
-        session, tmp_path, ["note.md"], user_id=None
-    )
-
-    updates = [
-        s for s in session.statements
-        if isinstance(s, TextClause) and "UPDATE note_links" in s.text
-    ]
-    assert updates
-    assert "SELECT id FROM notes_metadata WHERE user_id IS NULL" in updates[0].text
+async def test_link_reresolution_reads_null_owned_links_only():
+    session = _Session()
+    await indexer._reresolve_scope_links(session, None, {"paths": {}, "stems": {}})
+    assert "notes_metadata.user_id IS NULL" in _sql(session.statements[0])
 
 
 @pytest.mark.asyncio

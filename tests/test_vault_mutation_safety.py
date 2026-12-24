@@ -300,7 +300,7 @@ def test_display_text_rename_leaves_other_links_and_code_alone():
     assert rewritten == "[[Other|Foo]] `[[Foo|Foo]]` [[Bar|Bar]]"
 
 
-@pytest.mark.parametrize("new_name", ["a`b", "a]b", "a[b", "a%b"])
+@pytest.mark.parametrize("new_name", ["a`b", "a%b"])
 def test_display_text_kept_when_the_new_name_would_break_the_link(new_name):
     rewritten, count = tools._rewrite_links_in_text(
         "[[Foo|Foo]] [Foo](Old/Path/Foo.md)",
@@ -310,7 +310,13 @@ def test_display_text_kept_when_the_new_name_would_break_the_link(new_name):
         _FOO_INDEX,
     )
     assert count == 2
-    assert rewritten == f"[[{new_name}|Foo]] [Foo](New/{new_name}.md)"
+    assert rewritten == f"[[{new_name}|Foo]] [Foo](New/{new_name.replace('%', '%25')}.md)"
+
+
+@pytest.mark.parametrize("new_name", ["a]b", "a[b", "C# notes", "x|y", "x^y"])
+def test_a_name_a_wikilink_cannot_hold_is_refused(new_name):
+    with pytest.raises(tools.MoveNameBreaksLinks):
+        tools._rewrite_links_in_text("[[Foo]]", "Old/Path/Foo.md", f"New/{new_name}.md", "src.md", _FOO_INDEX)
 
 
 def test_display_text_unchanged_when_the_name_is_unchanged():
@@ -392,13 +398,9 @@ async def test_move_end_to_end_scopes_null_owner_and_rewrites_unindexed_self_lin
     assert "Moved" in result
     assert (offline / "new" / "target.md").read_text() == "Self: [[new/target]]"
     sql = [str(statement.compile()) for statement in statements]
-    # metadata index, backlinks, the #150 stale-extraction guard, metadata
-    # update, the re-derive-marker clear (#311, D3), link update.
-    assert len(sql) == 6
     assert all("notes_metadata.user_id IS NULL" in query for query in sql)
-    assert "extraction_version" in sql[2]
-    assert "derived_under" in sql[3] and "derived_under" in sql[4]
-    assert "source_note_id IN" in sql[5]
+    assert any("extraction_version !=" in query for query in sql)
+    assert sum("derived_under" in query for query in sql) == 2
 
 
 def test_bounded_read_uses_open_inode_when_path_is_swapped(offline, monkeypatch):

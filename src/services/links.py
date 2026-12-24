@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 import urllib.parse
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -27,8 +28,8 @@ from typing import Literal, NamedTuple
 class ExtractedLink:
     target: str  # target string with alias and anchor stripped
     link_text: str  # full original text (e.g. "[[Foo|Bar]]")
-    kind: str  # "link" | "embed" | "markdown"
-    position: int  # code-point offset in the (un-stripped) source
+    kind: str  # "link" | "embed" | "markdown" | "property"
+    position: int | None  # code-point offset in the (un-stripped) source; None in a property
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -77,6 +78,23 @@ _WIKILINK_RE = re.compile(
     r"(?:#(?P<anchor>[^\[\]\|\n]*+))?"
     r"(?:\|(?P<alias>[^\[\]\n]*+))?\]\]"
 )
+
+
+def split_table_pipe(target: str, has_alias: bool) -> tuple[str, str]:
+    r"""`(target, escape)`: inside a table the alias's pipe is written `\|`
+    (`[[Dog\|the dog]]`), and that backslash belongs to the pipe, not to the name."""
+    if has_alias and target.endswith("\\"):
+        return target[:-1], "\\"
+    return target, ""
+
+
+_WEB_HREF_RE = re.compile(r"\s*(?:[a-z][a-z0-9+.-]*:)?//", re.IGNORECASE)
+
+
+def is_web_href(href: str) -> bool:
+    """A URL ending in `.md` (a README on GitHub) names no note of this vault, whatever its last part."""
+    return _WEB_HREF_RE.match(href) is not None
+
 
 # Markdown link: `[text](href.md)`, `[text](href.md#anchor)`, or the
 # CommonMark angle-bracket form `[text](<href.md>)`. Href must end in `.md`
@@ -732,7 +750,8 @@ def extract_links_bounded(
         start, end = m.span("target")
         if content[start:end] != masked[start:end]:
             continue
-        target = m.group("target").strip()
+        target, _ = split_table_pipe(m.group("target"), m.group("alias") is not None)
+        target = target.strip()
         if not target:
             continue
         # A NUL anywhere in the link — target, anchor or alias — makes it not
@@ -760,7 +779,7 @@ def extract_links_bounded(
         if content[link.href_start:end] != link.href:
             continue
         href = link.href.strip()
-        if not href:
+        if not href or is_web_href(href):
             continue
         if max_links is not None and len(md) >= max_links:
             overflowed = True
@@ -807,6 +826,29 @@ def extract_links_bounded(
     return out[:max_links], truncated
 
 
+def extract_property_links(frontmatter: dict) -> list[ExtractedLink]:
+    """The wikilinks in a note's properties (`up: "[[Parent]]"`), which Obsidian follows like any other.
+
+    `kind` is `property`, and `position` is None: the parsed value no longer
+    says where in the file it was.
+    """
+    out: list[ExtractedLink] = []
+    pending = list(frontmatter.values())[::-1]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(list(value.values())[::-1])
+        elif isinstance(value, (list, tuple)):
+            pending.extend(list(value)[::-1])
+        elif isinstance(value, str) and "[[" in value and "\x00" not in value:
+            for m in _WIKILINK_RE.finditer(value):
+                target = m.group("target").strip()
+                if target:
+                    out.append(ExtractedLink(
+                        target=target, link_text=m.group(0), kind="property", position=None))
+    return out
+
+
 # ────────────────────────────────────────────────────────────────────────────
 # Resolution
 # ────────────────────────────────────────────────────────────────────────────
@@ -828,6 +870,11 @@ def _source_dir(source_path: str) -> str:
     return os.path.dirname(source_path)
 
 
+def _fold(name: str) -> str:
+    """A name as Obsidian compares it: letter case and Unicode composition don't count."""
+    return unicodedata.normalize("NFC", name).lower()
+
+
 def resolve_target(
     target: str,
     source_path: str,
@@ -835,82 +882,92 @@ def resolve_target(
 ) -> int | None:
     """Resolve a raw link target to a `notes_metadata.id`.
 
-    `vault_index` is expected to carry two sub-dicts:
-      - `vault_index["paths"]`: dict[file_path, id]
-      - `vault_index["stems"]`: dict[stem, list[(file_path, id)]]
+    `vault_index` comes from `build_vault_index`.
 
     Resolution order (mirrors Obsidian defaults):
-      1. Path-style: target contains `/` → try `<target>.md`, then `<target>`.
-      2. Same-folder: `<source_dir>/<target>.md`.
-      3. Bare-name unique: exactly one note in the vault has stem `<target>`.
-      4. Bare-name ambiguous: pick the alphabetically first match.
-      5. Fall through: return None (dangling).
+      1. A target with a folder or `.md`: the note at that path; `./` and
+         `../` are relative to the source's folder, and nothing else is tried
+         for them.
+      2. The note at that path under the source's folder.
+      3. With a folder, the notes whose path **ends** with the target
+         (`Work/Log` names `Areas/Work/Log.md`), never one that only shares
+         its file name: a link to a note that is gone must stay dangling, or
+         `move_note` would repoint it at a namesake.
+         Without one, the notes with that name.
+      4. Among several: the source's folder, else alphabetical.
+      5. Nothing: None (dangling).
+
+    A match by exact spelling wins over one that only matches ignoring case
+    and Unicode composition.
     """
     name = _normalize(target)
     if not name:
         return None
-
-    paths: dict[str, int] = vault_index.get("paths", {})
-    stems: dict[str, list[tuple[str, int]]] = vault_index.get("stems", {})
-
-    # Strip a trailing `.md` so the rest of the resolver treats `![[Foo.md]]`
-    # the same as `![[Foo]]`. The path-style branch re-adds it as needed.
     has_md = name.endswith(".md")
-    name_no_ext = name[:-3] if has_md else name
-
-    # Path-style attempt — fires whenever the target contains a slash OR
-    # already carries a `.md` extension. This catches `[[Folder/Foo]]` and
-    # `[label](Folder/Foo.md)` (the .md was stripped by the extractor) alike.
-    if "/" in name_no_ext or has_md:
-        # Normalize `./` and `../` against the source's folder so markdown
-        # links like `[label](./Foo.md)` resolve correctly.
-        if name_no_ext.startswith("./") or name_no_ext.startswith("../"):
-            base = _source_dir(source_path)
-            normalized = (
-                os.path.normpath(os.path.join(base, name_no_ext))
-                if base else os.path.normpath(name_no_ext)
-            )
-            normalized = normalized.replace(os.sep, "/")
-        else:
-            normalized = name_no_ext
-        candidate_md = f"{normalized}.md"
-        if candidate_md in paths:
-            return paths[candidate_md]
-        if normalized in paths:
-            return paths[normalized]
-
-    # Same-folder bias.
+    name = name[:-3] if has_md else name
     src_dir = _source_dir(source_path)
-    if src_dir:
-        local = f"{src_dir}/{name_no_ext}.md"
-        if local in paths:
-            return paths[local]
 
-    # Bare-name lookup by stem.
-    stem_key = os.path.basename(name_no_ext)
-    candidates = stems.get(stem_key, [])
+    if name.startswith(("./", "../")):
+        joined = os.path.normpath(os.path.join(src_dir, name)).replace(os.sep, "/")
+        return _note_at(joined, vault_index)
+    if name.startswith("/"):
+        return _note_at(name.lstrip("/"), vault_index)
+
+    has_folder = "/" in name
+    if has_folder or has_md:
+        found = _note_at(name, vault_index)
+        if found is not None:
+            return found
+    if src_dir:
+        found = _note_at(f"{src_dir}/{name}", vault_index)
+        if found is not None:
+            return found
+
+    stem = os.path.basename(name)
+    exact = vault_index.get("stems", {}).get(stem, [])
+    folded = vault_index.get("folded_stems", {}).get(_fold(stem), [])
+    if has_folder:
+        exact = [c for c in exact if c[0][:-3].endswith("/" + name)]
+        folded = [c for c in folded if _fold(c[0][:-3]).endswith("/" + _fold(name))]
+    candidates = exact or folded
     if not candidates:
         return None
-    if len(candidates) == 1:
-        return candidates[0][1]
-    # Multiple — prefer same folder, else alphabetical.
-    same_folder = [c for c in candidates if os.path.dirname(c[0]) == src_dir]
-    if same_folder:
-        same_folder.sort(key=lambda c: c[0])
-        return same_folder[0][1]
-    candidates_sorted = sorted(candidates, key=lambda c: c[0])
-    return candidates_sorted[0][1]
+    return min(candidates, key=lambda c: (os.path.dirname(c[0]) != src_dir, c[0]))[1]
+
+
+def _note_at(path_no_ext: str, vault_index: dict) -> int | None:
+    paths = vault_index.get("paths", {})
+    for path in (f"{path_no_ext}.md", path_no_ext):
+        if path in paths:
+            return paths[path]
+    folded = vault_index.get("folded_paths", {}).get(_fold(f"{path_no_ext}.md"))
+    return folded[1] if folded is not None else None
 
 
 def build_vault_index(rows) -> dict:
     """Build a `vault_index` dict from an iterable of `(file_path, id)` tuples."""
-    paths: dict[str, int] = {}
-    stems: dict[str, list[tuple[str, int]]] = {}
+    index: dict = {"paths": {}, "stems": {}, "folded_paths": {}, "folded_stems": {}}
     for file_path, note_id in rows:
-        paths[file_path] = note_id
-        stem = os.path.splitext(os.path.basename(file_path))[0]
-        stems.setdefault(stem, []).append((file_path, note_id))
-    return {"paths": paths, "stems": stems}
+        add_to_vault_index(index, file_path, note_id)
+    return index
+
+
+def add_to_vault_index(index: dict, file_path: str, note_id: int) -> None:
+    entry = (file_path, note_id)
+    stem = os.path.splitext(os.path.basename(file_path))[0]
+    index["paths"][file_path] = note_id
+    index["stems"].setdefault(stem, []).append(entry)
+    index.setdefault("folded_stems", {}).setdefault(_fold(stem), []).append(entry)
+    folded_paths = index.setdefault("folded_paths", {})
+    key = _fold(file_path)
+    folded_paths[key] = min(entry, folded_paths.get(key, entry))
+
+
+def link_name(target: str) -> str:
+    """The note name a target or a path ends with, folded: a path that comes or goes
+    can change what a link names only when both end with the same one."""
+    name = os.path.basename(_normalize(target))
+    return _fold(name[:-3] if name.endswith(".md") else name)
 
 
 def normalize_target(target: str) -> str:

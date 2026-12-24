@@ -1384,7 +1384,7 @@ next unforeseen value costs one note rather than its owner's whole index.
   exception) or 54000 (program limit exceeded) — `poison_sqlstate`, which
   reads the first SQLSTATE on the SQLAlchemy wrapper / driver chain — raised
   in an **incremental** pass by a write attributable to one note: the
-  id-preserving **move** UPDATE (with its `target_path` rewrite), its row of
+  id-preserving **move** UPDATE, its row of
   the **batch upsert**, its **keyword vector** at the floor, or its **link**
   inserts. asyncpg's client-side refusal of an unencodable bind (a lone
   surrogate) surfaces as `asyncpg.exceptions.DataError` with sqlstate
@@ -1629,13 +1629,10 @@ amplification by a rarer route. #308's accounting made it visible
 - **Who clears it** (Codex spec review r1, MAJOR). A writer that changes a
   row's link rows' *extracted* state without changing its path, hash or
   version escapes the binding, so it clears explicitly: `move_note` (the moved
-  row, every source whose `note_links.target_path` it rewrites, every planned
-  backlink-rewrite source), the pass's own move branch (`move_clear_sql`, the
-  sources of the `target_path` rewrite) and the link backfill (every note it
-  writes links for — clearing was simpler than hash-certifying its input).
-  Without it: S marked under A, reassigned to B, `move_note(T.md, U.md)`
-  rewrites S's link to `U.md`, reassigned back to A — S's A marker still
-  matches and provenance A would be stamped over B-era graph state.
+  row, every planned backlink-rewrite source) and the link backfill (every note
+  it writes links for — clearing was simpler than hash-certifying its input).
+  A link row's `target_path` is only ever what its note's text says: no move
+  rewrites it.
   `target_note_id`-only writes (the dangling re-resolution) need no clear: the
   recording pass re-resolves every target. The keyword-vector rebuild and the
   embed pass write functions of hash-verified bytes plus configuration.
@@ -1688,8 +1685,7 @@ amplification by a rarer route. #308's accounting made it visible
   possibly foreign row is still served.
 - **Accepted limitations.** L1 filesystem substitution behind identical facts
   (the record's own non-goal). L2 a previous build writing from a *different*
-  root during deploy overlap (the binding covers path or content changes; a
-  previous build's `target_path` rewrite on a move is not covered). L3 link
+  root during deploy overlap (the binding covers path or content changes). L3 link
   targets at the storage cap are not re-resolved. L4 a handle that flickers
   between unobtainable and obtainable costs one full re-derive. L5 a
   permanently unreadable row-backed file keeps the scope incomplete and
