@@ -27,8 +27,7 @@ surrounding spaces don't make a line new.
 In a table the pipe before the display text is escaped (`\\|`), and only
 there: elsewhere `\\|` breaks the link in Obsidian, so a rewritten link gets
 the pipe its line calls for, whichever it was written with. A line is a table
-row only inside a table block (a header, a delimiter row, the lines up to a
-blank one), never for a stray pipe: the display pipe of another link on an
+row only inside a table block (`_table_rows`), never for a stray pipe: the display pipe of another link on an
 ordinary line once made a rewrite escape this one, and the broken link came
 back on every edit of the line. A link the rewrite would
 give back unchanged (a note at the vault root, whose full path is its name)
@@ -100,12 +99,16 @@ _UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
 _DELIMITER_ROW_RE = re.compile(r"^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
 
 
+#: A line that starts a list item or a heading, which ends a table without a blank line.
+_BLOCK_START_RE = re.compile(r"^[ \t]*(?:[-*+]|[0-9]{1,9}[.)]|#{1,6})[ \t]")
+
+
 def _table_rows(masked_lines: list[str]) -> set[int]:
     """The lines that are rows of a table, header and delimiter included, as Obsidian renders one.
 
     A table, as in GitHub-flavoured Markdown, is a header line with a pipe of
-    its own, then a delimiter row, then every line up to a blank one or a
-    change of quote depth, pipes or not. A pipe on any other line (prose,
+    its own, then a delimiter row, then every line, pipes or not, up to a
+    blank one, a list item, a heading or a change of quote depth. A pipe on any other line (prose,
     inline math, a link's display pipe) makes no table, and only a row gets
     `\\|`. `masked_lines` have their code blanked; every link's span is
     blanked too, so a link's display pipe never counts as the row's.
@@ -127,7 +130,8 @@ def _table_rows(masked_lines: list[str]) -> set[int]:
                 and _UNESCAPED_PIPE_RE.search(head)):
             rows.update((i - 1, i))
             i += 1
-            while i < len(parts) and parts[i][0] == depth and not parts[i][2]:
+            while (i < len(parts) and parts[i][0] == depth and not parts[i][2]
+                   and not _BLOCK_START_RE.match(parts[i][1])):
                 rows.add(i)
                 i += 1
         i += 1

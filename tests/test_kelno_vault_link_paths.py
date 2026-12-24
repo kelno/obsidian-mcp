@@ -55,6 +55,12 @@ def test_in_a_table_the_pipe_is_escaped(written, expected):
     assert report.rewritten
 
 
+@pytest.mark.parametrize("line", ["- see [[Areas]]", "1. see [[Areas]]", "## See [[Areas]]", "> see [[Areas]]"])
+def test_a_block_right_after_a_table_is_no_row_of_it(line):
+    text, _report = run(TABLE + "| a | b |\n" + line)
+    assert text == TABLE + "| a | b |\n" + line.replace("[[Areas]]", "[[Areas/Areas|Areas]]")
+
+
 @pytest.mark.parametrize("written", [
     "[[Areas/Areas|Areas]]",           # already a path
     "![[photo.png]]",                  # an attachment
