@@ -737,3 +737,34 @@ def test_a_nested_bodystructure_finds_the_plain_text_and_the_attachments():
     assert (body.section, body.charset) == ("1.1", "iso-8859-1")
     (attachment,) = mail_message.attachments(parts, body)   # the HTML alternative is not an attachment
     assert attachment.filename == "résumé.pdf" and attachment.section == "2"
+
+
+# ── Headers as senders really write them ─────────────────────────────────
+
+
+@pytest.mark.parametrize("sender", ["=?utf-8?q?Free=0APrize?= <spam@example.com>", "undisclosed-recipients:;;", '"'])
+async def test_an_email_with_a_malformed_header_never_hides_its_folder(inbox, sender):
+    inbox.add(OWNER, Mail("INBOX", sender, [OWNER], "You won", "Click.", when("2026-12-11 10:00")))
+    result = await call("list_mail")(account=OWNER)
+    assert {"You won", "Your order 4471"} <= {e.subject for e in result.emails}
+
+
+@pytest.mark.parametrize(("raw", "shown"), [
+    ("From: Doe, Jane <jane@example.com>", "Doe, Jane <jane@example.com>"),
+    ("From: [Forge] <noreply@example.com>", "[Forge] <noreply@example.com>"),
+    ("From: Hélène <h@example.com>", "Hélène <h@example.com>"),
+    ("From: =?utf-8?q?Free=0APrize?= <spam@example.com>", "Free Prize <spam@example.com>"),
+    ("From: =?utf-8?q?H=C3=A9l=C3=A8ne?= <h@example.com>", "Hélène <h@example.com>"),
+])
+def test_a_sender_keeps_its_address_however_its_name_is_written(raw, shown):
+    assert mail_message.headers(raw.encode() + b"\r\n\r\n").sender == shown
+
+
+async def test_a_reply_to_an_unreadable_sender_asks_for_the_recipient(inbox):
+    inbox.add(OWNER, Mail("INBOX", "Doe, Jane <jane@example.com>", [OWNER], "Question", "Coming?",
+                          when("2026-12-11 10:00")))
+    eid = await _id_of("Question")
+    result = await call("save_mail_draft")(reply_to=eid, text="Yes.")
+    assert code(result) == "invalid_argument" and "give `to`" in result.error and "jane@example.com" in result.error
+    assert inbox.in_folder(OWNER, "Drafts") == []
+    assert (await call("save_mail_draft")(reply_to=eid, to=["jane@example.com"], text="Yes.")).error is None

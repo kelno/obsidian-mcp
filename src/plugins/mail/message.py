@@ -11,18 +11,23 @@ from __future__ import annotations
 
 import base64
 import binascii
+import email.errors
 import email.header
 import email.policy
 import email.utils
 import quopri
 from dataclasses import dataclass, replace
 from email.message import EmailMessage
-from email.parser import BytesHeaderParser
+from email.parser import HeaderParser
 
 from src.plugins.mail import imap
 from src.services import page_text
 
-_HEADERS = BytesHeaderParser(policy=email.policy.default)
+
+def _parse(raw: bytes):
+    """A header block, parsed. As UTF-8: some senders write names raw, and a byte kept as a surrogate would make the
+    whole result impossible to send to the agent."""
+    return HeaderParser(policy=email.policy.default).parsestr(raw.decode("utf-8", errors="replace"))
 
 
 @dataclass(frozen=True)
@@ -41,29 +46,43 @@ class Headers:
     references: str
 
 
-def _addresses(parsed, name: str) -> list[str]:
-    header = parsed.get(name)
-    if header is None:
-        return []
+def _plain(parsed, name: str) -> str:
+    """Header `name` as one line of text, encoded words decoded, its structure not read; "" without one."""
+    value = next((str(v) for k, v in parsed.raw_items() if k.casefold() == name.casefold()), "")
+    return " ".join(_decoded(value).split())
+
+
+def _one(parsed, name: str) -> str:
     try:
-        return [str(a) for a in header.addresses]
-    except (AttributeError, IndexError, ValueError):
-        return [str(header)]
+        value = parsed.get(name)
+    except Exception:  # noqa: BLE001 - see `_addresses`
+        return _plain(parsed, name)
+    return " ".join(str(value).split()) if value is not None else ""
+
+
+def _addresses(parsed, name: str) -> list[str]:
+    """The addresses in header `name`; its whole text as the only one when they cannot be told apart.
+
+    Python's parser raises several kinds of error on headers spam really carries (a line break in an encoded name),
+    and one such email must not hide the rest of its folder. Of a name with an unquoted comma or bracket
+    (`Doe, Jane <jane@…>`), it makes entries without an address: the text whole still shows who wrote.
+    """
+    try:
+        header = parsed.get(name)
+        found = [str(a) for a in header.addresses] if header is not None else []
+    except Exception:  # noqa: BLE001
+        found = [""]
+    return found if all("@" in a for a in found) else [_plain(parsed, name)]
 
 
 def headers(raw: bytes) -> Headers:
-    """The headers of `raw` (a header block), with encoded words decoded."""
-    parsed = _HEADERS.parsebytes(raw)
-
-    def one(name: str) -> str:
-        value = parsed.get(name)
-        return " ".join(str(value).split()) if value is not None else ""
-
-    senders = _addresses(parsed, "From")
-    return Headers(sender=senders[0] if senders else one("From"), to=_addresses(parsed, "To"),
-                   cc=_addresses(parsed, "Cc"), bcc=_addresses(parsed, "Bcc"),
-                   reply_to=_addresses(parsed, "Reply-To"), subject=one("Subject"), date=one("Date"),
-                   message_id=one("Message-ID"), in_reply_to=one("In-Reply-To"), references=one("References"))
+    """The headers of `raw` (a header block), with encoded words decoded. Never raises, whatever they hold."""
+    parsed = _parse(raw)
+    return Headers(sender=next(iter(_addresses(parsed, "From")), "") or _plain(parsed, "From"),
+                   to=_addresses(parsed, "To"), cc=_addresses(parsed, "Cc"), bcc=_addresses(parsed, "Bcc"),
+                   reply_to=_addresses(parsed, "Reply-To"), subject=_one(parsed, "Subject"),
+                   date=_one(parsed, "Date"), message_id=_one(parsed, "Message-ID"),
+                   in_reply_to=_one(parsed, "In-Reply-To"), references=_one(parsed, "References"))
 
 
 def bare_address(address: str) -> str:
@@ -94,12 +113,12 @@ def _params(value: object) -> dict[str, str]:
 
 
 def _decoded(value: str) -> str:
-    """A parameter value with RFC 2047 encoded words decoded (servers encode non-ASCII file names so)."""
+    """A header or parameter value with RFC 2047 encoded words decoded (servers encode non-ASCII file names so)."""
     if "=?" not in value:
         return value
     try:
         return str(email.header.make_header(email.header.decode_header(value)))
-    except (ValueError, LookupError, UnicodeDecodeError):
+    except (ValueError, LookupError, email.errors.HeaderParseError):
         return value
 
 
@@ -159,7 +178,7 @@ def as_served(part: Part, mime_header: bytes | None) -> Part:
     """
     if not mime_header or not mime_header.strip():
         return part
-    head = _HEADERS.parsebytes(mime_header)
+    head = _parse(mime_header)
     if head.get("Content-Type") is None:
         return part
     charset = head.get_content_charset() or part.charset

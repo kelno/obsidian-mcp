@@ -677,6 +677,16 @@ def _reply_recipients(account: config.Account, parent: message.Headers) -> list[
     return parent.reply_to or [parent.sender]
 
 
+def _readable(recipients: list[str]) -> list[str]:
+    """Recipients taken from an email's headers, refused when one is not an address: the draft would look
+    addressed, and could not be sent."""
+    try:
+        return message.check_addresses(recipients, "the email's headers")
+    except ValueError as exc:
+        raise _Refusal("invalid_argument", f"Who this goes to can't be read ({exc}), so give `to`. Nothing was "
+                       "saved.") from exc
+
+
 async def save_mail_draft_impl(text: str, to: list[str] | None = None, subject: str | None = None,
                                cc: list[str] | None = None, bcc: list[str] | None = None,
                                account: str | None = None, reply_to: str | None = None,
@@ -708,7 +718,7 @@ async def save_mail_draft_impl(text: str, to: list[str] | None = None, subject: 
             parent = None
             if parent_id is not None:
                 parent = _read_email(session, parent_id).head
-            recipients = given_to or (_reply_recipients(acct, parent) if parent else [])
+            recipients = given_to or (_readable(_reply_recipients(acct, parent)) if parent else [])
             title = subject.strip() if subject and subject.strip() else (
                 message.reply_subject(parent.subject) if parent else "")
             draft = message.Draft(
