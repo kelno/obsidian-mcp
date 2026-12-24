@@ -37,6 +37,8 @@ def refs(items):
     ("- [ ] #task do it [F3] #area/x", ["F3"]),          # a checkbox is not a ref
     ("[P35][P48] and [Q1]", ["P35", "P48", "Q1"]),      # ref brackets side by side
     ("- [x][Q14] done", ["Q14"]),
+    ("see [[Some note]][F12]", ["F12"]),                 # a wikilink beside it is no link label
+    ("[F12][[Some note|x]]", ["F12"]),
     ("[F0000012]", ["F12"]),
     ("an escaped \\[F12]", []),
     ("- item\n    ```\n    [Q14]\n    ```\n", []),       # an indented fence in a list

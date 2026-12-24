@@ -16,8 +16,9 @@ Matching rules, shared by every tool that reads citations:
   a line, an image `![F12]`, an escaped bracket, a wikilink `[[F12]]`, a
   footnote `[^F12]`, and anything inside inline code or a fenced code block
   (at any indentation), where refs are shown as examples rather than cited.
-  Two ref brackets side by side (`[P35][P48]`) and a checkbox right before
-  one (`- [x][Q14]`) are citations.
+  Two ref brackets side by side (`[P35][P48]`), a wikilink beside one
+  (`[[Note]][Q14]`) and a checkbox right before one (`- [x][Q14]`) are
+  citations.
 - Lines are split on newlines only, as Obsidian numbers them.
 - A bare ref is a whole word not preceded by `#`, `/`, `[` or `^`.
 """
@@ -99,8 +100,8 @@ def _is_link_or_definition(text: str, start: int, end: int, line_start: int, bra
     """Whether the bracket at `start:end` is Markdown syntax rather than a citation.
 
     Next to another bracket it is a link (`[x][F12]`, `[F12][x]`) unless that
-    bracket is a ref list too (`[P35][P48]`) or a list item's checkbox
-    (`- [x][Q14]`). Constant work per bracket (`bracket_ends` and
+    bracket is a ref list too (`[P35][P48]`), a wikilink (`[[Note]][Q14]`) or
+    a list item's checkbox (`- [x][Q14]`). Constant work per bracket (`bracket_ends` and
     `line_start` come from one pass), so a line of thousands of brackets
     stays linear.
     """
@@ -108,11 +109,11 @@ def _is_link_or_definition(text: str, start: int, end: int, line_start: int, bra
     after = text[end] if end < len(text) else ""
     if before in ("[", "!", "\\") or after in ("(", "]"):
         return True
-    if before == "]" and start not in bracket_ends:
+    if before == "]" and start not in bracket_ends and text[start - 2:start] != "]]":
         lead = text[line_start:start] if start - line_start <= _CHECKBOX_LEAD_MAX else ""
         if not (lead and _CHECKBOX_LEAD_RE.match(lead)):
             return True
-    if after == "[" and not _BRACKET_RE.match(text, end):
+    if after == "[" and text[end:end + 2] != "[[" and not _BRACKET_RE.match(text, end):
         return True
     if after == ":" and start - line_start <= 3 and _REF_DEFINITION_LEAD_RE.match(text[line_start:start]):
         return True
