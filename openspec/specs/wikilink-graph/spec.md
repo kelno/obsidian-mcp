@@ -162,7 +162,7 @@ The system SHALL expose an MCP tool `find_related(path, limit=10)` that returns 
 
 ### Requirement: `find_orphans` MCP tool
 
-The system SHALL expose an MCP tool `find_orphans(folder=None, limit=50)` that returns notes with zero incoming AND zero outgoing resolved links, optionally constrained by folder prefix.
+The system SHALL expose an MCP tool `find_orphans(folder=None, limit=50)` that returns notes no note links to and that hold no link themselves (a link that resolves to no note keeps its note out), optionally constrained by folder prefix.
 
 #### Scenario: Returns isolated notes
 

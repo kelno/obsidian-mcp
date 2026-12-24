@@ -879,8 +879,11 @@ async def find_related(
 
 @mcp.tool(title="Orphan notes", annotations=_READ_ONLY)
 async def find_orphans(folder: str | None = None, limit: int = 50) -> str:
-    """Notes with zero incoming AND zero outgoing resolved links — useful for
+    """Notes no note links to, and that hold no link themselves — useful for
     vault hygiene ("what's disconnected?") and cleanup decisions.
+
+    A note whose only link names no note is not listed: `get_links` shows its
+    links as dangling.
 
     Args:
         folder: Optional vault-relative folder prefix to scope the search

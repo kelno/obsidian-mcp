@@ -5883,7 +5883,7 @@ def _related_hidden_count(rows, private_nearest: dict[int, float], limit: int) -
 
 @_tracked("find_orphans", ["folder", "limit"])
 async def find_orphans_impl(folder: str | None = None, limit: int = 50) -> str:
-    """Notes with zero incoming AND zero outgoing resolved links."""
+    """Notes no note links to, and that hold no link themselves, dangling ones included."""
     from sqlalchemy import and_, or_, select, union
     from src.models.db import NoteLink, NoteMetadata
 
