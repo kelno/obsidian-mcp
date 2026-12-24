@@ -989,6 +989,10 @@ async def test_words_fall_back_to_any_word_when_no_entry_holds_them_all(ctx):
     result = await tools.ledger_search_impl(query="Homepie brightness preset", mode="words")
     assert [e.ref for e in result.by_words] == ["Q1"]
     assert any("No entry within the filters holds every word" in n for n in result.notes)
+    assert not any("common words" in n for n in result.notes)
+    # A word common in one configured language may be the telling one in another, so the note names them.
+    result = await tools.ledger_search_impl(query="the Homepie brightness from preset", mode="words")
+    assert any("(common words aside: the, from)" in n for n in result.notes)
     exact = await tools.ledger_search_impl(query="light brightness", mode="words")
     assert [e.ref for e in exact.by_words] == ["Q1"] and not any("every word" in n for n in exact.notes or [])
 

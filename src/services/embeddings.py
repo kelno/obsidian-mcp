@@ -2213,7 +2213,9 @@ def _with_instruction(text_input: str, kind: EmbeddingKind) -> str:
 #
 # - Queries only: a document embedding never reads or fills it.
 # - Errors are never cached: an entry is written only after the provider
-#   answered, so a failure, a timeout or a cancellation leaves nothing.
+#   answered, so a failure, the provider's own timeout or a cancellation
+#   leaves nothing. A caller that only stops waiting (`ledger_search`) doesn't
+#   cancel, so its vector is kept.
 # - Every hit is a fresh list, so no caller can change a cached vector.
 # - The warm-ups bypass it (`use_cache=False`): their point is the request.
 

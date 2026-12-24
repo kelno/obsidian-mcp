@@ -926,6 +926,13 @@ async def telling_words(session: AsyncSession, query: str) -> str:
     return " ".join(w for w in words if w in kept) or query
 
 
+def words_left_out(query: str, asked: str) -> list[str]:
+    """The words `telling_words` dropped from `query` to give `asked`: a word common in one configured language
+    may be the telling one in another (French "son"), so the caller is told."""
+    kept = set(_any_words(asked))
+    return [w for w in _any_words(query) if w not in kept]
+
+
 def _any_words(query: str) -> list[str]:
     return list(dict.fromkeys(re.findall(r"\w{3,}", query.replace("/", " ").lower())))
 
