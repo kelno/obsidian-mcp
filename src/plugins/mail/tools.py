@@ -436,34 +436,42 @@ def _text_filter(session: imap.Session, base: list[str], uids: list[int], dated:
     keep = set()
     folded = message.searchable(needle)
     structures = session.fetch(uids, "(UID BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])")
-    by_section: dict[str, list[tuple[int, message.Part]]] = {}
+    parts_of: dict[int, list[message.Part]] = {}
     for item in structures:
         head = message.headers(item.body("BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)]") or b"")
         if folded in message.searchable(head.sender) or folded in message.searchable(head.subject):
             keep.add(item.uid)
             continue
-        part = message.text_part(message.parts(item.items.get("BODYSTRUCTURE")))
-        if part is not None:
-            by_section.setdefault(part.section, []).append((item.uid, part))
-    for members in by_section.values():
-        for uid, (part, raw) in _text_of_parts(session, members).items():
-            if folded in message.searchable(message.part_text(raw, part)[0]):
-                keep.add(uid)
+        parts_of[item.uid] = message.text_parts(message.parts(item.items.get("BODYSTRUCTURE")))
+    keep |= {uid for uid, (content, _lossy) in _texts(session, parts_of).items()
+             if folded in message.searchable(content)}
     return [(w, u) for w, u in dated if u in keep], "text", None
 
 
-def _text_of_parts(session: imap.Session, members: list[tuple[int, message.Part]]
-                   ) -> dict[int, tuple[message.Part, bytes]]:
-    """The bytes of each email's text part, all in one section, with the part as its own MIME header gives it
-    (`message.as_served`): BODYSTRUCTURE alone may call a plain-text email HTML."""
-    section = members[0][1].section
-    mime = message.mime_section(members[0][1])
-    parts_of = dict(members)
-    out = {}
-    for item in session.fetch(list(parts_of), f"(UID BODY.PEEK[{section}] BODY.PEEK[{mime}])"):
-        raw = item.body(f"BODY.PEEK[{section}]")
-        if raw is not None:
-            out[item.uid] = (message.as_served(parts_of[item.uid], item.body(f"BODY.PEEK[{mime}]")), raw)
+def _texts(session: imap.Session, parts_of: dict[int, list[message.Part]]) -> dict[int, tuple[str, bool]]:
+    """Each email's text and whether bytes of it were invalid, from the parts that may hold it (`message.text_parts`):
+    the first that isn't blank. An email without such a part, or gone meanwhile, is left out."""
+    out: dict[int, tuple[str, bool]] = {}
+    waiting = {uid: list(parts) for uid, parts in parts_of.items() if parts}
+    while waiting:
+        # Emails whose text sits in the same section are read by one command.
+        by_section: dict[str, dict[int, message.Part]] = {}
+        for uid, parts in waiting.items():
+            part = parts.pop(0)
+            by_section.setdefault(part.section, {})[uid] = part
+        for section, members in by_section.items():
+            mime = message.mime_section(next(iter(members.values())))
+            for item in session.fetch(list(members), f"(UID BODY.PEEK[{section}] BODY.PEEK[{mime}])"):
+                raw = item.body(f"BODY.PEEK[{section}]")
+                if raw is None:
+                    continue
+                # BODYSTRUCTURE alone may call a plain-text email HTML.
+                part = message.as_served(members[item.uid], item.body(f"BODY.PEEK[{mime}]"))
+                content, lossy = message.part_text(raw, part)
+                if content.strip() or item.uid not in out:
+                    out[item.uid] = content, lossy
+        waiting = {uid: parts for uid, parts in waiting.items()
+                   if parts and not out.get(uid, ("", False))[0].strip()}
     return out
 
 
@@ -548,20 +556,13 @@ async def read_mail_impl(email: str, offset: int = 0) -> MailReadResult:
 
         def work(session: imap.Session):
             opened = _read_email(session, eid)
-            part = message.text_part(opened.parts)
-            raw = b""
-            if part is not None:
-                got = _text_of_parts(session, [(eid.uid, part)])
-                part, raw = got.get(eid.uid, (part, b""))
-            return opened, part, raw
+            return opened, _texts(session, {eid.uid: message.text_parts(opened.parts)}).get(
+                eid.uid, ("", False))
 
-        opened, part, raw = await imap.run(cfg, acct, work)
+        opened, (content, lossy) = await imap.run(cfg, acct, work)
         notes = []
-        if part is None:
-            content, lossy = "", False
+        if not message.text_parts(opened.parts):
             notes.append("This email has no text part; its content is in its attachments.")
-        else:
-            content, lossy = message.part_text(raw, part)
         if lossy:
             notes.append("Some bytes of the text were not valid in its character set and show as �.")
         if offset and offset >= len(content):
@@ -576,7 +577,7 @@ async def read_mail_impl(email: str, offset: int = 0) -> MailReadResult:
         unread = "\\seen" not in flags
         if unread:
             notes.append(UNREAD_NOTE)
-        found = message.attachments(opened.parts, part)
+        found = message.attachments(opened.parts)
         date, weekday = _shown(imap.internal_date(opened.item.items.get("INTERNALDATE")), tz)
         return MailReadResult(
             email=str(eid), account=acct.login, folder=eid.folder, sender=opened.head.sender,
@@ -606,7 +607,7 @@ async def read_mail_attachment_impl(email: str, attachment: int):
 
         def work(session: imap.Session):
             opened = _read_email(session, eid)
-            found = message.attachments(opened.parts, message.text_part(opened.parts))
+            found = message.attachments(opened.parts)
             if not 1 <= attachment <= len(found):
                 raise _Refusal("not_found", f"This email has {len(found)} attachment{'s' if len(found) != 1 else ''}"
                                + (f", numbered 1 to {len(found)} as read_mail lists them." if found else "."))
@@ -780,7 +781,7 @@ def _replaceable(session: imap.Session, drafts: imap.Folder, eid: EmailId) -> me
         raise _Refusal("invalid_argument", f"`replaces` must be a draft in {drafts.name!r}, not an email in "
                        f"{eid.folder!r}.")
     old = _read_email(session, eid)
-    files = message.attachments(old.parts, message.text_part(old.parts))
+    files = message.attachments(old.parts)
     if files:
         names = ", ".join(f.filename or f.mime_type for f in files)
         raise _Refusal("invalid_argument", f"The draft {eid} has attachments ({names}), which a draft written here "

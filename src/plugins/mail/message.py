@@ -197,19 +197,19 @@ def as_served(part: Part, mime_header: bytes | None) -> Part:
 _TEXT_TYPES = ("text/plain", "text/html")
 
 
-def text_part(all_parts: list[Part]) -> Part | None:
-    """The part holding an email's text: its first plain-text part, else its first HTML one."""
-    for wanted in _TEXT_TYPES:
-        for part in all_parts:
-            if part.mime_type == wanted and not part.attachment:
-                return part
-    return None
+def text_parts(all_parts: list[Part]) -> list[Part]:
+    """The parts that may hold an email's text, the first preferred: its first plain-text part, then its first HTML
+    one, for an email whose plain text is blank."""
+    found = (next((p for p in all_parts if p.mime_type == kind and not p.attachment), None) for kind in _TEXT_TYPES)
+    return [p for p in found if p is not None]
 
 
-def attachments(all_parts: list[Part], body: Part | None) -> list[Part]:
-    """The parts an agent may open as attachments: every leaf but the text shown and the same text in its other form
+def attachments(all_parts: list[Part]) -> list[Part]:
+    """The parts an agent may open as attachments: every leaf but the email's text and the same text in its other form
     (its HTML). A second text, an inline `notes.txt` or an invitation is one of them, or the email would read as
-    complete without it."""
+    complete without it. From the structure alone, so a number names the same part in every call."""
+    body = next(iter(text_parts(all_parts)), None)
+
     def shown(part: Part) -> bool:
         return body is not None and (part.section == body.section or (
             not part.attachment and part.mime_type in _TEXT_TYPES

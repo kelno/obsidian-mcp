@@ -764,9 +764,9 @@ def test_a_nested_bodystructure_finds_the_plain_text_and_the_attachments():
               b' "mixed" ("boundary" "x") NIL NIL NIL)')
     structure = mail_imap.parse([answer])[0]
     parts = mail_message.parts(structure)
-    body = mail_message.text_part(parts)
+    body = mail_message.text_parts(parts)[0]
     assert (body.section, body.charset) == ("1.1", "iso-8859-1")
-    (attachment,) = mail_message.attachments(parts, body)   # the HTML alternative is not an attachment
+    (attachment,) = mail_message.attachments(parts)   # the HTML alternative is not an attachment
     assert attachment.filename == "résumé.pdf" and attachment.section == "2"
 
 
@@ -779,9 +779,26 @@ def test_a_text_part_not_shown_is_always_listed():
               f'("image" "jpeg" NIL "<a>" NIL "base64" 30 NIL ("inline" ("filename" "a.jpg")) NIL NIL)'
               f'{leaf("plain")}{leaf("plain", '("inline" ("filename" "notes.txt"))')} "mixed" NIL NIL NIL NIL)')
     parts = mail_message.parts(mail_imap.parse([answer.encode()])[0])
-    body = mail_message.text_part(parts)
-    assert body.section == "1.1"
-    assert [p.section for p in mail_message.attachments(parts, body)] == ["1.3", "2", "3", "4"]
+    assert mail_message.text_parts(parts)[0].section == "1.1"
+    assert [p.section for p in mail_message.attachments(parts)] == ["1.3", "2", "3", "4"]
+
+
+async def test_an_email_whose_plain_text_is_blank_is_read_and_searched_in_its_html(inbox, monkeypatch):
+    # The stand-in serves one text part per email, so this email's two are given here.
+    def structure(_mail):
+        return ('(("text" "plain" ("charset" "utf-8") NIL NIL "7bit" 2 1 NIL NIL NIL NIL)'
+                '("text" "html" ("charset" "utf-8") NIL NIL "7bit" 40 1 NIL NIL NIL NIL)'
+                ' "alternative" NIL NIL NIL NIL)')
+
+    kinds = {1: "plain", 2: "html"}
+    monkeypatch.setattr(fake, "bodystructure", structure)
+    monkeypatch.setattr(fake, "part_header",
+                        lambda _mail, n: f"Content-Type: text/{kinds[n]}; charset=utf-8\r\n\r\n".encode())
+    monkeypatch.setattr(fake, "_part", lambda _mail, n: {1: b"\r\n", 2: b"<p>Your parcel is here.</p>"}[n])
+    result = await call("read_mail")(email=await _id_of("Newsletter"))
+    assert result.text == "Your parcel is here." and result.attachments is None and not any(
+        "no text part" in n for n in result.notes)
+    assert (await call("list_mail")(account=OWNER, subject="Newsletter", text="parcel")).total == 1
 
 
 # ── Headers as senders really write them ─────────────────────────────────
