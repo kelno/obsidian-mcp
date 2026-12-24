@@ -225,6 +225,20 @@ async def test_an_unreadable_note_holding_the_id_makes_it_ambiguous(indexed, mon
     assert code(result) == "task_id_ambiguous" and "b.md" in result.error
 
 
+async def test_an_id_only_in_an_unreadable_note_is_not_reported_absent(indexed, monkeypatch):
+    note(indexed, "dest.md", "")
+    (indexed / "b.md").write_bytes(b"\xff not utf-8\n")
+
+    async def listed(uid, task_id, task_settings, registry):
+        return ["b.md"]
+
+    monkeypatch.setattr(tools, "_task_paths_with_id", listed)
+    for result in (await tools.set_task_status_impl(id="x1", status="done"),
+                   await tools.edit_task_impl(id="x1", path="b.md", priority="high"),
+                   await tools.fork_move_task_impl("x1", "dest.md")):
+        assert code(result) == "io_failure" and "b.md" in result.error
+
+
 async def test_a_read_only_caller_is_refused_before_any_lookup(indexed, monkeypatch):
     from src.mcp_server.auth import current_permission
 

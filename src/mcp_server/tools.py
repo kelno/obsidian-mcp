@@ -10143,6 +10143,16 @@ async def _task_paths_with_id(uid, task_id: str, task_settings, registry) -> lis
     return sorted(paths)
 
 
+def _task_id_unread(task_id: str, unread: list[str]) -> BodyOutcome:
+    """The refusal when 🆔 `task_id` was found nowhere, but notes that may hold it could not be read: calling the
+    task absent would have an agent write it again."""
+    return _body_refusal(
+        f"🆔 {task_id} may be in {', '.join(unread[:5])}"
+        + (f" and {len(unread) - 5} more notes" if len(unread) > 5 else "")
+        + ", which could not be read (too large, not UTF-8, or refused by the disk), and is in no note that could. "
+        "Nothing was written. Don't create the task again: tell the owner the note can't be read.", "io_failure")
+
+
 #: Notes read from disk at most when resolving one id (each holding it, per the index).
 _TASK_ID_NOTES_READ_MAX = 20
 
@@ -10165,20 +10175,10 @@ async def _resolve_task_id(uid, task_id: str, path: str | None):
         if not path.endswith(".md"):
             path += ".md"
         paths = [path]
-    found: list[tuple[str, int, str]] = []
-    unread = paths[_TASK_ID_NOTES_READ_MAX:]
-    for note_path in paths[:_TASK_ID_NOTES_READ_MAX]:
-        try:
-            data = await asyncio.to_thread(read_bytes, note_path, uid, MAX_NOTE_BYTES)
-            text_ = data.decode("utf-8")
-        except FileNotFoundError:
-            continue  # gone since the index saw it
-        except (ValueError, OSError, UnicodeDecodeError):
-            unread.append(note_path)  # it may hold the id: not counted as absent
-            continue
-        found += [(note_path, n, t) for n, t in _task_ids.lines_with_id(text_, note_path, task_id,
-                                                                         task_settings, registry)]
-    if unread and found:
+    found, unread = await _task_copies(uid, task_id, paths, task_settings, registry)
+    if unread and not found:
+        return _task_id_unread(task_id, unread), None, None, None
+    if unread:
         return _body_refusal(
             f"🆔 {task_id} is in {', '.join(f'{p}:{n}' for p, n, _ in found[:5])}, but the index also lists it in "
             f"{len(unread)} note(s) that could not be read ({', '.join(unread[:5])}), so whether it is unique "
@@ -11713,6 +11713,8 @@ async def fork_move_task_impl(
                 f"🆔 {task_id} is in {', '.join(f'{p}:{n}' for p, n, _ in everywhere[:5])}, but the index also lists "
                 f"it in {len(unread)} note(s) that could not be read ({', '.join(unread[:5])}), so whether it is "
                 "unique cannot be told. Nothing was written.", "task_id_ambiguous"))
+        if unread:
+            return _task_failed(TaskWriteResult, _task_id_unread(task_id, unread))
         if not everywhere:
             return _task_failed(TaskWriteResult, _body_refusal(
                 f"No task carries 🆔 {task_id}. Nothing was written. Check the id with list_tasks, but a task added "
