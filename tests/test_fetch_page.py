@@ -74,6 +74,12 @@ def test_html_is_trimmed_to_main_and_keeps_its_own_header():
         assert chrome not in result.content, chrome
 
 
+def test_a_page_wrapped_in_a_form_keeps_its_text_without_the_controls():
+    html = (b'<body><form action="./hours.aspx"><input type="hidden" value="state"><h1>Opening hours</h1>'
+            b'<p>From 9 to 17.</p><select><option>French</option></select><button>Search</button></form></body>')
+    assert _md(html).content == "# Opening hours\n\nFrom 9 to 17."
+
+
 def test_an_aria_main_role_counts_as_main():
     html = b'<body><div class="menu">Menu</div><div role="main"><p>Docs body</p></div></body>'
     assert _md(html).content == "Docs body"

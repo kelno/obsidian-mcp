@@ -440,6 +440,7 @@ The choices below, and why: D-126.
 - **A declared charset wins over detection.** Invalid bytes in the declared charset become U+FFFD and set `lossy_decoding`; re-detecting the whole body as another charset (what `UnicodeDammit` does) turned a UTF-8 page with one bad byte into cp1252 mojibake end to end. Detection runs only when no charset is declared, or Python does not know the declared one.
 - **Non-text is refused before the body is read**, on the response's `Content-Type`; a missing type is refused too. The byte cap (`FETCH_PAGE_MAX_BYTES`) is enforced on the stream as well as on `Content-Length`, which `fetch_url_guarded` alone checks.
 - **No write gate, no vault preflight, no upload slot.** It writes nothing, so a read-only key may call it and it is a `light` concurrency class tool; it still pays the general rate bucket and the daily quota like any tool.
+- **Trimming never drops the content itself.** A `<form>` keeps its text and loses only its controls, since ASP.NET sites wrap the whole page in one.
 - **No per-site rules** (D-126). The conversion treats every site the same: it trims by HTML element (`<main>`, `role="main"`, `<article>`, `<nav>`, …), never by a site's own classes or ids. Leftovers a site puts inside its main content — Wikipedia's language list, `[edit]` markers and category footer — stay.
 
 ### A second caller: Client ID Metadata Documents (#357)

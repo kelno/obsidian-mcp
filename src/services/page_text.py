@@ -45,11 +45,12 @@ _TEXT_APPLICATION_TYPES = frozenset({
     "application/ecmascript", "application/x-yaml", "application/yaml",
 })
 
-# Never content, wherever they sit. Images go too: an agent reading text has
+# Never content, wherever they sit. A form's controls go but not the `<form>`
+# itself: some sites (ASP.NET) wrap the whole page in one. Images go too: an agent reading text has
 # no use for an image reference, and alt text is usually a filename.
 _ALWAYS_DROP = (
     "script", "style", "noscript", "template", "svg", "canvas", "iframe",
-    "object", "embed", "form", "button", "img", "picture", "video", "audio",
+    "object", "embed", "input", "select", "textarea", "button", "img", "picture", "video", "audio",
     "source", "track", "map", "nav", "aside",
 )
 # Page chrome, dropped only when the page has no `<main>` or `<article>` —
