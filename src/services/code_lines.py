@@ -109,7 +109,7 @@ def _read(lines: list[str], quote_re: re.Pattern[str], *, fenced_only: bool) -> 
     """
     out: set[int] = set()
     fence: str | None = None
-    fence_depth = fence_margin = 0   # the quote markers before the open fence, and its list item's content column
+    fence_depth = fence_margin = fence_width = 0   # the open fence's quote markers, its item's content column, its own
     open_lists: dict[int, list[int]] = {}   # by quote depth: the open items' content columns, innermost last
     open_to_code = True              # whether an indented line here would start or continue code
     for i, raw in enumerate(lines):
@@ -123,15 +123,15 @@ def _read(lines: list[str], quote_re: re.Pattern[str], *, fenced_only: bool) -> 
         width = _width(rest)
         if fence is not None and depth < fence_depth and (fenced_only or not blank):
             fence = None                                 # the quote holding the fence has ended, and the fence with it
-        beside = depth == fence_depth or not fence_depth  # not a deeper quote, or one whose own column says enough
-        if (fence is not None and fenced_only and beside and not blank
-                and _width(rest if fence_depth else line) < fence_margin):
+        if (fence is not None and fenced_only and not blank
+                and _width(_after_quotes(line, fence_depth)) < fence_margin):
             fence, open_to_code = None, True             # so has the list item holding it
         if fence is not None:
             out.add(i)
             m = _FENCE_RE.match(rest)
             if (m and depth == fence_depth and m.group("run")[0] == fence[0] and len(m.group("run")) >= len(fence)
-                    and not m.group("rest").strip() and not (fenced_only and width >= fence_margin + 4)):
+                    and not m.group("rest").strip() and not (
+                        width >= fence_margin + 4 and (fenced_only or width > fence_width))):
                 fence, open_to_code = None, True
             continue
         if blank:
@@ -146,6 +146,7 @@ def _read(lines: list[str], quote_re: re.Pattern[str], *, fenced_only: bool) -> 
         margin = lists[-1] if lists else 0
         if fence_here and not (fenced_only and width >= margin + 4):
             fence, fence_depth, fence_margin = _FENCE_RE.match(rest).group("run"), depth, margin
+            fence_width = width
             out.add(i)
             continue
         if open_to_code and width >= margin + 4:
@@ -183,11 +184,21 @@ def _read(lines: list[str], quote_re: re.Pattern[str], *, fenced_only: bool) -> 
             column = content
             if _opens_fence(rest, item.end()):
                 fence, fence_depth, fence_margin = _FENCE_RE.match(rest, item.end()).group("run"), depth, lists[-1]
+                fence_width = content
                 out.add(i)
                 break
             item = _LIST_ITEM_RE.match(rest, item.end()) if item.group("gap") else None
         open_to_code = indented_code or block_end
     return out
+
+
+def _after_quotes(line: str, count: int) -> str:
+    """`line` past its first `count` quote markers, each with the one space it may take."""
+    at = 0
+    for _ in range(count):
+        at = line.index(">", at) + 1
+        at += line[at:at + 1] in (" ", "\t")
+    return line[at:]
 
 
 def _opens_fence(rest: str, at: int) -> bool:

@@ -23,6 +23,7 @@ def both(text):
     ("```a``` and text\nb", set()),                                    # an inline span opens nothing
     ("```\r\nx\r\n```\r\nb", {0, 1, 2}),
     ("> ```\n> x\nb", {0, 1}),                                         # a quote's end ends its fence
+    ("```\n1. a\n\n    ```bash\n    x\n    ```\n\nb\n```\nc", set(range(9))),  # a list with a fence of its own, as a sample
     ("---\na: |\n  ```\n---\nb", set()),                               # the frontmatter is never code
 ])
 def test_a_fence_is_found_in_its_container(text, expected):
@@ -31,6 +32,7 @@ def test_a_fence_is_found_in_its_container(text, expected):
 
 @pytest.mark.parametrize("text,fenced,code", [
     ("- ```\n  x\n\nb", {0, 1, 2}, {0, 1, 2, 3}),                      # left open in a list item
+    ("> - ```\n> > x", {0}, {0, 1}),                                  # and in one inside a quote
     ("a\n\n    x\nb", set(), {2}),                                     # an indented code block
     ("a\n\n    ```\nb\nc", set(), {2, 3, 4}),                          # a fence marker shown as indented code
 ])
