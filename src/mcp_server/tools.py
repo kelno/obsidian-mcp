@@ -12436,7 +12436,8 @@ async def ledger_search_impl(
                     ranked = await by_words_query(any_word=True)
                     if ranked:
                         notes.append("No entry within the filters holds every word of the query, so by_words lists "
-                                     "entries sharing any of them, best first, which is a weaker sign of a duplicate.")
+                                     "entries sharing any of them (common words aside), best first, which is a weaker sign "
+                                     "of a duplicate.")
                     others = (await session.execute(_ledger.words_hits(
                         _ledger_summary_columns(), dataclasses.replace(filters, statuses=_ledger.ALL_STATUSES).where(uid),
                         _ledger.tsquery_for(query), _ledger.SIMILAR_MAX))).all()

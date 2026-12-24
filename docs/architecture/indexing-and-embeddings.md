@@ -262,7 +262,7 @@ A search's query embedding (`get_embedding(..., kind="query")`: `semantic_search
 - **And the caller's user id** (`current_user_id`): on a multi-user deployment a hit answers in microseconds where a miss takes a provider round trip, so without it one tenant could tell what another had searched. One owner loses nothing by it.
 - **The vector a hit returns is the provider's**, bit for bit: stored as `array("d")` when every element is a Python float (a float is a double, so exact; about 8 KiB an entry at 1,024 dimensions, about 2 MiB in all), else as a tuple of the same objects. Each hit is a new list, so no caller can change a cached vector.
 - **Queries only.** A document embedding neither reads nor fills it; stored vectors are untouched.
-- **Errors are never cached.** An entry is written only after the provider answered, so a failure, `ProviderInputTooLarge`, a timeout (`ledger_search`'s `wait_for`) or a cancellation leaves nothing behind.
+- **Errors are never cached.** An entry is written only after the provider answered, so a failure, `ProviderInputTooLarge`, the provider's own timeout or a cancellation leaves nothing behind. `ledger_search` stops waiting at `LEDGER_QUERY_EMBED_TIMEOUT_SECONDS` without cancelling the request, so its vector is kept when it comes.
 - **A hit is not a pending query** for "Queries go first": it sends nothing.
 - **The warm-ups bypass it** (`use_cache=False`): the startup warm-up and the pre-warm exist for the request itself, which keeps the model loaded, so a hit would quietly turn them into no-ops.
 

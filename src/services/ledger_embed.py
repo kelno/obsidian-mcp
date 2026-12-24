@@ -350,8 +350,9 @@ async def query_vector(query: str) -> list[float]:
 def _query_ended(key, task) -> None:
     if _queries.get(key) is task:
         del _queries[key]
-    if not task.cancelled():
-        task.exception()  # retrieved: nobody may be waiting any more
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        # The agent may have been told to search again: this says why that finds nothing.
+        logger.info("Embedding a ledger query failed (%s).", type(exc).__name__)
 
 
 async def meaning_search(session: AsyncSession, uid: int | None, query: str, filters: "ledger.Filters",
