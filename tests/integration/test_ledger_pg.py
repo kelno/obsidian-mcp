@@ -2211,3 +2211,20 @@ async def test_a_closed_entry_holding_every_word_is_named_when_no_active_one_doe
     # Also with nothing to list.
     alone = await tools.ledger_search_impl(query="Homepie preset", mode="words")
     assert not alone.by_words and any(f"{closed.ref} (stale)" in n for n in alone.notes), alone.notes
+
+
+async def test_an_empty_row_takes_a_list_lines_lead_word_off_and_a_matrix_refuses_it(ctx):
+    made = await tools.ledger_digest_edit_impl("v", "r", [
+        {"op": "create", "layout": "list", "title": "V", "description": "d"},
+        {"op": "add", "text": "A line", "row": "Lead"}])
+    line = made.applied[1]["line"]
+    done = await tools.ledger_digest_edit_impl("v", "r", [
+        {"op": "replace", "line": line, "expected_revision": 1, "row": ""}])
+    assert done.error is None, done.error
+    assert "\n- A line (unsourced)" in (await tools.ledger_digest_impl("v")).markdown
+    made = await tools.ledger_digest_edit_impl("m", "r", [
+        {"op": "create", "layout": "matrix", "title": "M", "description": "d", "columns": ["A"]},
+        {"op": "add", "text": "A cell", "row": "R", "column": "A"}])
+    refused = await tools.ledger_digest_edit_impl("m", "r", [
+        {"op": "replace", "line": made.applied[1]["line"], "expected_revision": 1, "row": ""}])
+    assert code(refused) == "invalid_argument" and "row is required" in refused.error

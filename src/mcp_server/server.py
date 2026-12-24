@@ -2370,7 +2370,8 @@ async def ledger_digest_edit(
             add {text, sources: [refs], row (a matrix's row, or a list
             line's lead word), column (matrix), position?};
             replace {line, expected_revision, text?, sources?, row?,
-            column?, position?}, which also clears a review flag;
+            column?, position?}, which also clears a review flag (row ""
+            takes a list line's lead word off);
             remove {line, expected_revision}, which keeps the line in history;
             resolve {line, expected_revision}, to say the flagged line still
             holds.

@@ -431,7 +431,7 @@ def _check_cell(digest: LedgerDigest, columns: list[str], row, column):
         return row, column
     if column is not None:
         raise invalid(f"{digest.slug} is a list, so its lines have no column.")
-    return (one_line(row, "row", ROW_LABEL_MAX) if row is not None else None), None
+    return (one_line(row, "row", ROW_LABEL_MAX) if row else None), None
 
 
 #: The keys each operation accepts, besides `op`.
@@ -574,7 +574,8 @@ async def _edit_digest(session: AsyncSession, uid: int | None, *, slug: str, rea
                         line.text = one_line(op.get("text"), "text", LINE_TEXT_MAX)
                     if op.get("row") is not None or op.get("column") is not None:
                         row, column = _check_cell(
-                            digest, columns, op.get("row") or line.row_label, op.get("column") or line.column_label)
+                            digest, columns, line.row_label if op.get("row") is None else op["row"],
+                            line.column_label if op.get("column") is None else op["column"])
                         if digest.layout == "matrix" and (row, column) != (line.row_label, line.column_label):
                             await _check_cell_free(session, digest, row, column)
                         line.row_label, line.column_label = row, column
