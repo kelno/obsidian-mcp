@@ -592,11 +592,15 @@ async def _page_and_total(session, stmt, limit: int) -> tuple[list, int]:
     return rows[:limit], int(total)
 
 
-def _found(shown: int, total: int, what: str, *, more: str = "raise `limit`, at most 500") -> str:
+def _found(shown: int, total: int, what: str, *, instead: str = "") -> str:
     """A listing's header, which never gives a cut page's size as the total."""
     if shown == total:
         return f"Found {total} {what}:\n"
-    return f"Showing the first {shown} of {total:,} {what} ({more}):\n"
+    if shown < _MAX_QUERY_RESULTS:
+        advice = f"raise `limit`, at most {_MAX_QUERY_RESULTS}" + (instead and f", or {instead}")
+    else:
+        advice = "`limit` goes no higher" + (instead and f", so {instead}")
+    return f"Showing the first {shown} of {total:,} {what} ({advice}):\n"
 
 
 def _truncate_params(params: dict) -> dict:
@@ -2398,7 +2402,8 @@ def render_keyword_results(query: str, results: list[dict], *, full_page: bool =
         f"all terms: {all_count}, any term: {any_count} — without excerpt: {no_excerpt}"
     )
     if full_page:
-        header += " — page full, more may match (raise `limit`)"
+        header += " — page full, more may match (" + (
+            "raise `limit`" if len(results) < _MAX_QUERY_RESULTS else "`limit` goes no higher, so narrow the query") + ")"
     if cap == 0:
         header += " — snippets: off"
     elif len(results) > cap:
@@ -3160,7 +3165,7 @@ async def list_notes_impl(
         return f"No markdown files in '{folder or '/'}'"
 
     lines = [_found(len(notes), total, f"notes in '{folder or '/'}'",
-                    more='raise `limit`, at most 500, or give `order_by="mtime"` to page with a cursor')]
+                    instead='give `order_by="mtime"` to page with a cursor')]
     for n in notes:
         if n.modified_at:
             mod = n.modified_at.astimezone(timezone.utc).strftime("%Y-%m-%d")

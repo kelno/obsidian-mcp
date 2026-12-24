@@ -425,7 +425,8 @@ async def _old_list_notes(sessionmaker, uid, folder="", limit=50, tags=None,
         return f"No markdown files in '{folder or '/'}'"
     lines = [_header_with_total(
         f"Found {len(notes)} notes in '{folder or '/'}':\n", len(notes), len(matching),
-        'raise `limit`, at most 500, or give `order_by="mtime"` to page with a cursor',
+        ("`limit` goes no higher, so " if limit == 500 else "raise `limit`, at most 500, or ")
+        + 'give `order_by="mtime"` to page with a cursor',
     )]
     for n in notes:
         if n.modified_at:
@@ -490,7 +491,8 @@ async def _old_find_orphans(sessionmaker, uid, folder=None, limit=50):
         scope = f" in `{folder}`" if folder else ""
         return f"No orphan notes{scope}"
     lines = [_header_with_total(
-        f"Found {len(notes)} orphan notes:\n", len(notes), len(matching), "raise `limit`, at most 500",
+        f"Found {len(notes)} orphan notes:\n", len(notes), len(matching),
+        "`limit` goes no higher" if limit == 500 else "raise `limit`, at most 500",
     )]
     for n in notes:
         mod = n.modified_at.strftime("%Y-%m-%d") if n.modified_at else "unknown"
