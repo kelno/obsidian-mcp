@@ -239,6 +239,23 @@ async def test_an_id_only_in_an_unreadable_note_is_not_reported_absent(indexed, 
         assert code(result) == "io_failure" and "b.md" in result.error
 
 
+async def test_a_task_between_two_list_item_fences_is_reached_by_its_id(indexed):
+    text = "1. ```sh\n   one\n   ```\n2. [ ] real 🆔 x1\n3. ```sh\n   two\n   ```\n"
+    note(indexed, "n.md", text)
+    result = await tools.set_task_status_impl(id="x1", status="in_progress")
+    assert result.error is None, result.error
+    assert read(indexed, "n.md") == text.replace("[ ]", "[/]")
+
+
+async def test_a_task_sample_in_a_callouts_code_block_is_never_written(indexed):
+    text = "> [!example]\n> ```md\n> - [ ] sample 🆔 x1\n> ```\n"
+    h = note(indexed, "n.md", text)
+    assert code(await tools.set_task_status_impl(id="x1", status="done")) == "task_id_not_found"
+    by_line = await tools.set_task_status_impl("n.md", 3, "> - [ ] sample 🆔 x1", h, status="done")
+    assert code(by_line) == "not_a_task"
+    assert read(indexed, "n.md") == text
+
+
 async def test_a_read_only_caller_is_refused_before_any_lookup(indexed, monkeypatch):
     from src.mcp_server.auth import current_permission
 

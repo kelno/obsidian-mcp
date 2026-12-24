@@ -169,3 +169,48 @@ def test_math_block_is_a_problem():
 def test_a_math_block_closed_at_the_end_of_its_last_line_hides_no_task_below():
     assert kinds("$$\na = b\n+ c$$\n- [ ] after\n") == [(4, "task", None)]
     assert kinds("$$a\n+ b$$\n- [ ] after\n") == [(3, "task", None)]
+
+
+@pytest.mark.parametrize("text, line", [
+    ("- ```sh\n  one\n  ```\n- [ ] real\n- ```sh\n  two\n  ```\n", 4),
+    ("1. ```sh\n   one\n   ```\n2. [ ] real\n3. ```sh\n   two\n   ```\n", 4),
+    ("- ```sh\n  one\n  ```\n\n- [ ] real\n\n```sh\ntwo\n```\n", 5),
+    ("- ```sh\n  one\n  ```\n- [ ] real\n", 4),
+])
+def test_a_fence_on_a_list_items_own_line_hides_no_task_below_it(text, line):
+    scan = ts.scan_note(text)
+    assert [(s.line_number, s.kind) for s in scan.lines] == [(line, "task")]
+    assert scan.unmatched_fence_lines == ()  # its closing line is no opener, so the note stays writable
+
+
+@pytest.mark.parametrize("text, after", [
+    ("> [!example]\n> ```md\n> - [ ] sample\n> ```\n- [ ] real\n", 5),
+    ("- how to\n\t```md\n\t- [ ] sample\n\t```\n- [ ] real\n", 5),
+    ("1. how to\n    ~~~\n    - [ ] sample\n    ~~~\n2. [ ] real\n", 5),
+    ("- a\n\t```sh\n\tdate +%%s\n\t$$ <div>\n\t```\n- [ ] real\n", 6),
+])
+def test_code_in_a_callout_or_a_list_item_is_no_task_and_marks_nothing_below(text, after):
+    assert kinds(text) == [(after, "task", None)]
+
+
+def test_a_sample_list_with_its_own_fence_does_not_end_the_block_showing_it():
+    assert kinds("```md\n- a\n\t```\n\t- [ ] sample\n\t```\n```\n- [ ] real\n") == [(7, "task", None)]
+
+
+def test_a_fence_left_open_in_a_container_ends_with_it():
+    assert kinds("> ```md\n> - [ ] sample\n\n- [ ] real\n") == [(4, "task", None)]
+
+
+def test_an_indented_opener_nothing_closes_still_loses_no_task():
+    scan = ts.scan_note("- ```sh\n  one\n  ```\n\ntext\n  ```js\n- [ ] below\n")
+    assert [(s.line_number, s.kind) for s in scan.lines] == [(7, "task")]
+    assert scan.unmatched_fence_lines == (6,)
+
+
+def test_many_unclosed_openers_do_not_each_read_the_note_again():
+    import time
+
+    text = "  ```js\n- [ ] a\n" * 1000
+    start = time.perf_counter()
+    assert len(ts.scan_note(text).unmatched_fence_lines) == 1000
+    assert time.perf_counter() - start < 3

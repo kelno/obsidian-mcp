@@ -103,8 +103,9 @@ def _read(lines: list[str], quote_re: re.Pattern[str], *, fenced_only: bool) -> 
     item it sits in (or past the margin outside a list), after a blank line, a
     heading, a rule, a fence or another such line: a paragraph line can't
     start one. With `fenced_only`, indented code isn't reported, a fence
-    marker that far in opens nothing, and a fence ends where its list item or
-    quote does, closed or not.
+    marker that far in opens or closes nothing (a sample of a list with its own
+    fence, shown in a code block, doesn't end the block), and a fence ends where
+    its list item or quote does, closed or not.
     """
     out: set[int] = set()
     fence: str | None = None
@@ -130,7 +131,7 @@ def _read(lines: list[str], quote_re: re.Pattern[str], *, fenced_only: bool) -> 
             out.add(i)
             m = _FENCE_RE.match(rest)
             if (m and depth == fence_depth and m.group("run")[0] == fence[0] and len(m.group("run")) >= len(fence)
-                    and not m.group("rest").strip()):
+                    and not m.group("rest").strip() and not (fenced_only and width >= fence_margin + 4)):
                 fence, open_to_code = None, True
             continue
         if blank:

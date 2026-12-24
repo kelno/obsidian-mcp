@@ -6,10 +6,11 @@ line pattern. Obsidian's parser is not open source, so this scanner rebuilds
 the parts of its decision that matter, one auditable clause per rule:
 
 - **Frontmatter** — the repo's one partition (`parse_frontmatter_diagnose`).
-- **Fenced code** — the repo's one fence grammar (`links.scan_fences`, full-note
-  context). Its inline-code masking is not used: a task line may carry inline
-  code. Lines below an indented opener with no closer are not code under that
-  grammar; the scan reports those openers so the write tools can refuse such a
+- **Fenced code** — read with the containers it sits in (`code_lines.fenced_lines`),
+  so a fence in a callout or a list item, or on a list item's own line, hides
+  its own lines and no others. Inline code is not hidden: a task line may carry
+  some. Lines below an indented opener with no closer (`_fenced`) are not taken
+  as code; the scan reports those openers so the write tools can refuse such a
   note, as `edit_note(section=…)` does.
 - **The plugin's line pattern** — `task_format.TASK_RE`.
 - Everything that is certainly not a task (code, frontmatter, a line that is
@@ -46,6 +47,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+from src.services.code_lines import fenced_lines
 from src.services.links import FULL_NOTE, scan_fences, split_lines as _offsets
 from src.services.fork_tasks.format import INDENTATION, LIST_MARKER, TASK_RE, JS_WHITESPACE
 
@@ -181,15 +183,33 @@ def scan_note(text: str) -> NoteScan:
     return found
 
 
+def _fenced(text: str, lines: list[str]) -> tuple[set[int], tuple[int, ...]]:
+    """`(0-based lines in fenced code, 1-based indented openers nothing closes)` of a note's `lines`.
+
+    Where such an opener's code ends cannot be told, so it hides nothing: a
+    task below it stays listed, and the write tools refuse the note. The flat
+    grammar finds the candidates, but also takes the closing line of a fence
+    opened on a list item's own line for one; that line, emptied, still reads
+    as inside the fence it closes.
+    """
+    if "```" not in text and "~~~" not in text:
+        return set(), ()
+    candidates = {o.line - 1 for o in scan_fences(text, context=FULL_NOTE).unmatched_indented_openers}
+    if not candidates:
+        return fenced_lines(lines), ()
+    inside = fenced_lines(["" if i in candidates else line for i, line in enumerate(lines)])
+    openers = candidates - inside
+    fenced = fenced_lines(["" if i in openers else line for i, line in enumerate(lines)])
+    return fenced, tuple(sorted(i + 1 for i in openers))
+
+
 def _scan_note(text: str) -> NoteScan:
     offsets = _offsets(text)
     frontmatter_end, frontmatter_defective = _frontmatter_length(text)
-    fences = scan_fences(text, context=FULL_NOTE)
-    spans = fences.spans
-    unmatched = tuple(sorted(o.line for o in fences.unmatched_indented_openers))
+    # The frontmatter's lines emptied: whatever its YAML holds opens no fence below it.
+    fenced, unmatched = _fenced(text, ["" if s < frontmatter_end else text[s:c] for s, c, _ in offsets])
 
     out: list[ScannedLine] = []
-    span_index = 0
     in_comment = False
     html_end: re.Pattern | None = None
     in_html = False
@@ -213,9 +233,7 @@ def _scan_note(text: str) -> NoteScan:
             if frontmatter_defective and TASK_RE.match(line) and not add(number, "problem", line, "inside_frontmatter"):
                 break
             continue
-        while span_index < len(spans) and spans[span_index][1] <= start:
-            span_index += 1
-        if span_index < len(spans) and spans[span_index][0] <= start < spans[span_index][1]:
+        if index in fenced:
             continue
 
         blank = line.strip(" \t") == ""
