@@ -83,6 +83,15 @@ def test_a_block_without_one_key_per_line_is_refused(vault):
         assert "content_unsafe" in result and "edit_note(find=" in result
 
 
+def test_two_keys_yaml_takes_for_one_are_never_merged(vault):
+    before = "---\ntrue: 1\non: 2\nb: 3\n---\nx"
+    for kwargs in ({"updates": {"true": "q"}}, {"remove": ["on"]}):
+        after, result = change(vault, before, **kwargs)
+        assert after == before and "content_unsafe" in result
+    after, _ = change(vault, before, updates={"b": 4})
+    assert after == before.replace("b: 3", "b: 4")
+
+
 def test_a_block_added_to_a_crlf_note_has_its_line_endings(vault):
     after, _ = change(vault, "one\r\ntwo\r\n", updates={"a": 1})
     assert after == "---\r\na: 1\r\n---\r\none\r\ntwo\r\n"

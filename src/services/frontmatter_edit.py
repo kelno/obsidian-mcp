@@ -146,6 +146,12 @@ def _dump(mapping: dict, nl: str, indent: str = "") -> str:
 
 def _edit(text: str, target: dict, changed: set, nl: str) -> str:
     spans, indent = _key_spans(text)
+    spellings: dict = {}
+    for key, _, source, _ in spans:
+        if spellings.setdefault(key, source).strip("'\"") != source.strip("'\"") and (
+                key in changed or key not in target):
+            # `true:` and `on:` are one key to YAML 1.1 and two to Obsidian: changing one would drop the other.
+            raise NotEditable(f"`{spellings[key]}` and `{source}` are the same key to YAML")
     out = [text[:spans[0][1]]]
     placed = set()
     for i, (key, start, source, value) in enumerate(spans):
