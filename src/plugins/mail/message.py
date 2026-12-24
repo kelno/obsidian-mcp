@@ -105,6 +105,8 @@ class Part:
     size: int
     filename: str | None
     attachment: bool
+    #: The section of the outermost `multipart/alternative` it is in: the same content in several forms.
+    alternative: str | None = None
 
 
 def _params(value: object) -> dict[str, str]:
@@ -136,7 +138,7 @@ def parts(structure: object) -> list[Part]:
     """The leaves of a BODYSTRUCTURE, in order. A message attached to an email is one leaf (an attachment)."""
     out: list[Part] = []
 
-    def walk(node: object, section: str) -> None:
+    def walk(node: object, section: str, alternative: str | None) -> None:
         if not isinstance(node, list) or not node:
             return
         if isinstance(node[0], list):   # multipart: its parts, then its subtype and extension data
@@ -145,8 +147,11 @@ def parts(structure: object) -> list[Part]:
                 if not isinstance(child, list):
                     break
                 children.append(child)
+            subtype = imap.text(node[len(children)]).casefold() if len(node) > len(children) else ""
+            if alternative is None and subtype == "alternative":
+                alternative = section
             for i, child in enumerate(children, start=1):
-                walk(child, f"{section}.{i}" if section else str(i))
+                walk(child, f"{section}.{i}" if section else str(i), alternative)
             return
         kind = f"{imap.text(node[0])}/{imap.text(node[1])}".casefold() if len(node) > 1 else "application/octet-stream"
         params = _params(node[2] if len(node) > 2 else None)
@@ -159,9 +164,10 @@ def parts(structure: object) -> list[Part]:
         filename = dparams.get("filename") or params.get("name")
         attachment = disposition == "attachment" or kind == "message/rfc822" or \
             (bool(filename) and not kind.startswith("text/"))
-        out.append(Part(section or "1", kind, params.get("charset"), encoding, size, filename, attachment))
+        out.append(Part(section or "1", kind, params.get("charset"), encoding, size, filename, attachment,
+                        alternative))
 
-    walk(structure, "")
+    walk(structure, "", None)
     return out
 
 
@@ -187,9 +193,13 @@ def as_served(part: Part, mime_header: bytes | None) -> Part:
     return replace(part, mime_type=head.get_content_type(), charset=charset, encoding=encoding)
 
 
+#: What an email's own text comes as, the first preferred.
+_TEXT_TYPES = ("text/plain", "text/html")
+
+
 def text_part(all_parts: list[Part]) -> Part | None:
     """The part holding an email's text: its first plain-text part, else its first HTML one."""
-    for wanted in ("text/plain", "text/html"):
+    for wanted in _TEXT_TYPES:
         for part in all_parts:
             if part.mime_type == wanted and not part.attachment:
                 return part
@@ -197,9 +207,15 @@ def text_part(all_parts: list[Part]) -> Part | None:
 
 
 def attachments(all_parts: list[Part], body: Part | None) -> list[Part]:
-    """The parts an agent may open as attachments: every leaf but the text shown and its alternatives."""
-    return [p for p in all_parts if p is not body and (p.attachment or not p.mime_type.startswith("text/")
-                                                        and not p.mime_type.startswith("multipart/"))]
+    """The parts an agent may open as attachments: every leaf but the text shown and the same text in its other form
+    (its HTML). A second text, an inline `notes.txt` or an invitation is one of them, or the email would read as
+    complete without it."""
+    def shown(part: Part) -> bool:
+        return body is not None and (part.section == body.section or (
+            not part.attachment and part.mime_type in _TEXT_TYPES
+            and part.alternative is not None and part.alternative == body.alternative))
+
+    return [p for p in all_parts if not shown(p)]
 
 
 def decode_part(data: bytes, part: Part) -> bytes:

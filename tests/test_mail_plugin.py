@@ -770,6 +770,20 @@ def test_a_nested_bodystructure_finds_the_plain_text_and_the_attachments():
     assert attachment.filename == "résumé.pdf" and attachment.section == "2"
 
 
+def test_a_text_part_not_shown_is_always_listed():
+    # As Apple Mail writes a text around a picture, and an invitation or a text file sent inline.
+    def leaf(kind, disposition="NIL"):
+        return f'("text" "{kind}" ("charset" "utf-8") NIL NIL "7bit" 10 1 NIL {disposition} NIL NIL)'
+
+    answer = (f'(({leaf("plain")}{leaf("html")}{leaf("calendar")} "alternative")'
+              f'("image" "jpeg" NIL "<a>" NIL "base64" 30 NIL ("inline" ("filename" "a.jpg")) NIL NIL)'
+              f'{leaf("plain")}{leaf("plain", '("inline" ("filename" "notes.txt"))')} "mixed" NIL NIL NIL NIL)')
+    parts = mail_message.parts(mail_imap.parse([answer.encode()])[0])
+    body = mail_message.text_part(parts)
+    assert body.section == "1.1"
+    assert [p.section for p in mail_message.attachments(parts, body)] == ["1.3", "2", "3", "4"]
+
+
 # ── Headers as senders really write them ─────────────────────────────────
 
 
