@@ -2364,7 +2364,9 @@ async def get_embedding(
         vector = await provider.embed_one(provider_input, kind=kind)
     finally:
         _QUERY_PRIORITY.query_finished()
-    if key is not None:
+    # Not a vector of the wrong width: the database refuses it, and kept, the
+    # same search would go on failing after the provider is put right.
+    if key is not None and len(vector) == settings.embedding_dimensions:
         _QUERY_EMBEDDING_CACHE.put(key, vector)
     return vector
 
