@@ -19,6 +19,18 @@ from src.services.vault import FrontmatterDiagnosis, parse_frontmatter_diagnose
 _LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
 
 
+class _Dumper(yaml.SafeDumper):
+    """Quotes a text that YAML 1.2, which Obsidian reads, takes for a number and PyYAML's 1.1 doesn't:
+    `12e45`, as a short commit hash can be, or `089`."""
+
+
+_Dumper.add_implicit_resolver(
+    "tag:yaml.org,2002:float",
+    re.compile(r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?\Z|0o[0-7]+\Z"),
+    list("-+.0123456789"),
+)
+
+
 class NotEditable(Exception):
     """The block's layout does not let the named keys be changed on their own."""
 
@@ -154,7 +166,7 @@ def _same_as_written(got, wanted) -> bool:
 
 
 def _dump(mapping: dict, nl: str, indent: str = "") -> str:
-    text = yaml.safe_dump(mapping, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    text = yaml.dump(mapping, Dumper=_Dumper, default_flow_style=False, sort_keys=False, allow_unicode=True)
     return "".join(f"{indent}{line}{nl}" if line else nl for line in text.split("\n")[:-1])
 
 

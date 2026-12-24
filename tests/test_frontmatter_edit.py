@@ -117,3 +117,11 @@ def test_a_key_yaml_reads_as_something_else_is_changed_where_it_stands(vault, ke
     assert after == f"---\n{key}: z\nb: 1\n---\nx" and f"set: {key}" in result
     after, result = change(vault, f"---\n{key}: a\nb: 1\n---\nx", remove=[key])
     assert after == "---\nb: 1\n---\nx" and f"removed: {key}" in result
+
+
+@pytest.mark.parametrize("value", ["12e45", "1e5", "089", "0o17"])
+def test_a_text_yaml_1_2_reads_as_a_number_is_quoted(value):
+    """A short commit hash can look like this. PyYAML reads YAML 1.1, Obsidian 1.2."""
+    from src.services import frontmatter_edit
+
+    assert f"'{value}'" in frontmatter_edit._dump({"ver": value}, "\n")
