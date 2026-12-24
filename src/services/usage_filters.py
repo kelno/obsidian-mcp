@@ -101,6 +101,19 @@ _ACTOR_COLUMNS = """
             oc.client_name AS oauth_client_name
 """
 
+#: The same names for the totals: a joined name only where the row recorded no
+#: label, which is the only case `_usage_actor` reads it in. The indexer deletes
+#: expired tokens and `oauth_token_id` goes NULL with them, so one client's old
+#: and new rows differ in `client_name` alone, and grouping on it as it stands
+#: split the client over two lines.
+_UNLABELLED = "COALESCE(ul.actor_label, '') = ''"
+_TOTALS_ACTOR_COLUMNS = f"""
+            ul.actor_kind, ul.actor_label, ul.actor_ref,
+            CASE WHEN {_UNLABELLED} THEN ak.name END        AS api_key_name,
+            CASE WHEN {_UNLABELLED} THEN ak.key_prefix END  AS api_key_prefix,
+            CASE WHEN {_UNLABELLED} THEN oc.client_name END AS oauth_client_name
+"""
+
 
 class Filters:
     """The page's resolved state: a window plus up to three equalities.
@@ -335,7 +348,8 @@ def _as_utc(moment):
 async def actor_totals(session, filters: Filters):
     """Per-actor request counts for the filtered window, busiest first.
 
-    Grouped by the denormalised triple *and* the joined fallbacks, so a
+    Grouped by the denormalised triple, and by the joined fallbacks where it
+    holds no label (`_TOTALS_ACTOR_COLUMNS`), so a
     credential that has since been deleted keeps its own line under the label
     recorded at call time instead of collapsing into everyone else's "unknown"
     (#77). The caller resolves each row through the same `_usage_actor` reader
@@ -344,7 +358,7 @@ async def actor_totals(session, filters: Filters):
     where, params = filters._clauses()
     sql = f"""
         SELECT
-{_ACTOR_COLUMNS},
+{_TOTALS_ACTOR_COLUMNS},
             count(*)              AS requests,
             max(ul.created_at)    AS last_seen
         FROM usage_logs ul
@@ -352,7 +366,7 @@ async def actor_totals(session, filters: Filters):
         WHERE {where}
         GROUP BY
             ul.actor_kind, ul.actor_label, ul.actor_ref,
-            ak.name, ak.key_prefix, oc.client_name
+            api_key_name, api_key_prefix, oauth_client_name
         ORDER BY count(*) DESC, ul.actor_label ASC
     """
     return (await session.execute(text(sql), params)).fetchall()
