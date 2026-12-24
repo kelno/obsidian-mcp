@@ -94,11 +94,14 @@
                     <a href="/admin/health#run-{{ health.last_run.id }}" class="badge badge-yellow u-text-decoration-none" title="The pass succeeded without one or more notes the database refused.">quarantined</a>
                 {% elif health.last_run and health.last_run.error %}
                     <a href="/admin/health#run-{{ health.last_run.id }}" class="badge badge-red u-text-decoration-none">failed</a>
+                {% elif health.degraded %}
+                    <a href="/admin/health" class="badge badge-yellow u-text-decoration-none" title="The indexer is failing or making no progress.">degraded</a>
                 {% elif health.last_run %}
                     <span class="badge badge-green">ok</span>
                 {% else %}
                     <span class="u-color-text-3">none recorded</span>
                 {% endif %}
+                {% if health.last_run_rel %}<span class="u-color-text-3">{{ health.last_run_rel }}</span>{% endif %}
             </div>
 
             {% if health.show_ops %}

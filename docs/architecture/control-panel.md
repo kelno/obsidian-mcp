@@ -402,7 +402,9 @@
   `indexer_runs` (the same `recent_indexer_runs` the performance page reads,
   asked for a longer window rather than given a second query with its own
   scoping rule), the in-process error ring buffer, and the age of the newest
-  `backups_log` row. The dashboard's health strip reads the same three and
+  `backups_log` row. The dashboard's health strip reads the same three, and the
+  indexer's in-process health: each stage writes its own run row, so while a
+  stage fails, the strip shows the newest failed row rather than the newest. It
   links to the page; a failed pass links to `#run-<id>`, which is why every
   row on the page carries that id.
 

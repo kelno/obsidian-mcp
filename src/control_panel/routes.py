@@ -61,7 +61,7 @@ from src.oauth.scope import (
     token_has_write,
 )
 from src.services import (
-    index_status, ledger_embed, panel_csp, security_events, task_rule, task_settings, vault_overlap,
+    index_status, indexer_health, ledger_embed, panel_csp, security_events, task_rule, task_settings, vault_overlap,
 )
 from src.services.index_state import (
     KEY_EMBEDDING_FINGERPRINT,
@@ -2561,10 +2561,18 @@ async def _health_strip(session: AsyncSession, user) -> dict:
 
     runs = await recent_indexer_runs(session, uid, limit=1)
     last_run = runs[0] if runs else None
+    degraded = (
+        indexer_health.failing_now(uid) or indexer_health.snapshot()["status"] == "degraded"
+    )
+    if degraded and last_run and not last_run["error"]:
+        last_run = next((r for r in runs if r["error"]), last_run)
 
     strip: dict[str, Any] = {
         "show_ops": is_admin,
         "last_run": last_run,
+        "last_run_rel": _humanize_delta(datetime.fromisoformat(last_run["started_at"]))
+        if last_run and last_run["started_at"] else None,
+        "degraded": degraded,
         "stale_after_days": STALE_AFTER_DAYS,
     }
     if is_admin:

@@ -40,6 +40,10 @@ The dashboard SHALL show a compact strip with the last indexer pass outcome, the
 - **WHEN** the most recent indexer run recorded an error
 - **THEN** the strip shows a failed state linking to the run's row on the health page
 
+#### Scenario: One stage fails while the other succeeds
+- **WHEN** the index stage fails and an embed stage that succeeded wrote the newest row
+- **THEN** the strip shows the failed run, and never "ok" while the indexer's health is degraded
+
 ### Requirement: The error buffer MUST survive logging reconfiguration
 
 Reconfiguring the application's logging SHALL NOT remove, close or detach the error ring buffer's handler from any logger it was attached to, in either call order, so that the health page keeps reporting errors after the root logger has been taken back from the MCP SDK. Attaching the buffer SHALL remain idempotent across a reconfiguration, and the observation window the page states SHALL NOT be reset by one.

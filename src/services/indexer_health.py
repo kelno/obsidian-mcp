@@ -501,6 +501,14 @@ def _quarantined_notes() -> int:
         return 0
 
 
+def failing_now(scope: Scope = None) -> bool:
+    """Whether a stage's last run failed, below the `degraded` threshold included: in `scope`, or in any
+    scope for None (single-user mode, and an administrator)."""
+    states = _scopes.values() if scope is None else [s for k, s in _scopes.items() if k == scope]
+    return any(s.index_consecutive_failures or s.embed_consecutive_failures or s.walk_incomplete
+               or s.rederive_incomplete for s in states)
+
+
 #: `index_trouble`'s answer between a start and its first complete pass.
 NO_PASS_YET = "the indexer has no successful pass yet"
 
