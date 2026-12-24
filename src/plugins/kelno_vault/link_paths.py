@@ -13,8 +13,9 @@ write adds or changes only:
   display text kept; a link with no display text gets the one Obsidian showed
   (`Areas`, or `Areas > Heading`), so it reads the same. An embed gets no
   display text (on an embed it would mean something else);
-- nothing else. A bare name naming several notes, or none, is flagged (the
-  latter may be a note still to create, or one too new for the index), and so
+- nothing else. A bare name naming several notes, none, or one whose path a
+  link can't hold (a folder `C#`), is flagged (the second
+  may be a note still to create, or one too new for the index), and so
   is a full path naming no note, indexed or on disk;
   an embed of a file that is not a note (`![[photo.png]]`) is left alone. The
   link's own path in code formatting right after it (`` [[X/X|X]] (`X/X.md`) ``)
@@ -52,6 +53,8 @@ _WIKILINK_RE = re.compile(
 )
 #: Right after a link: optional spaces and an opening bracket or a colon or dash, then a code span.
 _PATH_AFTER_RE = re.compile(r"[ \t]*(?:[(:—–-][ \t]*)?`(?P<code>[^`\n]+)`")
+#: What a link's target can't hold: Obsidian reads it as a heading, a block, the display text or the link's end.
+_NO_LINK_RE = re.compile(r"[#^|\[\]]")
 #: Rewrites and flags listed per write; past it, a count.
 MAX_LISTED = 30
 
@@ -63,9 +66,11 @@ class LinkReport:
     unresolved: list[tuple[int, str]] = field(default_factory=list)       # a full path to no note, on disk either
     unknown_names: list[tuple[int, str]] = field(default_factory=list)    # a bare name no indexed note has
     path_after: list[tuple[int, str]] = field(default_factory=list)       # (line, code span repeating the link's path)
+    left: list[tuple[int, str, str]] = field(default_factory=list)        # (line, link, why it kept its bare name)
 
     def __bool__(self) -> bool:
-        return bool(self.rewritten or self.ambiguous or self.unresolved or self.unknown_names or self.path_after)
+        return bool(self.rewritten or self.ambiguous or self.unresolved or self.unknown_names or self.path_after
+                    or self.left)
 
 
 class NoteIndex:
@@ -229,6 +234,10 @@ def rewrite(old: str | None, new: str, index: NoteIndex,
                     report.unknown_names.append((i + 1, raw))
                 continue
             path = candidates[0][:-3]
+            if _NO_LINK_RE.search(path):
+                report.left.append((i + 1, raw, f"is `{path}`, whose full path no link can hold, because a `#`, `^`, `|`, "
+                                                "`[` or `]` in it ends or splits the link. The bare name works"))
+                continue
             link = ("!" if embed else "") + "[[" + path + (f"#{anchor}" if anchor is not None else "")
             if alias is not None:
                 link += pipe + alias
@@ -257,6 +266,7 @@ def shifted(report: LinkReport, by: int) -> LinkReport:
         unresolved=[(n + by, a) for n, a in report.unresolved],
         unknown_names=[(n + by, a) for n, a in report.unknown_names],
         path_after=[(n + by, a) for n, a in report.path_after],
+        left=[(n + by, a, why) for n, a, why in report.left],
     )
 
 
@@ -277,7 +287,8 @@ def render(report: LinkReport, *, dry_run: bool = False) -> str:
             "(they show the same text in Obsidian):\n"
             + listed(report.rewritten, lambda r: f"- line {r[0]}: {r[1]} → {r[2]}"))
     flags = ([("ambiguous", r) for r in report.ambiguous] + [("unresolved", r) for r in report.unresolved]
-             + [("unknown_name", r) for r in report.unknown_names] + [("path_after", r) for r in report.path_after])
+             + [("unknown_name", r) for r in report.unknown_names] + [("path_after", r) for r in report.path_after]
+             + [("left", r) for r in report.left])
     if flags:
         def flag(item):
             kind, r = item
@@ -290,6 +301,8 @@ def render(report: LinkReport, *, dry_run: bool = False) -> str:
                 # Only the index is searched for a bare name, and it lags the disk by minutes.
                 return (f"- line {r[0]}: {r[1]} names no indexed note (fine if it is a note still to create, but a "
                         "note made in the last few minutes may not be indexed yet, so write its full path).")
+            if kind == "left":
+                return f"- line {r[0]}: {r[1]} {r[2]}."
             return (f"- line {r[0]}: {r[1]}, in code formatting after a link, repeats the path the link already "
                     "holds, so drop it.")
         parts.append("links_flagged: these were left as written, so check each:\n" + listed(flags, flag))

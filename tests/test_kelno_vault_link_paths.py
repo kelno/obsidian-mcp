@@ -115,6 +115,13 @@ def test_a_full_path_the_index_lacks_is_looked_up_on_disk():
     assert "[[Areas/New/New|New]]" not in out
 
 
+@pytest.mark.parametrize("path", ["Areas/C#/Rust.md", "Areas/Home [old]/Rust.md"])
+def test_a_path_no_link_can_hold_leaves_the_bare_name(path):
+    text, report = lp.rewrite(None, "See [[Rust]]", lp.NoteIndex([path]))
+    assert text == "See [[Rust]]" and not report.rewritten
+    assert f"- line 3: [[Rust]] is `{path[:-3]}`" in lp.render(lp.shifted(report, 2))
+
+
 def test_a_path_in_code_after_a_link_is_flagged():
     _text, report = run("[[Areas/Areas|Areas]] (`Areas/Areas.md`)")
     assert report.path_after == [(1, "`Areas/Areas.md`")]
