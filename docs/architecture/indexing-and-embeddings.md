@@ -18,7 +18,8 @@
   and transport errors with exponential backoff, max 3 attempts — **but never
   a read timeout** (fork, D-122): neither a gateway nor the model server
   behind it is guaranteed to cancel on disconnect. The batch size changes request
-  shape, not vectors, so it is not in the embedding fingerprint.
+  shape, not vectors, so it is not in the embedding fingerprint. Faster
+  servers can be asked first ("Preferred servers" below).
 - `EMBEDDING_PROVIDER=tei` — Hugging Face Text Embeddings Inference, native
   protocol. Uses `TEI_URL` and `TEI_EMBEDDING_MODEL`. `/embed` has no model
   field, so the name is compared with the server's `GET /info` `model_id`
@@ -85,7 +86,7 @@ client that talks to it is built one way. The code is
 
 **The scheme policy** applies to the **active** provider's URL only —
 `OLLAMA_URL` under `EMBEDDING_PROVIDER=ollama`, `OPENAI_BASE_URL` under
-`openai`, `TEI_URL` under `tei`. The inactive one is never dialled, so validating it would refuse a
+`openai`, `TEI_URL` under `tei` — and to each of `OPENAI_PREFERRED_BASE_URLS` (fork). The inactive one is never dialled, so validating it would refuse a
 deployment for a setting it does not use. In order:
 
 0. **The raw string is checked before any parser sees it.** Leading or trailing
@@ -246,13 +247,24 @@ bullet under "Indexing decisions" below.
 
 A search's query embedding (`get_embedding(..., kind="query")`: `semantic_search`, `hybrid_search`, `ledger_search`) and the indexer's document slices go to the same provider. On the reference deployment's small CPU-only Ollama box, `semantic_search` and `hybrid_search` had a p90 of 10–12 s against a floor of 1–2 s: a query that arrived during an embed stage competed with every slice the stage kept sending. Now, while a query embedding is waiting for or running at the provider, the next document slice is not sent.
 
-- **How.** `get_embedding` counts a query from before its request until it ends, however it ends (a query answered from the cache below sends nothing and is not counted) (`_QueryPriority`, a counter and an `asyncio.Event` set when the count is zero). Every provider's `embed_batch` sends its slices through `_embed_in_slices`, which calls `_let_queries_go_first(kind)` before each one; for `kind="document"` it waits until no query is pending. This covers the notes' embed stage and the agent ledger's document embeds (the background queue and the sweep), which all go through `get_embeddings_batch`.
+- **How.** `get_embedding` counts a query from before its request until it ends, however it ends (a query answered from the cache below sends nothing and is not counted) (`_QueryPriority`, a counter and an `asyncio.Event` set when the count is zero). Every provider's `embed_batch` sends its slices through `_embed_in_slices`, which calls `_let_queries_go_first(kind)` before each one; for `kind="document"` it waits until no query is pending, holding the one lock of `_DocumentTurn` from that wait to the slice's answer. This covers the notes' embed stage and the agent ledger's document embeds (the background queue and the sweep), which all go through `get_embeddings_batch`.
 - **Only the next slice waits.** A slice already sent is left alone: there is no way to cancel it at the provider, so a query that arrives during one still waits for it. That residual is the floor this cannot remove; only a smaller batch would, and the batch is not touched (next point).
+- **One document slice at a time** (D-129). The notes' embed stage and the ledger's queue send their slices separately, and two at a slow provider at once would put both ahead of a query. `_DocumentTurn` lets one through at a time, so a query waits behind one slice at most.
 - **The slices are exactly what they were**: the same texts, grouped the same way, in the same order. A provider can return slightly different vectors for one text in a different batch, so the grouping is part of what a stored vector is. The gate changes when a slice is sent, nothing else (`tests/test_embed_query_priority.py`).
-- **Bounded.** A slice waits at most `QUERY_PRIORITY_MAX_WAIT_SECONDS` (20 s, a constant) and is then sent anyway, so overlapping queries cannot hold the indexer for ever: under a steady stream it still sends one slice per bound. The wait is outside each slice's own timeout (Ollama's per-slice `wait_for`, TEI's slice deadline), which still covers the request only.
+- **Bounded.** A slice waits at most `QUERY_PRIORITY_MAX_WAIT_SECONDS` (120 s, a constant: longer than a slice takes on a slow CPU, up to 85 s measured, since a query first waits for the one in flight) and is then sent anyway, so overlapping queries cannot hold the indexer for ever: under a steady stream it still sends one slice per bound. The wait is outside each slice's own timeout (Ollama's per-slice `wait_for`, TEI's slice deadline), which still covers the request only.
 - **No deadlock.** Queries never wait at the gate; only document slices wait for queries. The embed stage holds no pooled connection across a provider call (`embed_note` ends its lookup transaction first), so the wait holds none either.
 - **Per event loop**, like `_SharedClient`: state left by another loop (pytest runs one per test) is dropped, so a count stranded by a dead loop cannot hold the next one's slices.
 - **What it costs the indexer.** The wait is spent inside the stage, so it counts toward `EMBED_TIME_BUDGET_SECONDS_PER_USER` and, in the worst case, adds up to the bound per slice to one note's time (the L4 arithmetic under the per-tenant budget). With searches a few seconds long and minutes apart, it is seconds per stage.
+
+### Preferred servers (fork, D-129)
+
+`OPENAI_PREFERRED_BASE_URLS` lists servers that `OpenAIProvider` asks before `OPENAI_BASE_URL`, in order, for queries and documents alike: a faster machine that isn't always on. Empty by default.
+
+- **A request never finds out whether a server is there.** `_post` takes the first server marked usable, else `OPENAI_BASE_URL`. For one that isn't usable it only starts a check in the background, at most one every `PREFERRED_CHECK_INTERVAL_SECONDS` (30 s). Startup starts one too, so nothing waits for a machine that is off.
+- **The check** (`_check`) has both servers embed `PREFERRED_CHECK_TEXT` and compares the vectors. A cosine under `PREFERRED_CHECK_MIN_COSINE` (0.99) means another model, logged as an error, and the server stays unused. The preferred server is asked first, and `OPENAI_BASE_URL`'s vector is kept, so checks of a machine that is off add nothing to the slow server's work.
+- **A failure hands the request on.** Any error or timeout at a usable server marks it unusable and sends the same request to the next one. Its timeouts are `OPENAI_PREFERRED_CONNECT_TIMEOUT_SECONDS` (1 s) and `OPENAI_PREFERRED_REQUEST_TIMEOUT_SECONDS` (10 s, room for the server to load the model), with one attempt. An input it calls too large also goes on, but leaves it usable, since `OPENAI_BASE_URL` has the last word on that.
+- **What it relies on:** each server serves `OPENAI_EMBEDDING_MODEL` under that exact name. The fingerprint holds the provider and model names, never a URL, so adding or removing a preferred server re-embeds nothing.
+- **What is said about it:** one log line when a server comes into use or stops being used, not one per check, and "in use" or "not in use" on the panel's settings page. The API key is never sent to one, and the plaintext rule above applies to each.
 
 ### The query-embedding cache (fork, 2026-11-19, D-122)
 
