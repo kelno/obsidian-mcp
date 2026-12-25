@@ -179,13 +179,27 @@ def test_an_excluded_copy_is_never_statted_or_read(conflict_vault, monkeypatch):
 
     monkeypatch.setattr(indexer, "read_note_at", spy_read)
     monkeypatch.setattr(indexer, "_stat_follow", spy_stat)
+    # Both have a row with a recorded stat, so an ordinary pass stats whatever
+    # it doesn't exclude first.
+    names = ("A.md", "A (conflict 2026-05-29-19-45-39).md")
+    snapshot = {
+        name: indexer.SnapshotRow(
+            "0" * 64,
+            indexer.CURRENT_EXTRACTION_VERSION,
+            indexer._stat_tuple(os.stat(conflict_vault / name)),
+        )
+        for name in names
+    }
     # Make the copy unreadable: an attempt would surface as a read failure.
-    copy = conflict_vault / "A (conflict 2026-05-29-19-45-39).md"
+    copy = conflict_vault / names[1]
     copy.chmod(0)
     try:
-        result = scan(conflict_vault, exclude=True)
+        result = scan(
+            conflict_vault, exclude=True, snapshot=snapshot, force_read=False
+        )
     finally:
         copy.chmod(0o644)
+    assert result.stats == 1 and "A.md" in opened
     assert not any(is_conflict_copy(n) for n in opened)
     assert result.read_failures == [] and result.unverified == []
 

@@ -68,6 +68,7 @@ def test_a_forced_pass_counts_every_read_as_forced(tmp_path):
     result = _scan(tmp_path, snapshot, force_read=True)
 
     assert result.read_reasons == {"forced": 1}
+    assert result.stats == 0
 
 
 def test_a_stat_too_recent_to_record_is_counted(tmp_path):
@@ -76,3 +77,27 @@ def test_a_stat_too_recent_to_record_is_counted(tmp_path):
     result = _scan(tmp_path, {})
 
     assert result.stat_not_recorded == 1
+
+
+def test_only_the_stats_that_decide_are_taken_and_a_failed_one_means_a_read(tmp_path, monkeypatch):
+    for name in ("same", "broken", "new"):
+        (tmp_path / f"{name}.md").write_text(f"{name}\n", encoding="utf-8")
+    snapshot = {
+        f"{name}.md": indexer.SnapshotRow(_h(f"{name}\n"), V, _settled(tmp_path / f"{name}.md"))
+        for name in ("same", "broken")
+    }
+    real, taken = indexer._stat_follow, []
+
+    def stat(parent_fd, name):
+        taken.append(name)
+        if name == "broken.md":
+            raise OSError(5, "Input/output error")
+        return real(parent_fd, name)
+
+    monkeypatch.setattr(indexer, "_stat_follow", stat)
+    result = _scan(tmp_path, snapshot)
+
+    assert taken == ["broken.md", "same.md"]
+    assert result.stats == 2
+    assert result.read_reasons == {"stat failed": 1, "new": 1}
+    assert result.shortcut == 1
