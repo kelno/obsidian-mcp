@@ -196,6 +196,12 @@ async def test_a_too_large_input_is_the_main_servers_call(servers, caplog):
         await provider.embed_one("long", kind="query")
     assert caplog.text.count("calls an input too large") == 1
 
+    # Said again once it has been out of use and come back.
+    provider._preferred[0].set_usable()
+    servers.main.mock(side_effect=_answer(VECTOR))
+    await provider.embed_one("long", kind="query")
+    assert caplog.text.count("calls an input too large") == 2
+
 
 async def test_a_server_that_stays_off_is_one_log_line(servers, caplog, monkeypatch):
     monkeypatch.setattr(embeddings, "PREFERRED_CHECK_INTERVAL_SECONDS", 0.0)
@@ -306,6 +312,11 @@ async def _slow_failure(request):
     return Response(500)
 
 
+async def _dropped(request):
+    await asyncio.sleep(0.03)
+    raise httpx.ConnectTimeout("dropped")
+
+
 def _wait(server) -> float:
     """Seconds until its next check, to the nearest one."""
     return round(max(0.0, server.next_check - time.monotonic()))
@@ -316,6 +327,8 @@ def _wait(server) -> float:
     [
         # Unreachable, as when it is stopped: it may be back at any moment.
         (httpx.ConnectError("refused"), 0, embeddings.PREFERRED_CHECK_INTERVAL_SECONDS),
+        # The same when the connection is dropped, which takes the whole connect timeout.
+        (_dropped, 0, embeddings.PREFERRED_CHECK_INTERVAL_SECONDS),
         # Slow to fail soon after its check, whatever the failure: each try costs a caller that time.
         (_slow_failure, 0, embeddings.PREFERRED_CHECK_LONG_INTERVAL_SECONDS),
         # Slow to fail after a long use, as when it goes to sleep.
@@ -369,6 +382,14 @@ async def test_a_slow_main_server_is_not_asked_for_its_vector_often(servers, mai
     provider = OpenAIProvider()
     await _checked(provider)
     assert _wait(provider._preferred[0]) == embeddings.PREFERRED_CHECK_LONG_INTERVAL_SECONDS
+
+
+async def test_a_main_server_that_is_still_starting_is_asked_soon_again(servers, monkeypatch):
+    monkeypatch.setattr(OpenAIProvider, "BASE_DELAY", 0.0)
+    servers.main.mock(side_effect=httpx.ConnectError("refused"))
+    provider = OpenAIProvider()
+    await _checked(provider)
+    assert _wait(provider._preferred[0]) == embeddings.PREFERRED_CHECK_INTERVAL_SECONDS
 
 
 async def test_a_server_that_is_off_is_checked_often(servers):

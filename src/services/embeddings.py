@@ -1670,6 +1670,8 @@ PREFERRED_CHECK_LONG_INTERVAL_SECONDS = 300.0
 PREFERRED_STEADY_SECONDS = 600.0
 #: A failure that came sooner than this cost its caller next to nothing.
 PREFERRED_QUICK_FAILURE_SECONDS = 1.0
+#: No connection was made, so the server did no work, and may be back any moment.
+_UNREACHABLE = (httpx.ConnectError, httpx.ConnectTimeout)
 
 
 class _OtherModel(Exception):
@@ -1795,7 +1797,9 @@ class OpenAIProvider:
         now = time.monotonic()
         if not server.usable or server.usable_since > started:
             return  # another request already told of this, or it is back since
-        if now - started > PREFERRED_QUICK_FAILURE_SECONDS:
+        if isinstance(exc, _UNREACHABLE):
+            retry_after = PREFERRED_CHECK_INTERVAL_SECONDS
+        elif now - started > PREFERRED_QUICK_FAILURE_SECONDS:
             steady = now - server.usable_since >= PREFERRED_STEADY_SECONDS
             retry_after = PREFERRED_CHECK_INTERVAL_SECONDS if steady else PREFERRED_CHECK_LONG_INTERVAL_SECONDS
         elif isinstance(exc, httpx.TransportError | TimeoutError):
@@ -1891,7 +1895,8 @@ class OpenAIProvider:
             server.set_unusable(str(exc), retry_after=later, level=logging.ERROR)
         except Exception as exc:  # noqa: BLE001 - logged; the next check retries
             server.set_unusable(
-                f"it can't be compared with OPENAI_BASE_URL, which failed: {_failure(exc)}", retry_after=later
+                f"it can't be compared with OPENAI_BASE_URL, which failed: {_failure(exc)}",
+                retry_after=PREFERRED_CHECK_INTERVAL_SECONDS if isinstance(exc, _UNREACHABLE) else later,
             )
         else:
             server.set_usable()
