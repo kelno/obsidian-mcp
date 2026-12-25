@@ -96,7 +96,7 @@
                 {% for server in provider.preferred or [] %}
                 <div class="kv">
                     <span class="kv-k">Preferred server</span>
-                    <span class="kv-v mono u-font-size-11px u-color-text-2">{{ server.url }} ({{ "in use" if server.usable else "not in use" }})</span>
+                    <span class="kv-v mono u-font-size-11px u-color-text-2">{{ server.url }} ({% if server.usable %}in use{% else %}not in use{% if server.reason %}: {{ server.reason }}{% endif %}{% endif %})</span>
                 </div>
                 {% endfor %}
                 <div class="kv">

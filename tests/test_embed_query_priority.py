@@ -224,7 +224,7 @@ async def test_every_provider_lets_queries_go_first_before_each_slice(
     async def gate(kind):
         calls.append(("gate", kind))
 
-    async def post(self, inputs):
+    async def post(self, inputs, **_):
         calls.append(("slice", list(inputs)))
         return [[0.0] for _ in inputs]
 

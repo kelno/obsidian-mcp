@@ -1648,25 +1648,56 @@ class OllamaProvider:
         )
 
 
-#: The text both servers embed before a preferred one is trusted. In two
+#: The text both servers embed so that a preferred one can be trusted. In two
 #: languages and with some length, so two different models can't agree on it.
 PREFERRED_CHECK_TEXT = (
     "The bread rises slowly in a cold kitchen. "
     "Le jardin a besoin d'eau tous les soirs en été."
 )
 #: The least cosine between the two answers. One model on a graphics card and on
-#: two kinds of processor gave 0.9993 and above; another model gives far less.
+#: two kinds of processor gave 0.9993 and above; a 4-bit version of it gave at
+#: most 0.976 over 9,500 texts, and another model gives far less.
 PREFERRED_CHECK_MIN_COSINE = 0.99
 #: The least time between two checks of a preferred server that isn't usable.
 PREFERRED_CHECK_INTERVAL_SECONDS = 30.0
+#: That time doubles, up to this, for a server that passes its checks and then
+#: soon times out on real requests: each of those costs a caller the timeout.
+PREFERRED_CHECK_MAX_INTERVAL_SECONDS = 900.0
+#: In use for this long, a server's next timeout is a new event, not such a case.
+PREFERRED_STEADY_SECONDS = 600.0
+
+
+class _OtherModel(Exception):
+    """A preferred server gives other vectors than `OPENAI_BASE_URL`."""
+
+
+def _checked_vector(vector: object) -> list[float]:
+    """`vector`, or a `ValueError` when it can't be an embedding here: the
+    wrong width, a value that isn't a finite number, or nothing but zeros."""
+    width = settings.embedding_dimensions
+    if not isinstance(vector, list) or len(vector) != width:
+        raise ValueError(f"a vector isn't a list of {width} numbers")
+    if not all(isinstance(x, (int, float)) and math.isfinite(x) for x in vector):
+        raise ValueError("a vector holds something other than finite numbers")
+    if not any(vector):
+        raise ValueError("a vector is all zeros")
+    return vector
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
-    """The cosine of two vectors, 0.0 when their widths differ or one is null."""
-    if len(a) != len(b):
-        return 0.0
     norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(x * x for x in b))
-    return sum(x * y for x, y in zip(a, b)) / norm if norm else 0.0
+    return sum(x * y for x, y in zip(a, b, strict=True)) / norm
+
+
+def _failure(exc: Exception) -> str:
+    """What went wrong with a server, in words for the log and the panel."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"it answers with HTTP {exc.response.status_code}"
+    if isinstance(exc, httpx.TransportError | TimeoutError):
+        return f"it does not answer ({type(exc).__name__})"
+    if isinstance(exc, _OtherModel):
+        return str(exc)
+    return f"its answer can't be used ({exc or type(exc).__name__})"
 
 
 class _PreferredServer:
@@ -1675,21 +1706,31 @@ class _PreferredServer:
     def __init__(self, url: str) -> None:
         self.url = url
         self.usable = False
-        self.checked_at: float | None = None
+        self.usable_since = 0.0
+        #: Not checked before this time, while it isn't usable.
+        self.next_check = 0.0
+        self.interval = PREFERRED_CHECK_INTERVAL_SECONDS
         self.check: asyncio.Task | None = None
-        #: The last reason logged for not using it, so a server that stays off
-        #: is one line in the log rather than one per check.
+        #: Why it isn't used. Logged when it changes, so a server that stays
+        #: off is one line in the log rather than one per check.
         self.reason: str | None = None
 
     def set_usable(self) -> None:
-        self.usable, self.reason = True, None
+        self.usable, self.usable_since, self.reason = True, time.monotonic(), None
         logger.info("Preferred embedding server %s is in use", self._host())
 
     def set_unusable(self, reason: str, *, level: int = logging.WARNING) -> None:
-        self.usable, self.checked_at = False, time.monotonic()
+        """Out of use until a check, which may come `interval` from now."""
+        self.usable, self.next_check = False, time.monotonic() + self.interval
         if reason != self.reason:
             logger.log(level, "Preferred embedding server %s is not used: %s", self._host(), reason)
         self.reason = reason
+
+    def lengthen_interval(self) -> None:
+        self.interval = min(self.interval * 2, PREFERRED_CHECK_MAX_INTERVAL_SECONDS)
+
+    def reset_interval(self) -> None:
+        self.interval = PREFERRED_CHECK_INTERVAL_SECONDS
 
     def _host(self) -> str:
         return httpx.URL(self.url).host
@@ -1715,32 +1756,70 @@ class OpenAIProvider:
     # background, so a machine that is off costs no caller any time. One that
     # stops answering costs a single request its timeout, and that request
     # then goes to the next server.
+    #
+    # Vectors of another model would make every search wrong without a word, so
+    # every request to a preferred server carries `PREFERRED_CHECK_TEXT` too,
+    # and its answer is used only if that text's vector is `OPENAI_BASE_URL`'s.
+    # A check at intervals would miss a model replaced between two of them.
 
-    async def _post(self, inputs: list[str]) -> list[list[float]]:
+    async def _post(self, inputs: list[str], *, kind: EmbeddingKind) -> list[list[float]]:
         for server in self._preferred:
             if not server.usable:
                 self._check_soon(server)
                 continue
             try:
-                return await self._ask_preferred(server, inputs)
+                check, vectors = await self._ask_preferred(server, inputs)
+                self._compare(check)
+                return vectors
             except refusals.ProviderInputTooLarge:
                 # `OPENAI_BASE_URL` has the last word on what is too large.
-                continue
-            except (httpx.HTTPError, TimeoutError, RuntimeError, ValueError, TypeError, KeyError) as exc:
-                server.set_unusable(f"a request failed ({type(exc).__name__}), and the next server gets it")
+                pass
+            except Exception as exc:  # noqa: BLE001 - logged; the next server gets the request
+                self._request_failed(server, exc)
+            # Queries may have come in while this server was being waited for.
+            await _let_queries_go_first(kind)
         return await self._ask(settings.openai_base_url, inputs)
 
-    async def _ask_preferred(self, server: _PreferredServer, inputs: list[str]) -> list[list[float]]:
+    def _request_failed(self, server: _PreferredServer, exc: Exception) -> None:
+        if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+            if time.monotonic() - server.usable_since < PREFERRED_STEADY_SECONDS:
+                server.lengthen_interval()
+            else:
+                server.reset_interval()
+        server.set_unusable(f"a request failed: {_failure(exc)}")
+        if not isinstance(exc, httpx.TransportError | TimeoutError):
+            # It is there and answered quickly, so this may be about one input
+            # only: check at once rather than leave the next ones to a slow
+            # server.
+            server.next_check = 0.0
+            self._check_soon(server)
+
+    async def _ask_preferred(
+        self, server: _PreferredServer, inputs: list[str]
+    ) -> tuple[list[float], list[list[float]]]:
+        """The vector of `PREFERRED_CHECK_TEXT`, then those of `inputs`."""
         connect = settings.openai_preferred_connect_timeout_seconds
         answer = settings.openai_preferred_request_timeout_seconds
         # httpx bounds each phase; `wait_for` bounds the whole, a trickling
         # answer included.
-        return await asyncio.wait_for(
+        vectors = await asyncio.wait_for(
             self._ask(
-                server.url, inputs, preferred=True, timeout=httpx.Timeout(answer, connect=connect)
+                server.url,
+                [PREFERRED_CHECK_TEXT, *inputs],
+                preferred=True,
+                timeout=httpx.Timeout(answer, connect=connect),
             ),
             timeout=connect + answer,
         )
+        check, *rest = [_checked_vector(v) for v in vectors]
+        return check, rest
+
+    def _compare(self, check: list[float]) -> None:
+        cosine = _cosine(check, self._reference)
+        if not cosine >= PREFERRED_CHECK_MIN_COSINE:
+            raise _OtherModel(
+                f"it gives other vectors than OPENAI_BASE_URL (cosine {cosine:.3f}), so it serves another model"
+            )
 
     def check_preferred(self) -> None:
         """Start checking every preferred server that isn't usable, without
@@ -1750,8 +1829,9 @@ class OpenAIProvider:
                 self._check_soon(server)
 
     def preferred_servers(self) -> list[dict]:
-        """Each preferred server's URL and whether it is in use, for the panel."""
-        return [{"url": s.url, "usable": s.usable} for s in self._preferred]
+        """Each preferred server's URL, whether it is in use, and why not, for
+        the panel."""
+        return [{"url": s.url, "usable": s.usable, "reason": s.reason} for s in self._preferred]
 
     def stop_checks(self) -> None:
         for server in self._preferred:
@@ -1761,34 +1841,46 @@ class OpenAIProvider:
     def _check_soon(self, server: _PreferredServer) -> None:
         if server.check is not None and not server.check.done():
             return
-        if server.checked_at is not None and time.monotonic() - server.checked_at < PREFERRED_CHECK_INTERVAL_SECONDS:
+        if time.monotonic() < server.next_check:
             return
         server.check = asyncio.create_task(self._check(server), name="preferred-embedding-server")
 
     async def _check(self, server: _PreferredServer) -> None:
-        """Use `server` from now on if it gives the vector `OPENAI_BASE_URL`
-        gives, since vectors of another model would make every search wrong
-        without a word. The preferred server is asked first, so while it is off
-        the other one gets no request."""
+        """Use `server` from now on if it answers with `OPENAI_BASE_URL`'s
+        vector. It is asked first, so while it is off the other one gets no
+        request."""
         try:
-            vector = (await self._ask_preferred(server, [PREFERRED_CHECK_TEXT]))[0]
+            check, _ = await self._ask_preferred(server, [])
         except Exception as exc:  # noqa: BLE001 - logged; the next check retries
-            server.set_unusable(f"it does not answer ({type(exc).__name__})", level=logging.INFO)
+            server.reset_interval()
+            off = isinstance(exc, httpx.TransportError | TimeoutError)
+            server.set_unusable(_failure(exc), level=logging.INFO if off else logging.WARNING)
             return
         try:
             if self._reference is None:
-                self._reference = (await self._ask(settings.openai_base_url, [PREFERRED_CHECK_TEXT]))[0]
-            cosine = _cosine(vector, self._reference)
+                self._reference = await self._ask_reference()
         except Exception as exc:  # noqa: BLE001 - logged; the next check retries
-            server.set_unusable(f"it can't be compared with OPENAI_BASE_URL, which failed ({type(exc).__name__})")
+            # A slow server may go on computing a request given up on, so each
+            # further one is asked later than the one before.
+            server.lengthen_interval()
+            server.set_unusable(f"it can't be compared with OPENAI_BASE_URL, which failed: {_failure(exc)}")
             return
-        if cosine < PREFERRED_CHECK_MIN_COSINE:
-            server.set_unusable(
-                f"it gives other vectors than OPENAI_BASE_URL (cosine {cosine:.3f}), so it serves another model",
-                level=logging.ERROR,
-            )
+        try:
+            self._compare(check)
+        except _OtherModel as exc:
+            server.reset_interval()
+            server.set_unusable(str(exc), level=logging.ERROR)
             return
         server.set_usable()
+
+    async def _ask_reference(self) -> list[float]:
+        """`OPENAI_BASE_URL`'s vector of `PREFERRED_CHECK_TEXT`, counted as a
+        query so that no further document slice is sent ahead of it."""
+        _QUERY_PRIORITY.query_started()
+        try:
+            return _checked_vector((await self._ask(settings.openai_base_url, [PREFERRED_CHECK_TEXT]))[0])
+        finally:
+            _QUERY_PRIORITY.query_finished()
 
     async def _ask(
         self,
@@ -1862,8 +1954,8 @@ class OpenAIProvider:
 
     async def embed_one(self, text: str, *, kind: EmbeddingKind) -> list[float]:
         # The embeddings endpoint has no input-type field for these models;
-        # `kind` is accepted and ignored.
-        result = await self._post([text])
+        # `kind` only says who waits for whom.
+        result = await self._post([text], kind=kind)
         return result[0]
 
     async def embed_batch(
@@ -1877,7 +1969,7 @@ class OpenAIProvider:
             texts,
             size=settings.openai_embed_batch_size,
             kind=kind,
-            post=self._post,
+            post=lambda piece: self._post(piece, kind=kind),
             on_slice=on_slice,
         )
 

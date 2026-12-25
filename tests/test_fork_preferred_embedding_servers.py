@@ -40,6 +40,7 @@ def servers(monkeypatch):
     monkeypatch.setattr(settings, "openai_api_key", "sk-main-only")
     monkeypatch.setattr(settings, "openai_base_url", MAIN)
     monkeypatch.setattr(settings, "openai_preferred_base_urls", [FAST])
+    monkeypatch.setattr(settings, "embedding_dimensions", len(VECTOR))
     monkeypatch.setattr(embeddings, "_OPENAI_CLIENT", embeddings._SharedClient())
     with respx.mock(assert_all_called=False) as mock:
         state = type("State", (), {})()
@@ -53,13 +54,14 @@ async def _checked(provider) -> None:
     await provider._preferred[0].check
 
 
-def _checks_and_requests(route) -> list[list[str]]:
+def _requests(route) -> list[list[str]]:
     return [json.loads(call.request.content)["input"] for call in route.calls]
 
 
 def _sent(route) -> list[list[str]]:
-    """The callers' requests, the background check's left out."""
-    return [inputs for inputs in _checks_and_requests(route) if inputs != [PREFERRED_CHECK_TEXT]]
+    """The callers' texts in each request, the check text left out."""
+    texts = [[t for t in inputs if t != PREFERRED_CHECK_TEXT] for inputs in _requests(route)]
+    return [inputs for inputs in texts if inputs]
 
 
 async def test_a_checked_server_gets_every_request_and_no_key(servers):
@@ -91,19 +93,20 @@ async def test_an_unchecked_server_costs_the_caller_nothing(servers):
 
     release.set()
     await provider._preferred[0].check
-    assert provider.preferred_servers() == [{"url": FAST, "usable": True}]
+    assert provider.preferred_servers() == [{"url": FAST, "usable": True, "reason": None}]
 
 
 async def test_while_it_is_off_the_main_server_gets_no_extra_request(servers):
     servers.fast.mock(side_effect=httpx.ConnectTimeout("off"))
     provider = OpenAIProvider()
     await _checked(provider)
-    assert _checks_and_requests(servers.main) == []
+    assert _requests(servers.main) == []
     assert not provider._preferred[0].usable
 
 
 async def test_another_model_is_never_used(servers, caplog):
-    servers.fast.mock(side_effect=_answer([0.0, 1.0]))
+    # As close as a 4-bit version of the same model gets (0.976).
+    servers.fast.mock(side_effect=_answer([0.976, 0.218]))
     provider = OpenAIProvider()
     with caplog.at_level(logging.ERROR):
         await _checked(provider)
@@ -143,9 +146,10 @@ async def test_a_failure_hands_the_same_request_to_the_main_server(servers, fail
     assert _sent(servers.main) == [["question"]]
     assert _sent(servers.fast) == [["question"]], "a preferred server gets one attempt"
 
-    # And it isn't asked again until a check, which waits its interval.
+    # And it isn't used again until a check finds it back.
     await provider.embed_one("second", kind="query")
     assert _sent(servers.fast) == [["question"]]
+    assert not provider._preferred[0].usable
 
 
 async def test_a_server_that_hangs_is_dropped_after_its_own_timeout(servers, monkeypatch):
@@ -163,7 +167,7 @@ async def test_a_server_that_hangs_is_dropped_after_its_own_timeout(servers, mon
     assert time.monotonic() - start < 2
 
 
-async def test_it_is_used_again_after_a_later_check(servers, monkeypatch):
+async def test_it_is_used_again_after_a_later_check(servers):
     provider = OpenAIProvider()
     await _checked(provider)
     servers.fast.mock(side_effect=httpx.ConnectError("off"))
@@ -171,7 +175,7 @@ async def test_it_is_used_again_after_a_later_check(servers, monkeypatch):
     assert not provider._preferred[0].usable
 
     servers.fast.mock(side_effect=_answer(VECTOR))
-    monkeypatch.setattr(embeddings, "PREFERRED_CHECK_INTERVAL_SECONDS", 0.0)
+    provider._preferred[0].next_check = 0.0
     await provider.embed_one("two", kind="query")
     await provider._preferred[0].check
     await provider.embed_one("three", kind="query")
@@ -203,7 +207,7 @@ async def test_a_server_that_stays_off_is_one_log_line(servers, caplog, monkeypa
 
 async def test_the_check_compares_one_text_on_both(servers):
     await _checked(OpenAIProvider())
-    assert _checks_and_requests(servers.fast) == _checks_and_requests(servers.main) == [[PREFERRED_CHECK_TEXT]]
+    assert _requests(servers.fast) == _requests(servers.main) == [[PREFERRED_CHECK_TEXT]]
 
 
 def _make(**kw):
@@ -242,3 +246,212 @@ async def test_two_senders_send_one_document_slice_at_a_time(servers):
     provider = OpenAIProvider()
     await asyncio.gather(*(provider.embed_batch([f"{i}"], kind="document") for i in range(4)))
     assert most == 1
+
+
+async def test_a_model_replaced_while_in_use_is_caught_by_the_next_request(servers, caplog):
+    """Nothing failed in between, so only the request itself can tell."""
+    provider = OpenAIProvider()
+    await _checked(provider)
+    servers.fast.mock(side_effect=_answer([0.0, 1.0]))
+    assert await provider.embed_batch(["piece"], kind="document") == [VECTOR]
+    await provider._preferred[0].check
+    assert "another model" in caplog.text
+    assert not provider._preferred[0].usable
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["[]", "null", "[1.0]", "[0.0, 0.0]", "[null, null]", "[NaN, 1.0]", "[1e999, 0.0]", '["a", "b"]'],
+)
+@pytest.mark.parametrize("which", ["the check's vector", "the caller's vector"])
+async def test_an_unusable_vector_is_never_returned(servers, bad, which):
+    provider = OpenAIProvider()
+    await _checked(provider)
+    first, second = (bad, "[1.0, 0.0]") if which == "the check's vector" else ("[1.0, 0.0]", bad)
+    text = f'{{"data": [{{"index": 0, "embedding": {first}}}, {{"index": 1, "embedding": {second}}}]}}'
+    servers.fast.mock(return_value=Response(200, text=text))
+    assert await provider.embed_one("question", kind="query") == VECTOR
+    assert _sent(servers.main) == [["question"]]
+
+
+async def test_a_bad_vector_fails_the_check(servers):
+    servers.fast.mock(return_value=Response(200, text='{"data": [{"index": 0, "embedding": [NaN, NaN]}]}'))
+    provider = OpenAIProvider()
+    await _checked(provider)
+    assert not provider._preferred[0].usable
+
+
+async def test_one_input_it_cannot_take_costs_the_next_ones_nothing(servers):
+    """It answered, so it is checked at once and is back for the next request."""
+
+    def handler(request):
+        if "poison" in json.loads(request.read())["input"]:
+            return Response(500)
+        return _answer(VECTOR)(request)
+
+    provider = OpenAIProvider()
+    await _checked(provider)
+    servers.fast.mock(side_effect=handler)
+    await provider.embed_batch(["poison"], kind="document")
+    await provider._preferred[0].check
+    await provider.embed_batch(["fine"], kind="document")
+    assert _sent(servers.main) == [["poison"]]
+    assert _sent(servers.fast) == [["poison"], ["fine"]]
+
+
+async def test_a_server_too_slow_for_real_requests_is_tried_less_and_less(servers):
+    provider = OpenAIProvider()
+    server = provider._preferred[0]
+    waits = []
+    for _ in range(8):
+        servers.fast.mock(side_effect=_answer(VECTOR))
+        server.next_check = 0.0
+        await _checked(provider)
+        servers.fast.mock(side_effect=httpx.ReadTimeout("busy"))
+        await provider.embed_batch(["piece"], kind="document")
+        waits.append(server.interval)
+    assert waits[:3] == [60, 120, 240] and waits[-1] == embeddings.PREFERRED_CHECK_MAX_INTERVAL_SECONDS
+
+    # One that had been in use for long is checked soon again.
+    servers.fast.mock(side_effect=_answer(VECTOR))
+    server.next_check = 0.0
+    await _checked(provider)
+    server.usable_since -= embeddings.PREFERRED_STEADY_SECONDS
+    servers.fast.mock(side_effect=httpx.ReadTimeout("asleep"))
+    await provider.embed_batch(["piece"], kind="document")
+    assert server.interval == embeddings.PREFERRED_CHECK_INTERVAL_SECONDS
+
+
+async def test_queries_go_first_again_when_a_slice_falls_back(servers):
+    """A slice whose preferred server vanished doesn't overtake a query that
+    came in while it waited for the answer."""
+    provider = OpenAIProvider()
+    await _checked(provider)
+    asked = asyncio.Event()
+
+    async def vanish(request):
+        asked.set()
+        await asyncio.sleep(0.05)
+        raise httpx.ReadTimeout("gone")
+
+    servers.fast.mock(side_effect=vanish)
+    piece = asyncio.create_task(provider.embed_batch(["piece"], kind="document"))
+    await asked.wait()
+    embeddings._QUERY_PRIORITY.query_started()
+    await asyncio.sleep(0.15)
+    assert _sent(servers.main) == []
+    embeddings._QUERY_PRIORITY.query_finished()
+    assert await piece == [VECTOR]
+
+
+async def test_a_bad_reference_is_not_kept(servers):
+    servers.main.mock(side_effect=_answer([0.0, 0.0]))
+    provider = OpenAIProvider()
+    await _checked(provider)
+    assert "OPENAI_BASE_URL, which failed" in provider._preferred[0].reason
+    servers.main.mock(side_effect=_answer(VECTOR))
+    provider._preferred[0].next_check = 0.0
+    await _checked(provider)
+    assert provider._preferred[0].usable
+
+
+async def test_the_reference_goes_ahead_of_document_slices(servers):
+    pending = []
+
+    def handler(request):
+        pending.append(embeddings._QUERY_PRIORITY.pending)
+        return _answer(VECTOR)(request)
+
+    servers.main.mock(side_effect=handler)
+    await _checked(OpenAIProvider())
+    assert pending == [1] and embeddings._QUERY_PRIORITY.pending == 0
+
+
+async def test_a_missing_model_is_said_plainly(servers, caplog):
+    servers.fast.mock(return_value=Response(404))
+    provider = OpenAIProvider()
+    with caplog.at_level(logging.WARNING, logger=embeddings.logger.name):
+        await _checked(provider)
+    assert "HTTP 404" in caplog.text
+    assert provider.preferred_servers()[0]["reason"] == "it answers with HTTP 404"
+
+
+def test_a_slice_waits_for_queries_longer_than_a_slice_takes():
+    """85 s is the longest one measured on the slow server (D-129)."""
+    assert embeddings.QUERY_PRIORITY_MAX_WAIT_SECONDS > 85
+
+
+async def test_the_start_checks_and_the_shutdown_stops(servers):
+    from src import main
+
+    async def hang(request):
+        await asyncio.sleep(30)
+
+    servers.fast.mock(side_effect=hang)
+    embeddings.get_provider.cache_clear()
+    try:
+        await main._warm_embedding_model()
+        check = embeddings.get_provider()._preferred[0].check
+        assert check is not None and not check.done()
+        await embeddings.close_provider_client()
+        await asyncio.wait([check], timeout=1)
+        assert check.cancelled()
+    finally:
+        embeddings.get_provider.cache_clear()
+
+
+def test_the_transport_report_names_each_preferred_server(monkeypatch, caplog):
+    import src.config
+    from src.services import security_events, transport_security
+
+    monkeypatch.setattr(
+        src.config,
+        "settings",
+        _make(
+            embedding_provider="openai",
+            openai_api_key="k",
+            openai_base_url=MAIN,
+            openai_preferred_base_urls=["http://fast.example.test:11434/v1"],
+            embedding_allow_plaintext=True,
+        ),
+    )
+    events = []
+    monkeypatch.setattr(security_events, "emit", lambda name, **kw: events.append((name, kw["reason"])))
+    with caplog.at_level(logging.INFO):
+        transport_security.log_embedding_transport()
+    assert "preferred server scheme=http host=fast.example.test port=11434" in caplog.text
+    assert events == [("internal_transport_plaintext", "embedding")]
+
+
+def test_the_settings_page_says_which_servers_are_in_use_and_why_not(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from src import main
+    from src.control_panel import routes as panel_routes
+    from src.database import get_session
+    from tests.test_issue_309_panel_confirm_empty import _Session, _user
+
+    monkeypatch.setattr(settings, "embedding_provider", "openai")
+    monkeypatch.setattr(settings, "openai_api_key", "sk-main-only")
+    monkeypatch.setattr(settings, "openai_preferred_base_urls", [FAST, f"{FAST}/second"])
+    monkeypatch.setattr(settings, "multi_user_mode", False)
+    admin = _user(1, admin=True)
+
+    async def _get_session():
+        yield _Session([admin], counts={None: 5, 1: 5}, strict=False)
+
+    async def _panel_user():
+        return admin
+
+    monkeypatch.setitem(main.app.dependency_overrides, get_session, _get_session)
+    monkeypatch.setitem(main.app.dependency_overrides, panel_routes.require_user_panel, _panel_user)
+    embeddings.get_provider.cache_clear()
+    try:
+        first, second = embeddings.get_provider()._preferred
+        first.set_usable()
+        second.set_unusable("it answers with HTTP 404")
+        page = TestClient(main.app, base_url="https://localhost").get("/admin/settings").text
+    finally:
+        embeddings.get_provider.cache_clear()
+    assert f"{FAST} (in use)" in page
+    assert f"{FAST}/second (not in use: it answers with HTTP 404)" in page

@@ -2492,6 +2492,9 @@ reason.
 | `OLLAMA_KEEP_ALIVE` | `-1` | How long Ollama keeps the model resident. `-1` pins it; a Go duration (`30m`) frees VRAM when idle. Ollama only. |
 | `OPENAI_API_KEY` | — | Required when provider is OpenAI |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Override for Azure, proxies, or any OpenAI-compatible embeddings server (including TEI's `/v1`). Same transport rule as `OLLAMA_URL` when this provider is active. |
+| `OPENAI_PREFERRED_BASE_URLS` | — | JSON list of servers asked before `OPENAI_BASE_URL`, in order, such as a faster machine that isn't always on. Each must serve `OPENAI_EMBEDDING_MODEL` under that exact name, and is used only while it gives the same vectors as `OPENAI_BASE_URL`. They receive the notes' text but not the API key. Same transport rule. Leave it unset for none: an empty value is refused. |
+| `OPENAI_PREFERRED_CONNECT_TIMEOUT_SECONDS` | `1` | How long to wait for a connection to a preferred server. |
+| `OPENAI_PREFERRED_REQUEST_TIMEOUT_SECONDS` | `10` | How long to wait for its answer, with room for it to load the model. After either timeout the next server gets the request. |
 | `TEI_URL` | `http://tei:80` | TEI endpoint, used when the provider is `tei`. Same transport rule as `OLLAMA_URL`. |
 | `TEI_EMBEDDING_MODEL` | `BAAI/bge-m3` | Must equal the `model_id` the TEI server reports at `GET /info`, exactly (a different value refuses startup). Recorded in the fingerprint; a change needs `make reset-embeddings`. No startup check detects replaced weights behind the same name. |
 | `TEI_API_KEY` | — | **Secret.** Bearer token for a TEI started with `--api-key`; sent only to `TEI_URL` (`/embed`, `/info`, the panel's `/health`). Empty means no header. Never logged or shown; a 401/403 logs a line naming the setting. Not in the fingerprint (no reset). |
