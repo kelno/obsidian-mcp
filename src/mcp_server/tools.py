@@ -2680,7 +2680,8 @@ async def read_note_impl(
     # Error precedence, in this order and no other: path resolution first, then
     # parameter validation, then section resolution. Exactly one error comes
     # back, and no content-bearing field rides with it.
-    note = _read_note_file(path, uid, metadata_budget)
+    # The disk read and the parsing off the event loop, as in `read_notes`.
+    note = await asyncio.to_thread(_read_note_file, path, uid, metadata_budget)
     if isinstance(note, ReadNoteResult):
         return note
 
@@ -2694,7 +2695,8 @@ async def read_note_impl(
         return _read_note_error(
             path, _body_refusal(f"read_note: offset must be >= 0 (got {offset}).", "invalid_argument"), metadata_budget
         )
-    return _note_result(note, path, section, offset, cap, metadata_budget, with_outline=True)
+    return await asyncio.to_thread(
+        _note_result, note, path, section, offset, cap, metadata_budget, with_outline=True)
 
 
 def _read_note_error(path: str, message: BodyOutcome, metadata_budget: int) -> ReadNoteResult:
@@ -9046,8 +9048,8 @@ async def list_files_impl(
     uid = current_user_id.get()
     limit = max(1, min(limit, 1000))
     try:
-        entries, truncated = list_dir(
-            folder, pattern=pattern, recursive=recursive, limit=limit, user_id=uid
+        entries, truncated = await asyncio.to_thread(
+            list_dir, folder, pattern=pattern, recursive=recursive, limit=limit, user_id=uid
         )
     except FileNotFoundError as e:
         return _body_refusal(str(e), "not_found")

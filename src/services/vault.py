@@ -3309,8 +3309,8 @@ def list_dir(
     `ValueError` — which the tool already maps to an in-band refusal — BEFORE
     the folder is validated and before `fnmatch` compiles anything. The order
     is deliberate: `fnmatch.translate` + `re.compile` is linear at ~10 µs/char
-    and runs on the single event loop, so the compile itself is the stall
-    (issue #204), and a caller who passes a 500 KB pattern to a folder that
+    and holds the interpreter lock throughout, so it stalls every other call
+    even from a thread (issue #204), and a caller who passes a 500 KB pattern to a folder that
     does not exist must still be told about the pattern rather than sent off
     to fix the folder and try the same stall again.
     """
