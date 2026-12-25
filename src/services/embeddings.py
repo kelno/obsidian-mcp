@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import enum
 import hashlib
 import json
@@ -1147,8 +1148,9 @@ async def _embed_in_slices(
         piece = texts[start : start + size]
         # Outside the slice's own timeout: waiting for queries is not request
         # time.
-        await _let_queries_go_first(kind)
-        vectors = await post(piece)
+        async with _DOCUMENT_TURN.lock() if kind == "document" else contextlib.nullcontext():
+            await _let_queries_go_first(kind)
+            vectors = await post(piece)
         if len(vectors) != len(piece):
             raise RuntimeError(
                 f"The provider returned {len(vectors)} vectors for a slice of "
@@ -1457,6 +1459,10 @@ async def close_provider_client() -> None:
     """Close every provider's shared client. Idempotent; the lifespan calls it
     at shutdown, after the indexer task has stopped and before the engine is
     disposed."""
+    if get_provider.cache_info().currsize:
+        provider = get_provider()
+        if isinstance(provider, OpenAIProvider):
+            provider.stop_checks()
     await _OLLAMA_CLIENT.aclose()
     await _OPENAI_CLIENT.aclose()
     await _TEI_CLIENT.aclose()
@@ -1469,7 +1475,7 @@ async def _post_with_retries(
     label: str,
     headers: dict[str, str] | None,
     payload: dict,
-    timeout: float,
+    timeout: float | httpx.Timeout,
     max_attempts: int,
     base_delay: float,
     parse: Callable[[httpx.Response], list[list[float]]],
@@ -1642,6 +1648,53 @@ class OllamaProvider:
         )
 
 
+#: The text both servers embed before a preferred one is trusted. In two
+#: languages and with some length, so two different models can't agree on it.
+PREFERRED_CHECK_TEXT = (
+    "The bread rises slowly in a cold kitchen. "
+    "Le jardin a besoin d'eau tous les soirs en été."
+)
+#: The least cosine between the two answers. One model on a graphics card and on
+#: two kinds of processor gave 0.9993 and above; another model gives far less.
+PREFERRED_CHECK_MIN_COSINE = 0.99
+#: The least time between two checks of a preferred server that isn't usable.
+PREFERRED_CHECK_INTERVAL_SECONDS = 30.0
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    """The cosine of two vectors, 0.0 when their widths differ or one is null."""
+    if len(a) != len(b):
+        return 0.0
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(x * x for x in b))
+    return sum(x * y for x, y in zip(a, b)) / norm if norm else 0.0
+
+
+class _PreferredServer:
+    """One of `OPENAI_PREFERRED_BASE_URLS`, and whether it can be used now."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.usable = False
+        self.checked_at: float | None = None
+        self.check: asyncio.Task | None = None
+        #: The last reason logged for not using it, so a server that stays off
+        #: is one line in the log rather than one per check.
+        self.reason: str | None = None
+
+    def set_usable(self) -> None:
+        self.usable, self.reason = True, None
+        logger.info("Preferred embedding server %s is in use", self._host())
+
+    def set_unusable(self, reason: str, *, level: int = logging.WARNING) -> None:
+        self.usable, self.checked_at = False, time.monotonic()
+        if reason != self.reason:
+            logger.log(level, "Preferred embedding server %s is not used: %s", self._host(), reason)
+        self.reason = reason
+
+    def _host(self) -> str:
+        return httpx.URL(self.url).host
+
+
 class OpenAIProvider:
     """OpenAI / OpenAI-compatible provider. Uses native batch endpoint
     (`OPENAI_EMBED_BATCH_SIZE` inputs per request, at most 96) and retries
@@ -1651,12 +1704,106 @@ class OpenAIProvider:
     MAX_ATTEMPTS = 3
     BASE_DELAY = 1.0
 
+    def __init__(self) -> None:
+        self._preferred = [_PreferredServer(url) for url in settings.openai_preferred_base_urls]
+        self._reference: list[float] | None = None
+
+    # ── Preferred servers (fork, D-129) ─────────────────────────────────────
+    #
+    # A request goes to the first preferred server known to be usable, else to
+    # `OPENAI_BASE_URL`. Whether one is usable is only ever found out in the
+    # background, so a machine that is off costs no caller any time. One that
+    # stops answering costs a single request its timeout, and that request
+    # then goes to the next server.
+
     async def _post(self, inputs: list[str]) -> list[list[float]]:
-        url = f"{settings.openai_base_url.rstrip('/')}/embeddings"
-        headers = {
-            "Authorization": f"Bearer {settings.openai_api_key}",
-            "Content-Type": "application/json",
-        }
+        for server in self._preferred:
+            if not server.usable:
+                self._check_soon(server)
+                continue
+            try:
+                return await self._ask_preferred(server, inputs)
+            except refusals.ProviderInputTooLarge:
+                # `OPENAI_BASE_URL` has the last word on what is too large.
+                continue
+            except (httpx.HTTPError, TimeoutError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+                server.set_unusable(f"a request failed ({type(exc).__name__}), and the next server gets it")
+        return await self._ask(settings.openai_base_url, inputs)
+
+    async def _ask_preferred(self, server: _PreferredServer, inputs: list[str]) -> list[list[float]]:
+        connect = settings.openai_preferred_connect_timeout_seconds
+        answer = settings.openai_preferred_request_timeout_seconds
+        # httpx bounds each phase; `wait_for` bounds the whole, a trickling
+        # answer included.
+        return await asyncio.wait_for(
+            self._ask(
+                server.url, inputs, preferred=True, timeout=httpx.Timeout(answer, connect=connect)
+            ),
+            timeout=connect + answer,
+        )
+
+    def check_preferred(self) -> None:
+        """Start checking every preferred server that isn't usable, without
+        waiting, so the first search after a start finds one in use."""
+        for server in self._preferred:
+            if not server.usable:
+                self._check_soon(server)
+
+    def preferred_servers(self) -> list[dict]:
+        """Each preferred server's URL and whether it is in use, for the panel."""
+        return [{"url": s.url, "usable": s.usable} for s in self._preferred]
+
+    def stop_checks(self) -> None:
+        for server in self._preferred:
+            if server.check is not None:
+                server.check.cancel()
+
+    def _check_soon(self, server: _PreferredServer) -> None:
+        if server.check is not None and not server.check.done():
+            return
+        if server.checked_at is not None and time.monotonic() - server.checked_at < PREFERRED_CHECK_INTERVAL_SECONDS:
+            return
+        server.check = asyncio.create_task(self._check(server), name="preferred-embedding-server")
+
+    async def _check(self, server: _PreferredServer) -> None:
+        """Use `server` from now on if it gives the vector `OPENAI_BASE_URL`
+        gives, since vectors of another model would make every search wrong
+        without a word. The preferred server is asked first, so while it is off
+        the other one gets no request."""
+        try:
+            vector = (await self._ask_preferred(server, [PREFERRED_CHECK_TEXT]))[0]
+        except Exception as exc:  # noqa: BLE001 - logged; the next check retries
+            server.set_unusable(f"it does not answer ({type(exc).__name__})", level=logging.INFO)
+            return
+        try:
+            if self._reference is None:
+                self._reference = (await self._ask(settings.openai_base_url, [PREFERRED_CHECK_TEXT]))[0]
+            cosine = _cosine(vector, self._reference)
+        except Exception as exc:  # noqa: BLE001 - logged; the next check retries
+            server.set_unusable(f"it can't be compared with OPENAI_BASE_URL, which failed ({type(exc).__name__})")
+            return
+        if cosine < PREFERRED_CHECK_MIN_COSINE:
+            server.set_unusable(
+                f"it gives other vectors than OPENAI_BASE_URL (cosine {cosine:.3f}), so it serves another model",
+                level=logging.ERROR,
+            )
+            return
+        server.set_usable()
+
+    async def _ask(
+        self,
+        base_url: str,
+        inputs: list[str],
+        *,
+        preferred: bool = False,
+        timeout: float | httpx.Timeout | None = None,
+    ) -> list[list[float]]:
+        """One request's vectors from the server at `base_url`. A preferred
+        server gets no API key and a single attempt."""
+        url = f"{base_url.rstrip('/')}/embeddings"
+        headers = {"Content-Type": "application/json"}
+        if not preferred:
+            headers["Authorization"] = f"Bearer {settings.openai_api_key}"
         payload = {
             "model": settings.openai_embedding_model,
             "input": inputs,
@@ -1697,8 +1844,8 @@ class OpenAIProvider:
             label="OpenAI",
             headers=headers,
             payload=payload,
-            timeout=settings.openai_request_timeout_seconds,
-            max_attempts=self.MAX_ATTEMPTS,
+            timeout=timeout or settings.openai_request_timeout_seconds,
+            max_attempts=1 if preferred else self.MAX_ATTEMPTS,
             base_delay=self.BASE_DELAY,
             parse=parse,
             input_limit=input_limit,
@@ -2099,9 +2246,10 @@ class TeiProvider:
 #   waits for queries, never the other way round.
 
 #: The longest one document slice waits for pending query embeddings before
-#: it is sent anyway. Longer than a query normally takes on a slow CPU
-#: embedder, waiting behind a slice already in flight included.
-QUERY_PRIORITY_MAX_WAIT_SECONDS = 20.0
+#: it is sent anyway. Longer than a slice takes on a slow CPU embedder (up to
+#: 85 s measured), since a query first waits behind the one already in flight;
+#: a shorter bound sends the next slice ahead of the next query.
+QUERY_PRIORITY_MAX_WAIT_SECONDS = 120.0
 
 
 class _QueryPriority:
@@ -2167,6 +2315,27 @@ class _QueryPriority:
 
 
 _QUERY_PRIORITY = _QueryPriority()
+
+
+class _DocumentTurn:
+    """The lock that lets one document slice at a time reach the provider.
+
+    The notes' embed stage and the ledger's queue each send their own slices;
+    two at a slow provider at once made a query wait behind both. Keyed to the
+    running event loop, like `_QueryPriority`."""
+
+    def __init__(self) -> None:
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._lock: asyncio.Lock | None = None
+
+    def lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._lock is None or self._loop is not loop:
+            self._loop, self._lock = loop, asyncio.Lock()
+        return self._lock
+
+
+_DOCUMENT_TURN = _DocumentTurn()
 
 
 async def _let_queries_go_first(kind: EmbeddingKind) -> None:

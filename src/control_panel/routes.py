@@ -2953,6 +2953,10 @@ async def settings_page(
         provider_card["model"] = settings.openai_embedding_model
         provider_card["base_url"] = settings.openai_base_url
         provider_card["masked_key"] = _mask_openai_key(settings.openai_api_key)
+        if settings.openai_preferred_base_urls:
+            from src.services.embeddings import get_provider
+
+            provider_card["preferred"] = get_provider().preferred_servers()
     elif provider == "tei":
         provider_card["model"] = settings.tei_embedding_model
         provider_card["tei_url"] = settings.tei_url

@@ -784,6 +784,16 @@ class Settings(BaseSettings):
     # Per-request bound on one `/embeddings` call, in seconds. A read timeout
     # is not retried (the server may still be computing the request).
     openai_request_timeout_seconds: float = Field(60.0, gt=0, le=3600)
+    # Servers asked before `OPENAI_BASE_URL`, in order, such as a faster
+    # machine that isn't always on (fork, D-129). Each must serve the same
+    # model under the same name, which is checked before one is used. They get
+    # no API key. One that is off, slow or wrong is passed over until a check
+    # in the background finds it usable again.
+    openai_preferred_base_urls: list[str] = []
+    # Reaching a preferred server, then its whole answer, in seconds. The
+    # second leaves room for it to load the model first.
+    openai_preferred_connect_timeout_seconds: float = Field(1.0, gt=0, le=60)
+    openai_preferred_request_timeout_seconds: float = Field(10.0, gt=0, le=3600)
     # Hugging Face Text Embeddings Inference (TEI) native API. TEI serves
     # `POST /embed` with `{"inputs": [...], "truncate": true}` and answers a
     # bare array of vectors. It takes no model field; the served model is
@@ -2447,6 +2457,17 @@ class Settings(BaseSettings):
                 f"EMBEDDING_CA_FILE is set but {setting} uses plaintext http, "
                 "where a trust anchor verifies nothing. Use an https endpoint "
                 "or unset EMBEDDING_CA_FILE."
+            )
+        if self.openai_preferred_base_urls and self.embedding_provider != "openai":
+            raise ValueError(
+                "OPENAI_PREFERRED_BASE_URLS needs EMBEDDING_PROVIDER=openai; "
+                f"it is {self.embedding_provider}"
+            )
+        for preferred in self.openai_preferred_base_urls:
+            check_embedding_url_policy(
+                preferred,
+                setting="OPENAI_PREFERRED_BASE_URLS",
+                allow_plaintext=self.embedding_allow_plaintext,
             )
         return self
 

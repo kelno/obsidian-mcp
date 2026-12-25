@@ -93,6 +93,12 @@
                     <span class="kv-k">Base URL</span>
                     <span class="kv-v mono u-font-size-11px u-color-text-2">{{ provider.base_url }}</span>
                 </div>
+                {% for server in provider.preferred or [] %}
+                <div class="kv">
+                    <span class="kv-k">Preferred server</span>
+                    <span class="kv-v mono u-font-size-11px u-color-text-2">{{ server.url }} ({{ "in use" if server.usable else "not in use" }})</span>
+                </div>
+                {% endfor %}
                 <div class="kv">
                     <span class="kv-k">API key</span>
                     <span class="kv-v mono u-font-size-12px">{{ provider.masked_key }}</span>

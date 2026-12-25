@@ -542,8 +542,15 @@ async def _warm_embedding_model() -> None:
     """Pre-load the embedding model so the first semantic_search after startup
     isn't a cold reload. Combined with OLLAMA_KEEP_ALIVE the model then stays
     resident. Best-effort: any failure is logged, never fatal. Ollama only —
-    the OpenAI provider has no local warm state.
+    the OpenAI provider has no local warm state, only its preferred servers
+    to check (fork, D-129).
     """
+    if settings.openai_preferred_base_urls:
+        from src.services.embeddings import OpenAIProvider, get_provider
+
+        provider = get_provider()
+        if isinstance(provider, OpenAIProvider):
+            provider.check_preferred()
     if settings.embedding_provider != "ollama":
         return
     try:

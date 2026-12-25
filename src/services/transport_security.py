@@ -731,6 +731,17 @@ def log_embedding_transport() -> None:
         security_events.emit(
             "internal_transport_plaintext", reason="embedding", outcome="override"
         )
+    # The preferred servers (fork, D-129): notes' text goes to them too.
+    for preferred in settings.openai_preferred_base_urls:
+        extra = classify_embedding_url(preferred, "OPENAI_PREFERRED_BASE_URLS")
+        logger.info(
+            "Embedding transport: preferred server scheme=%s host=%s port=%s",
+            extra.scheme, extra.host, extra.port,
+        )
+        if extra.scheme == "http" and not extra.is_loopback:
+            security_events.emit(
+                "internal_transport_plaintext", reason="embedding", outcome="override"
+            )
     if provider == "tei" and plaintext_remote and settings.tei_api_key is not None:
         # #426 D4: admitted, because EMBEDDING_ALLOW_PLAINTEXT already sends
         # every note in clear over this hop. Said once, never the value.
