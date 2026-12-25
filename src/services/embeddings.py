@@ -1658,17 +1658,22 @@ PREFERRED_CHECK_TEXT = (
 #: two kinds of processor gave 0.9993 and above; a 4-bit version of it gave at
 #: most 0.976 over 9,500 texts, and another model gives far less.
 PREFERRED_CHECK_MIN_COSINE = 0.99
-#: The least time between two checks of a preferred server that isn't usable.
+#: How long a preferred server that isn't usable is left alone before its next
+#: check.
 PREFERRED_CHECK_INTERVAL_SECONDS = 30.0
-#: That time doubles, up to this, for a server that passes its checks and then
-#: soon times out on real requests: each of those costs a caller the timeout.
-PREFERRED_CHECK_MAX_INTERVAL_SECONDS = 900.0
-#: In use for this long, a server's next timeout is a new event, not such a case.
+#: The same, when trying again soon would cost something: a caller's wait, for a
+#: server that passes its check and then soon fails slowly on real requests, or
+#: work for a slow `OPENAI_BASE_URL`, which has to be asked for its vector.
+PREFERRED_CHECK_LONG_INTERVAL_SECONDS = 300.0
+#: In use for this long, a server's next slow failure is a new event, not that
+#: case.
 PREFERRED_STEADY_SECONDS = 600.0
+#: A failure that came sooner than this cost its caller next to nothing.
+PREFERRED_QUICK_FAILURE_SECONDS = 1.0
 
 
 class _OtherModel(Exception):
-    """A preferred server gives other vectors than `OPENAI_BASE_URL`."""
+    """A preferred server and `OPENAI_BASE_URL` give different vectors."""
 
 
 def _checked_vector(vector: object) -> list[float]:
@@ -1709,7 +1714,8 @@ class _PreferredServer:
         self.usable_since = 0.0
         #: Not checked before this time, while it isn't usable.
         self.next_check = 0.0
-        self.interval = PREFERRED_CHECK_INTERVAL_SECONDS
+        #: Said once each time it comes into use.
+        self.said_too_large = False
         self.check: asyncio.Task | None = None
         #: Why it isn't used. Logged when it changes, so a server that stays
         #: off is one line in the log rather than one per check.
@@ -1717,20 +1723,24 @@ class _PreferredServer:
 
     def set_usable(self) -> None:
         self.usable, self.usable_since, self.reason = True, time.monotonic(), None
+        self.said_too_large = False
         logger.info("Preferred embedding server %s is in use", self._host())
 
-    def set_unusable(self, reason: str, *, level: int = logging.WARNING) -> None:
-        """Out of use until a check, which may come `interval` from now."""
-        self.usable, self.next_check = False, time.monotonic() + self.interval
+    def set_unusable(self, reason: str, *, retry_after: float, level: int = logging.WARNING) -> None:
+        """Out of use until a check, at least `retry_after` seconds from now."""
+        self.usable, self.next_check = False, time.monotonic() + retry_after
         if reason != self.reason:
             logger.log(level, "Preferred embedding server %s is not used: %s", self._host(), reason)
         self.reason = reason
 
-    def lengthen_interval(self) -> None:
-        self.interval = min(self.interval * 2, PREFERRED_CHECK_MAX_INTERVAL_SECONDS)
-
-    def reset_interval(self) -> None:
-        self.interval = PREFERRED_CHECK_INTERVAL_SECONDS
+    def refused_as_too_large(self) -> None:
+        if not self.said_too_large:
+            logger.warning(
+                "Preferred embedding server %s calls an input too large, so OPENAI_BASE_URL gets it. "
+                "Its context or batch limit may be smaller",
+                self._host(),
+            )
+        self.said_too_large = True
 
     def _host(self) -> str:
         return httpx.URL(self.url).host
@@ -1754,8 +1764,8 @@ class OpenAIProvider:
     # A request goes to the first preferred server known to be usable, else to
     # `OPENAI_BASE_URL`. Whether one is usable is only ever found out in the
     # background, so a machine that is off costs no caller any time. One that
-    # stops answering costs a single request its timeout, and that request
-    # then goes to the next server.
+    # stops answering costs each request it had its timeout, and those then go
+    # to the next server.
     #
     # Vectors of another model would make every search wrong without a word, so
     # every request to a preferred server carries `PREFERRED_CHECK_TEXT` too,
@@ -1767,32 +1777,35 @@ class OpenAIProvider:
             if not server.usable:
                 self._check_soon(server)
                 continue
+            started = time.monotonic()
             try:
                 check, vectors = await self._ask_preferred(server, inputs)
                 self._compare(check)
                 return vectors
             except refusals.ProviderInputTooLarge:
                 # `OPENAI_BASE_URL` has the last word on what is too large.
-                pass
+                server.refused_as_too_large()
             except Exception as exc:  # noqa: BLE001 - logged; the next server gets the request
-                self._request_failed(server, exc)
+                self._request_failed(server, exc, started)
             # Queries may have come in while this server was being waited for.
             await _let_queries_go_first(kind)
         return await self._ask(settings.openai_base_url, inputs)
 
-    def _request_failed(self, server: _PreferredServer, exc: Exception) -> None:
-        if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
-            if time.monotonic() - server.usable_since < PREFERRED_STEADY_SECONDS:
-                server.lengthen_interval()
-            else:
-                server.reset_interval()
-        server.set_unusable(f"a request failed: {_failure(exc)}")
-        if not isinstance(exc, httpx.TransportError | TimeoutError):
-            # It is there and answered quickly, so this may be about one input
-            # only: check at once rather than leave the next ones to a slow
-            # server.
-            server.next_check = 0.0
-            self._check_soon(server)
+    def _request_failed(self, server: _PreferredServer, exc: Exception, started: float) -> None:
+        now = time.monotonic()
+        if not server.usable or server.usable_since > started:
+            return  # another request already told of this, or it is back since
+        if now - started > PREFERRED_QUICK_FAILURE_SECONDS:
+            steady = now - server.usable_since >= PREFERRED_STEADY_SECONDS
+            retry_after = PREFERRED_CHECK_INTERVAL_SECONDS if steady else PREFERRED_CHECK_LONG_INTERVAL_SECONDS
+        elif isinstance(exc, httpx.TransportError | TimeoutError):
+            retry_after = PREFERRED_CHECK_INTERVAL_SECONDS
+        else:
+            # It is there, so this may be about one input only: check at once
+            # rather than leave the next ones to a slow server.
+            retry_after = 0.0
+        server.set_unusable(f"a request failed: {_failure(exc)}", retry_after=retry_after)
+        self._check_soon(server)
 
     async def _ask_preferred(
         self, server: _PreferredServer, inputs: list[str]
@@ -1818,7 +1831,8 @@ class OpenAIProvider:
         cosine = _cosine(check, self._reference)
         if not cosine >= PREFERRED_CHECK_MIN_COSINE:
             raise _OtherModel(
-                f"it gives other vectors than OPENAI_BASE_URL (cosine {cosine:.3f}), so it serves another model"
+                f"it and OPENAI_BASE_URL give different vectors (cosine {cosine:.3f}), "
+                "so one of them serves another model"
             )
 
     def check_preferred(self) -> None:
@@ -1852,26 +1866,35 @@ class OpenAIProvider:
         try:
             check, _ = await self._ask_preferred(server, [])
         except Exception as exc:  # noqa: BLE001 - logged; the next check retries
-            server.reset_interval()
             off = isinstance(exc, httpx.TransportError | TimeoutError)
-            server.set_unusable(_failure(exc), level=logging.INFO if off else logging.WARNING)
+            server.set_unusable(
+                _failure(exc),
+                retry_after=PREFERRED_CHECK_INTERVAL_SECONDS,
+                level=logging.INFO if off else logging.WARNING,
+            )
             return
+        later = PREFERRED_CHECK_LONG_INTERVAL_SECONDS
         try:
-            if self._reference is None:
+            try:
+                kept = self._reference is not None
+                if not kept:
+                    self._reference = await self._ask_reference()
+                self._compare(check)
+            except _OtherModel:
+                if not kept:
+                    raise
+                # The kept vector may be the wrong one, from before
+                # `OPENAI_BASE_URL` was put right.
                 self._reference = await self._ask_reference()
-        except Exception as exc:  # noqa: BLE001 - logged; the next check retries
-            # A slow server may go on computing a request given up on, so each
-            # further one is asked later than the one before.
-            server.lengthen_interval()
-            server.set_unusable(f"it can't be compared with OPENAI_BASE_URL, which failed: {_failure(exc)}")
-            return
-        try:
-            self._compare(check)
+                self._compare(check)
         except _OtherModel as exc:
-            server.reset_interval()
-            server.set_unusable(str(exc), level=logging.ERROR)
-            return
-        server.set_usable()
+            server.set_unusable(str(exc), retry_after=later, level=logging.ERROR)
+        except Exception as exc:  # noqa: BLE001 - logged; the next check retries
+            server.set_unusable(
+                f"it can't be compared with OPENAI_BASE_URL, which failed: {_failure(exc)}", retry_after=later
+            )
+        else:
+            server.set_usable()
 
     async def _ask_reference(self) -> list[float]:
         """`OPENAI_BASE_URL`'s vector of `PREFERRED_CHECK_TEXT`, counted as a

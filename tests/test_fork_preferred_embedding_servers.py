@@ -110,7 +110,7 @@ async def test_another_model_is_never_used(servers, caplog):
     provider = OpenAIProvider()
     with caplog.at_level(logging.ERROR):
         await _checked(provider)
-    assert "another model" in caplog.text
+    assert "different vectors" in caplog.text
     await provider.embed_one("question", kind="query")
     assert _sent(servers.fast) == []
 
@@ -182,8 +182,9 @@ async def test_it_is_used_again_after_a_later_check(servers):
     assert _sent(servers.fast) == [["one"], ["three"]]
 
 
-async def test_a_too_large_input_is_the_main_servers_call(servers):
-    """Its refusal doesn't put the preferred server out of use."""
+async def test_a_too_large_input_is_the_main_servers_call(servers, caplog):
+    """Its refusal doesn't put the preferred server out of use, and is said
+    once, since a smaller limit there leaves the main server all the work."""
     provider = OpenAIProvider()
     await _checked(provider)
     refusal = Response(400, json={"error": {"message": "too long", "code": "context_length_exceeded"}})
@@ -193,6 +194,7 @@ async def test_a_too_large_input_is_the_main_servers_call(servers):
     servers.main.mock(return_value=refusal)
     with pytest.raises(refusals.ProviderInputTooLarge):
         await provider.embed_one("long", kind="query")
+    assert caplog.text.count("calls an input too large") == 1
 
 
 async def test_a_server_that_stays_off_is_one_log_line(servers, caplog, monkeypatch):
@@ -255,7 +257,7 @@ async def test_a_model_replaced_while_in_use_is_caught_by_the_next_request(serve
     servers.fast.mock(side_effect=_answer([0.0, 1.0]))
     assert await provider.embed_batch(["piece"], kind="document") == [VECTOR]
     await provider._preferred[0].check
-    assert "another model" in caplog.text
+    assert "different vectors" in caplog.text
     assert not provider._preferred[0].usable
 
 
@@ -299,27 +301,92 @@ async def test_one_input_it_cannot_take_costs_the_next_ones_nothing(servers):
     assert _sent(servers.fast) == [["poison"], ["fine"]]
 
 
-async def test_a_server_too_slow_for_real_requests_is_tried_less_and_less(servers):
+async def _slow_failure(request):
+    await asyncio.sleep(0.03)
+    return Response(500)
+
+
+def _wait(server) -> float:
+    """Seconds until its next check, to the nearest one."""
+    return round(max(0.0, server.next_check - time.monotonic()))
+
+
+@pytest.mark.parametrize(
+    ("failure", "in_use_for", "wait"),
+    [
+        # Unreachable, as when it is stopped: it may be back at any moment.
+        (httpx.ConnectError("refused"), 0, embeddings.PREFERRED_CHECK_INTERVAL_SECONDS),
+        # Slow to fail soon after its check, whatever the failure: each try costs a caller that time.
+        (_slow_failure, 0, embeddings.PREFERRED_CHECK_LONG_INTERVAL_SECONDS),
+        # Slow to fail after a long use, as when it goes to sleep.
+        (_slow_failure, embeddings.PREFERRED_STEADY_SECONDS, embeddings.PREFERRED_CHECK_INTERVAL_SECONDS),
+    ],
+)
+async def test_how_long_a_failed_server_is_left_alone(servers, monkeypatch, failure, in_use_for, wait):
+    """The wait is the same however many requests fail at once, and whatever
+    happened before."""
+    monkeypatch.setattr(embeddings, "PREFERRED_QUICK_FAILURE_SECONDS", 0.02)
     provider = OpenAIProvider()
     server = provider._preferred[0]
-    waits = []
-    for _ in range(8):
+    for _ in range(3):
         servers.fast.mock(side_effect=_answer(VECTOR))
         server.next_check = 0.0
         await _checked(provider)
-        servers.fast.mock(side_effect=httpx.ReadTimeout("busy"))
-        await provider.embed_batch(["piece"], kind="document")
-        waits.append(server.interval)
-    assert waits[:3] == [60, 120, 240] and waits[-1] == embeddings.PREFERRED_CHECK_MAX_INTERVAL_SECONDS
+        server.usable_since -= in_use_for
+        servers.fast.mock(side_effect=failure)
+        await asyncio.gather(*(provider.embed_one(f"{i}", kind="query") for i in range(5)))
+        assert not server.usable
+        assert _wait(server) == wait
 
-    # One that had been in use for long is checked soon again.
-    servers.fast.mock(side_effect=_answer(VECTOR))
-    server.next_check = 0.0
+
+async def test_a_late_failure_does_not_put_out_a_server_that_is_back(servers):
+    provider = OpenAIProvider()
+    server = provider._preferred[0]
     await _checked(provider)
-    server.usable_since -= embeddings.PREFERRED_STEADY_SECONDS
-    servers.fast.mock(side_effect=httpx.ReadTimeout("asleep"))
-    await provider.embed_batch(["piece"], kind="document")
-    assert server.interval == embeddings.PREFERRED_CHECK_INTERVAL_SECONDS
+    release = asyncio.Event()
+
+    async def handler(request):
+        inputs = json.loads(request.read())["input"]
+        if "hangs" in inputs:
+            await release.wait()
+            raise httpx.ReadTimeout("late")
+        return Response(500) if "poison" in inputs else _answer(VECTOR)(request)
+
+    servers.fast.mock(side_effect=handler)
+    late = asyncio.create_task(provider.embed_one("hangs", kind="query"))
+    await asyncio.sleep(0.01)
+    await provider.embed_one("poison", kind="query")
+    await server.check
+    assert server.usable
+    release.set()
+    assert await late == VECTOR
+    assert server.usable
+
+
+@pytest.mark.parametrize("main", [Response(400), _answer([0.0, 1.0])], ids=["fails", "differs"])
+async def test_a_slow_main_server_is_not_asked_for_its_vector_often(servers, main):
+    servers.main.mock(**{"return_value" if isinstance(main, Response) else "side_effect": main})
+    provider = OpenAIProvider()
+    await _checked(provider)
+    assert _wait(provider._preferred[0]) == embeddings.PREFERRED_CHECK_LONG_INTERVAL_SECONDS
+
+
+async def test_a_server_that_is_off_is_checked_often(servers):
+    servers.fast.mock(side_effect=httpx.ConnectTimeout("off"))
+    provider = OpenAIProvider()
+    await _checked(provider)
+    assert _wait(provider._preferred[0]) == embeddings.PREFERRED_CHECK_INTERVAL_SECONDS
+
+
+async def test_a_main_server_put_right_is_asked_for_its_vector_again(servers):
+    servers.main.mock(side_effect=_answer([0.0, 1.0]))
+    provider = OpenAIProvider()
+    await _checked(provider)
+    assert not provider._preferred[0].usable
+    servers.main.mock(side_effect=_answer(VECTOR))
+    provider._preferred[0].next_check = 0.0
+    await _checked(provider)
+    assert provider._preferred[0].usable
 
 
 async def test_queries_go_first_again_when_a_slice_falls_back(servers):
@@ -449,7 +516,7 @@ def test_the_settings_page_says_which_servers_are_in_use_and_why_not(monkeypatch
     try:
         first, second = embeddings.get_provider()._preferred
         first.set_usable()
-        second.set_unusable("it answers with HTTP 404")
+        second.set_unusable("it answers with HTTP 404", retry_after=30.0)
         page = TestClient(main.app, base_url="https://localhost").get("/admin/settings").text
     finally:
         embeddings.get_provider.cache_clear()
