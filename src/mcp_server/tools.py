@@ -92,7 +92,7 @@ from src.services.search import full_text_search
 from src.services.usage_params import render_usage_params
 from src.services.usage_stats import OVER_QUOTA_PARAM
 from src import plugins as _plugins
-from src.services import ai_edit_stamp, page_text, private_folders, transfer, vault_fs
+from src.services import ai_edit_stamp, page_text, private_folders, read_only_paths, transfer, vault_fs
 from src.services import index_status as _index_status
 from src.services import open_note_url as _open_note_url
 from src.services import ledger_view as _ledger_view
@@ -2729,7 +2729,7 @@ def _read_note_file(path: str, uid: int | None, metadata_budget: int) -> dict | 
     except FileNotFoundError:
         return _read_note_error(path, _body_refusal(f"Note not found: {path}", "not_found"), metadata_budget)
     except ValueError as e:
-        return _read_note_error(path, _body_refusal(str(e), "validation_failed"), metadata_budget)
+        return _read_note_error(path, _path_refusal(e), metadata_budget)
 
 
 def _note_result(
@@ -5214,7 +5214,7 @@ async def create_note_impl(
     try:
         target = open_mutable(path, user_id=uid)
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
     with target:
         name_err, name_flag = (None, "")
         if target.lstat() is None:
@@ -5275,7 +5275,7 @@ async def create_note_impl(
                 return _concurrent_write_refusal(str(e), path)
             if isinstance(e, RuntimeError):
                 raise
-            return _body_refusal(str(e), "validation_failed")
+            return _path_refusal(e)
         except OSError as e:
             return _body_refusal(f"Failed to write {path}: {e}", "io_failure")
     return created + name_flag + \
@@ -6197,7 +6197,7 @@ async def edit_note_impl(
         # read and the write can redirect the write.
         target = open_mutable(path, user_id=uid)
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
     with target:
         if err := _leaf_state_error(
             target,
@@ -6422,7 +6422,7 @@ async def edit_note_impl(
                 # and here is the new hash", this one means "the file moved
                 # during my call, so no hash from before it can be valid".
                 return _concurrent_write_refusal(str(e), path)
-            return _body_refusal(str(e), "validation_failed")
+            return _path_refusal(e)
         except OSError as e:
             return _body_refusal(f"Failed to write {path}: {e}", "io_failure")
         if new_content.encode("utf-8") != existing_bytes:
@@ -7264,12 +7264,32 @@ def _links_left_note(from_rel: str, notes: list[str], *, rewrote: bool) -> str:
             f"{shown}{more}. Update those links {how}")
 
 
+def _path_refusal(e: Exception) -> BodyOutcome:
+    """The refusal for a path (or its text) a guard turned down. A read-only
+    path has a code of its own, since agents act on the code, and what helps
+    is telling the user, not sending the path again corrected."""
+    return _body_refusal(str(e), "read_only_path" if isinstance(e, read_only_paths.ReadOnlyPath)
+                         else "validation_failed")
+
+
+def _links_read_only_note(from_rel: str, notes: list[str]) -> str:
+    """Said when a note this server may not write (`READ_ONLY_PATHS`) links to the moved one."""
+    shown = ", ".join(notes[:MOVE_LEFT_LINKS_SHOWN])
+    more = f" and {len(notes) - MOVE_LEFT_LINKS_SHOWN} more" if len(notes) > MOVE_LEFT_LINKS_SHOWN else ""
+    return (f"{len(notes)} note(s) that are read-only through this server still link to {from_rel}: {shown}{more}. "
+            "Tell the user, since only someone with direct access to the vault's files can update those links")
+
+
 def _links_taken_note(to_rel: str, taken: list[tuple[str, str]]) -> str:
     """Said when the note's new place takes links that named another note of that name."""
     shown = ", ".join(f"{source} (named {names})" for source, names in taken[:MOVE_LEFT_LINKS_SHOWN])
     more = f" and {len(taken) - MOVE_LEFT_LINKS_SHOWN} more" if len(taken) > MOVE_LEFT_LINKS_SHOWN else ""
-    return (f"links in {len(taken)} note(s) that named another note now open {to_rel}: {shown}{more}. "
+    said = (f"links in {len(taken)} note(s) that named another note now open {to_rel}: {shown}{more}. "
             "Give those links the other note's full path if that is the one they mean")
+    locked = sorted({source for source, _ in taken if read_only_paths.protecting_entry(source) is not None})
+    if locked:
+        said += f". {', '.join(locked)}: read-only through this server, so tell the user about those links instead"
+    return said
 
 
 MOVE_LEFT_LINKS_SHOWN = 10
@@ -7324,7 +7344,7 @@ async def _move_note_locked(
             dst_target = open_mutable(to_path, user_id=uid)
             targets.append(dst_target)
         except ValueError as e:
-            return _body_refusal(str(e), "validation_failed")
+            return _path_refusal(e)
         except OSError as e:
             return _body_refusal(f"Could not open {from_path} or {to_path}: {e}", "io_failure")
         if err := _leaf_state_error(
@@ -7504,6 +7524,11 @@ async def _move_note_locked(
                 # about to land — and write it at its new location.
                 moved_note = original_src_path == from_rel
                 out_path = to_rel if moved_note else original_src_path
+                if not moved_note and read_only_paths.protecting_entry(original_src_path) is not None:
+                    # Its text stays as it is (`READ_ONLY_PATHS`). The move
+                    # goes ahead, and `left_behind` below names this note if
+                    # one of its links breaks.
+                    continue
                 read_target = None
                 try:
                     # Each source is resolved and opened once here and mutated
@@ -8194,8 +8219,12 @@ async def _move_note_locked(
             if warning is not None:
                 parts.append(f"(warning: {warning})")
 
-        if left_behind := sorted({*left_behind, *unwritten_forms} - set(failed_rewrite_sources)):
-            parts.append(_links_left_note(from_rel, left_behind, rewrote=rewrite_links))
+        left_behind = sorted({*left_behind, *unwritten_forms} - set(failed_rewrite_sources))
+        read_only_left = [p for p in left_behind if read_only_paths.protecting_entry(p) is not None]
+        if writable_left := [p for p in left_behind if p not in read_only_left]:
+            parts.append(_links_left_note(from_rel, writable_left, rewrote=rewrite_links))
+        if read_only_left:
+            parts.append(_links_read_only_note(from_rel, read_only_left))
         if taken:
             parts.append(_links_taken_note(to_rel, taken))
 
@@ -8306,7 +8335,7 @@ async def delete_note_impl(
     try:
         target = open_mutable(path, user_id=uid)
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
     with target:
         if err := _leaf_state_error(
             target, path, missing=f"Note not found: {path}"
@@ -8495,7 +8524,7 @@ async def set_frontmatter_impl(
         # read-modify-write (see `edit_note_impl`).
         target = open_mutable(path, user_id=uid)
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
     with target:
         if err := _leaf_state_error(
             target, path, missing=f"Note not found: {path}"
@@ -8649,7 +8678,7 @@ async def set_frontmatter_impl(
         except (ValueError, RuntimeError, vault_fs.VaultFSError) as e:
             if _is_in_call_conflict(e):
                 return _concurrent_write_refusal(str(e), path)
-            return _body_refusal(str(e), "validation_failed")
+            return _path_refusal(e)
         except OSError as e:
             return _body_refusal(f"Failed to write {path}: {e}", "io_failure")
 
@@ -8758,7 +8787,7 @@ async def read_file_impl(
     except FileNotFoundError:
         return _body_refusal(f"File not found: {path}", "not_found")
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
 
     if hash_only:
         mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
@@ -8850,7 +8879,7 @@ async def write_file_impl(
     try:
         target = open_mutable(path, user_id=uid)
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
 
     with target:
         # Absence is fine — this tool creates — but a leaf that became a link
@@ -8990,7 +9019,7 @@ async def write_file_impl(
         except (ValueError, RuntimeError, vault_fs.VaultFSError) as e:
             if _is_in_call_conflict(e):
                 return _concurrent_write_refusal(str(e), path)
-            return _body_refusal(str(e), "validation_failed")
+            return _path_refusal(e)
         except OSError as e:
             return _body_refusal(f"Failed to write {path}: {e}", "io_failure")
         if change_feed.is_note_path(target.rel):
@@ -9056,7 +9085,7 @@ async def list_files_impl(
     except NotADirectoryError as e:
         return _body_refusal(str(e), "invalid_path")
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
 
     where = folder or "."
     if not entries:
@@ -9150,6 +9179,15 @@ def _vault_context(path: str, uid: int | None) -> tuple[str, str]:
     return str(root), canonical
 
 
+def _writable_vault_context(path: str, uid: int | None) -> tuple[str, str]:
+    """`_vault_context` for a call that will write: also refuses a path
+    `READ_ONLY_PATHS` covers, which `open_mutable` does for the other tools.
+    The path as named is enough, since these tools' walk follows no symlink."""
+    root, rel = _vault_context(path, uid)
+    read_only_paths.require_writable(rel)
+    return root, rel
+
+
 def _fingerprint_of(root: str, rel_path: str) -> dict | None:
     """The target's identity at mint time, or `None` when it does not exist.
 
@@ -9198,9 +9236,9 @@ def _mint_preflight(
         return _body_refusal(_NO_PUBLIC_ORIGIN, "transfer_unavailable")
     uid = current_user_id.get()
     try:
-        root, rel = _vault_context(path, uid)
+        root, rel = (_writable_vault_context if need_write else _vault_context)(path, uid)
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
     except RuntimeError as e:  # cold vault-path cache in multi-user mode
         return _body_refusal(str(e), "transfer_unavailable")
     if need_write:
@@ -9836,9 +9874,9 @@ async def delete_file_impl(
         return err
     uid = current_user_id.get()
     try:
-        root, rel = _vault_context(path, uid)
+        root, rel = _writable_vault_context(path, uid)
     except (ValueError, RuntimeError) as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
 
     # **Canonicalise first, then refuse.** The markdown guard has to run on the
     # component the filesystem will actually open, because the caller's string
@@ -9937,7 +9975,7 @@ async def delete_file_impl(
     except vault_fs.Conflict as e:
         return _body_refusal(f"{e}. Nothing was deleted.", "concurrent_write")
     except vault_fs.VaultFSError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
     except OSError as e:
         return _body_refusal(f"Failed to delete {rel}: {e}", "io_failure")
     # No change-feed event (#351): this tool refuses every `.md` path above,
@@ -9996,7 +10034,7 @@ async def move_file_impl(
             dst_target = open_mutable(to_path, user_id=uid)
             targets.append(dst_target)
         except ValueError as e:
-            return _body_refusal(str(e), "validation_failed")
+            return _path_refusal(e)
         except OSError as e:
             return _body_refusal(f"Could not open {from_path} or {to_path}: {e}", "io_failure")
 
@@ -10101,7 +10139,7 @@ async def delete_folder_impl(path: str) -> str:
     try:
         target = open_mutable(path.rstrip("/"), user_id=uid)
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
     except OSError as e:
         return _body_refusal(f"Could not open {path}: {e}", "io_failure")
 
@@ -11061,7 +11099,7 @@ async def _publish_task_text_unstamped(uid, target, path: str, new_text: str, ex
     except (ValueError, RuntimeError, vault_fs.VaultFSError) as e:
         if _is_in_call_conflict(e):
             return _concurrent_write_refusal(str(e), path)
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
     except OSError as e:
         return _body_refusal(f"Failed to write {path}: {e}", "io_failure")
 
@@ -11288,7 +11326,7 @@ async def create_task_impl(
     try:
         target = open_mutable(path, user_id=uid)
     except ValueError as e:
-        return _task_failed(TaskWriteResult, _body_refusal(str(e), "validation_failed"))
+        return _task_failed(TaskWriteResult, _path_refusal(e))
     with target:
         if err := _leaf_state_error(target, path):
             return _task_failed(TaskWriteResult, err)
@@ -11435,7 +11473,7 @@ async def edit_task_impl(
     try:
         target = open_mutable(path, user_id=uid)
     except ValueError as e:
-        return _task_failed(TaskWriteResult, _body_refusal(str(e), "validation_failed"))
+        return _task_failed(TaskWriteResult, _path_refusal(e))
     with target:
         err, existing, located, task_settings, registry, today = await _existing_task(
             "edit_task", uid, target, path, line, expected_line, expected_hash, task_id=id)
@@ -11625,7 +11663,7 @@ async def set_task_status_impl(
     try:
         target = open_mutable(path, user_id=uid)
     except ValueError as e:
-        return _task_failed(TaskWriteResult, _body_refusal(str(e), "validation_failed"))
+        return _task_failed(TaskWriteResult, _path_refusal(e))
     with target:
         err, existing, located, task_settings, registry, today = await _existing_task(
             "set_task_status", uid, target, path, line, expected_line, expected_hash, task_id=id)
@@ -11931,7 +11969,7 @@ async def fork_move_task_impl(
     try:
         dest = open_mutable(dest_path, user_id=uid)
     except ValueError as e:
-        return _task_failed(TaskWriteResult, _body_refusal(str(e), "validation_failed"))
+        return _task_failed(TaskWriteResult, _path_refusal(e))
     with dest:
         if err := _leaf_state_error(dest, dest_path, missing=(
                 f"Note not found: {dest_path}. move_task moves a task into an existing note only, so create the "
@@ -11978,7 +12016,7 @@ async def fork_move_task_impl(
         try:
             src = open_mutable(src_rel, user_id=uid)
         except ValueError as e:
-            return _task_failed(TaskWriteResult, _body_refusal(str(e), "validation_failed"))
+            return _task_failed(TaskWriteResult, _path_refusal(e))
         with src:
             # The same file under two names (other capitals on a case-insensitive filesystem, or a hard link)
             # would look like a stopped move, and its "source" copy is the only one.
@@ -13300,6 +13338,10 @@ async def index_status_impl(folder: str | None = None) -> IndexStatusResult:
     vault_counts = _ISNoteCounts(**_asdict(vault))
     ledger_counts = _ISLedgerCounts(**_asdict(ledger_))
     notes = _index_status_notes(vault_counts, progress, health, snap["seconds_embedding_stuck"] // 60)
+    if settings.read_only_paths and not settings.multi_user_mode:
+        if gaps := await asyncio.to_thread(read_only_paths.unprotected, _vault_root(uid)):
+            notes.append("READ_ONLY_PATHS, the server's list of what no tool may write, protects less than it says: "
+                         f"{'; '.join(gaps)}. Tell the owner, since those files may be open to writes.")
     if under is not None and under.notes == 0:
         notes.insert(0, f"No indexed note is under {prefix}/, so check the folder's path (vault-relative, as list_notes "
                         "shows it).")
@@ -13630,7 +13672,7 @@ async def _run_task_write(
     try:
         target = open_mutable(path, user_id=uid)
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
     with target:
         if err := _leaf_state_error(
             target, path,
@@ -13713,7 +13755,7 @@ async def _run_task_write(
                             "re-resolving the task, met a concurrent change. Nothing "
                             "was written; call again.", path)
                     return _concurrent_write_refusal(str(e), path)
-                return _body_refusal(str(e), "validation_failed")
+                return _path_refusal(e)
             except OSError as e:
                 return _body_refusal(f"Failed to write {path}: {e}", "io_failure")
             if attempt > 1:
@@ -14396,7 +14438,7 @@ async def move_task_impl(
     try:
         src = open_mutable(path, user_id=uid)
     except ValueError as e:
-        return _body_refusal(str(e), "validation_failed")
+        return _path_refusal(e)
     with src:
         if err := _leaf_state_error(
             src, path,
@@ -14406,7 +14448,7 @@ async def move_task_impl(
         try:
             dst = open_mutable(to_path, user_id=uid)
         except ValueError as e:
-            return _body_refusal(str(e), "validation_failed")
+            return _path_refusal(e)
         with dst:
             if err := _leaf_state_error(
                 dst, to_path,
@@ -14517,7 +14559,7 @@ async def _move_between(*, tool, uid, src, dst, path, to_path, task_id, args, ef
                         f"{e} — {attempt} attempts, each re-reading both notes, met a concurrent "
                         "change to the destination. Nothing was written; call again.", to_path)
                 return _concurrent_write_refusal(str(e), to_path)
-            return _body_refusal(str(e), "validation_failed")
+            return _path_refusal(e)
         except OSError as e:
             # Row 6: the rename may or may not have happened.
             timing.record("move_outcome", "uncertain")

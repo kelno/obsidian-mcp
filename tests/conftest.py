@@ -136,6 +136,7 @@ SETTINGS_ENV_KEYS = (
     # Task tools (fork).
     "TASKS_INBOX_PATH",
     "PRIVATE_FOLDER_NAMES",
+    "READ_ONLY_PATHS",
     "TASKS_TIMEZONE",
     "TASKS_ALWAYS_ID",
     "TASKS_BLOCK_ID",

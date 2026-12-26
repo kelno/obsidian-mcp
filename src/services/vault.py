@@ -107,7 +107,7 @@ from sqlalchemy import select
 
 from src.auth.session import _UnsetVaultRoot, current_vault_root
 from src.config import MAX_LIST_PATTERN_CHARS, settings
-from src.services import security_events, vault_fs, vault_overlap
+from src.services import read_only_paths, security_events, vault_fs, vault_overlap
 
 logger = logging.getLogger(__name__)
 
@@ -1687,7 +1687,9 @@ def open_mutable(relative_path: str, user_id: int | None = None) -> MutableTarge
 
     Raises `ValueError` for traversal, a hidden (dot-directory) path, a
     non-file-shaped path, an in-vault `..` segment, a symlinked final
-    component, or a parent that is not a usable directory.
+    component, or a parent that is not a usable directory, and its subclass
+    `ReadOnlyPath` for a path `READ_ONLY_PATHS` covers, as the caller named it
+    or as its folders resolve.
     """
     parts = _mutable_parts(relative_path)
     name = parts[-1]
@@ -1725,6 +1727,8 @@ def open_mutable(relative_path: str, user_id: int | None = None) -> MutableTarge
         target_path = resolved_parent / name
         if is_hidden_path(parent_rel / name):
             raise ValueError(f"Hidden path denied: {relative_path}")
+        read_only_paths.require_writable("/".join(parts))
+        read_only_paths.require_writable((parent_rel / name).as_posix())
 
         parent_rel_posix = parent_rel.as_posix()
         if parent_rel_posix == ".":

@@ -3,6 +3,7 @@ import logging
 import os
 import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,7 +29,7 @@ from src.mcp_server.server import mcp
 from src.oauth import resource as oauth_resource
 from src.oauth.routes import router as oauth_router
 from src import plugins
-from src.services import error_log, panel_csp, security_events, vault, vault_overlap
+from src.services import error_log, panel_csp, read_only_paths, security_events, vault, vault_overlap
 from src.services.index_state import (
     KEY_EMBEDDING_FINGERPRINT,
     KEY_FTS_FINGERPRINT,
@@ -528,6 +529,20 @@ def _log_index_exclusion() -> None:
         )
 
 
+def _log_read_only_paths() -> None:
+    """Say once at startup which paths no tool may write (`READ_ONLY_PATHS`),
+    "none" included, since a misspelt variable name shows nowhere else, and
+    warn of the ones that protect nothing (`index_status` tells agents of them
+    too). Several users' vaults may each hold some of the paths, so there it
+    isn't checked."""
+    log = logging.getLogger(__name__)
+    log.info("Read-only paths (READ_ONLY_PATHS): %s", ", ".join(settings.read_only_paths) or "none")
+    if settings.multi_user_mode:
+        return
+    for gap in read_only_paths.unprotected(Path(settings.vault_path)):
+        log.warning("READ_ONLY_PATHS: %s", gap)
+
+
 def _log_retrieval_fingerprint() -> None:
     """One INFO line naming the non-stored retrieval fingerprint (heading-chunks
     D7): the embedding fingerprint's fields, the chunking version and the
@@ -758,6 +773,7 @@ async def lifespan(app: FastAPI):
         log_embedding_transport()
         _log_retrieval_fingerprint()
         _log_index_exclusion()
+        await asyncio.to_thread(_log_read_only_paths)
         await _check_embedding_dim()
         await _check_pgvector_version()
         await _validate_fts_configs()

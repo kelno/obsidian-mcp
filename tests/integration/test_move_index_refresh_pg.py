@@ -93,6 +93,49 @@ async def test_a_link_written_since_the_last_pass_is_rewritten(vault):
     )
 
 
+async def test_a_read_only_note_keeps_its_links_and_is_named(vault, monkeypatch):
+    """`READ_ONLY_PATHS`: the move goes through, rewrites the other notes, and says which links are left."""
+    monkeypatch.setattr(settings, "read_only_paths", ["Scripts"])
+    (vault / "Scripts").mkdir()
+    (vault / "Foo.md").write_text("body\n", encoding="utf-8")
+    (vault / "Free.md").write_text("see [[Foo]]\n", encoding="utf-8")
+    (vault / "Scripts/Locked.md").write_text("see [[Foo]]\n", encoding="utf-8")
+    (vault / "Scripts/Other.md").write_text("no link\n", encoding="utf-8")
+
+    result = await tools.move_note_impl("Foo.md", "Bar.md", rewrite_links=True)
+
+    assert "rewrote 1 link(s) across 1 note(s)" in result, result
+    assert "1 note(s) that are read-only through this server still link to Foo.md: Scripts/Locked.md." in result, result
+    assert result.count("Scripts/Locked.md") == 1 and "warning" not in result and "MCP-REFUSAL" not in result, result
+    assert (vault / "Free.md").read_text(encoding="utf-8") == "see [[Bar]]\n"
+    assert (vault / "Scripts/Locked.md").read_text(encoding="utf-8") == "see [[Foo]]\n"
+
+
+async def test_a_plain_move_does_not_offer_to_rewrite_a_read_only_note(vault, monkeypatch):
+    monkeypatch.setattr(settings, "read_only_paths", ["Scripts"])
+    (vault / "Scripts").mkdir()
+    (vault / "Foo.md").write_text("body\n", encoding="utf-8")
+    (vault / "Free.md").write_text("see [[Foo]]\n", encoding="utf-8")
+    (vault / "Scripts/Locked.md").write_text("see [[Foo]]\n", encoding="utf-8")
+    await indexer.index_vault(user_id=None)
+
+    result = await tools.move_note_impl("Foo.md", "Bar.md")
+
+    assert "1 note(s) still link to Foo.md, which no longer names this note: Free.md." in result, result
+    assert "read-only through this server still link to Foo.md: Scripts/Locked.md." in result, result
+
+
+async def test_a_link_in_a_read_only_note_that_still_works_is_not_named(vault, monkeypatch):
+    monkeypatch.setattr(settings, "read_only_paths", ["Scripts"])
+    (vault / "Scripts").mkdir()
+    (vault / "Foo.md").write_text("body\n", encoding="utf-8")
+    (vault / "Scripts/Locked.md").write_text("see [[Foo]]\n", encoding="utf-8")
+
+    result = await tools.move_note_impl("Foo.md", "Sub/Foo.md", rewrite_links=True)
+
+    assert "read-only" not in result and "Locked" not in result, result
+
+
 async def test_a_note_created_since_the_last_pass_can_be_moved_with_its_backlinks(vault):
     """Both ends new: the moved note itself has no row before the refresh."""
     await indexer.index_vault(user_id=None)

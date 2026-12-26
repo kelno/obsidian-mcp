@@ -60,7 +60,9 @@ from src.config import MAX_NOTE_BYTES, settings
 from src.database import async_session
 from src.limiter import limiter
 from src.models.db import UsageLog
-from src.services import change_feed, ledger_view, rate_limits, refusals, security_events, transfer, vault_fs
+from src.services import (
+    change_feed, ledger_view, rate_limits, read_only_paths, refusals, security_events, transfer, vault_fs,
+)
 from src.services.vault import classify_bytes, is_hidden_path
 
 logger = logging.getLogger(__name__)
@@ -182,6 +184,12 @@ def _path_ok(vault_root: str, rel_path: str) -> bool:
     return True
 
 
+def _write_path_ok(vault_root: str, rel_path: str) -> bool:
+    """`_path_ok` for an upload, whose path may have become read-only since the
+    link was made (`READ_ONLY_PATHS`)."""
+    return _path_ok(vault_root, rel_path) and read_only_paths.protecting_entry(rel_path) is None
+
+
 async def _load_valid(session, token: str, *, direction: str):
     """A usable token row for `direction`, or why not — the whole 404 matrix.
 
@@ -215,7 +223,7 @@ async def _load_valid(session, token: str, *, direction: str):
         # A quarantined owner used to be reported as a reassignment, which is a
         # different fault with a different fix.
         return transfer.root_refusal(row)
-    if not _path_ok(row.vault_root, row.path):
+    if not (_write_path_ok if need_write else _path_ok)(row.vault_root, row.path):
         return transfer.TransferRefusal("path_invalid", row)
     return row
 
@@ -672,7 +680,7 @@ async def upload(request: Request, token: str | None = Depends(_bearer)) -> Resp
             revalidation = "credential_invalid"
         elif not await transfer.resolve_root_ok(session, row):
             revalidation = transfer.root_refusal(row).reason
-        elif not _path_ok(row.vault_root, row.path):
+        elif not _write_path_ok(row.vault_root, row.path):
             revalidation = "path_invalid"
         if revalidation is not None:
             await _release_quietly(session, row, request)

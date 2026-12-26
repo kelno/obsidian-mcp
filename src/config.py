@@ -959,6 +959,13 @@ class Settings(BaseSettings):
     # Empty (the default): nothing is private and no tool shows
     # `include_private`. See docs/architecture/search.md, "Private folders".
     private_folder_names: Annotated[list[str], NoDecode] = []
+    # Vault-relative folders and files no tool may write, move or delete, such
+    # as scripts that another program runs from the vault; reading them stays
+    # as it is. `!path` exempts one file under a listed folder. JSON list or
+    # comma-separated, e.g. `["Scripts", "!Scripts/Readme.md"]`. Empty (the
+    # default): nothing is protected. See "Read-only paths" in
+    # docs/architecture/vault-tools.md.
+    read_only_paths: Annotated[list[str], NoDecode] = []
     # The vault's archive folder, which mirrors the tree outside it. When set,
     # `move_note` says so when the folder a note leaves has a counterpart under
     # it; it never moves archive content. Unset: no hint.
@@ -1814,6 +1821,47 @@ class Settings(BaseSettings):
             raise ValueError(
                 "LAST_AI_EDIT_EXCLUDE and PRIVATE_FOLDER_NAMES must be lists of glob patterns")
         return [p for p in (str(i).strip().lstrip("/") for i in v) if p]
+
+    @field_validator("read_only_paths", mode="before")
+    @classmethod
+    def _read_only_paths_are_vault_paths(cls, v):
+        """Checked at startup, since an entry that can match nothing would
+        leave what it names writable without a word: plain vault-relative
+        paths, no glob, and an exemption only under a listed folder."""
+        if isinstance(v, str):
+            s = v.strip()
+            if s.startswith("["):
+                import json
+
+                v = json.loads(s)
+            else:
+                v = [i for i in s.split(",") if i.strip()]
+        if not isinstance(v, (list, tuple)):
+            raise ValueError("READ_ONLY_PATHS must be a list of vault-relative paths")
+        out = []
+        for item in v:
+            if not isinstance(item, str):
+                raise ValueError(f"READ_ONLY_PATHS: {item!r} is not a path")
+            raw = item.strip()
+            exempt = raw.startswith("!")
+            path = raw[1:] if exempt else raw
+            path = path.strip().removesuffix("/")
+            if (
+                not path
+                or path.startswith("/")
+                or any(c in path for c in "\\*?[]{}!\"';#\n")
+                or any(p in ("", ".", "..") for p in path.split("/"))
+            ):
+                raise ValueError(
+                    f"READ_ONLY_PATHS: {raw!r} must be a vault-relative path to a folder or file, with '/' between "
+                    "folders and no wildcard, quote, ';', '#', '.' or '..', e.g. Scripts or !Scripts/Readme.md"
+                )
+            out.append(("!" if exempt else "") + path)
+        listed = [e for e in out if not e.startswith("!")]
+        for entry in out:
+            if entry.startswith("!") and not any(entry[1:].startswith(folder + "/") for folder in listed):
+                raise ValueError(f"READ_ONLY_PATHS: {entry!r} exempts a file no listed folder holds")
+        return out
 
     @field_validator("plugins", mode="before")
     @classmethod

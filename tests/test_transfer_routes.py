@@ -1063,6 +1063,17 @@ async def test_identity_revoked_between_mint_and_put(client, harness, vault):
     assert harness.released == 1
 
 
+async def test_a_path_made_read_only_since_the_mint_takes_no_upload(client, harness, vault, monkeypatch):
+    """`READ_ONLY_PATHS` (fork, D-130), asked again at both of the upload's checks."""
+    monkeypatch.setattr(transfer_routes.settings, "read_only_paths", ["Attachments"])
+    info = await client.get("/transfer/upload/info", headers=auth(harness))
+    assert info.status_code == 404
+    response = await client.put("/transfer/upload", headers=auth(harness), content=PNG)
+    assert response.status_code == 404
+    assert not (vault / "Attachments" / "shot.png").exists()
+    assert harness.released == 1
+
+
 async def test_no_token_ever_reaches_the_logs(client, harness, vault, caplog):
     """A failing upload with log capture on: the capability must not be in there."""
     (vault / "Attachments" / "shot.png").write_bytes(b"conflict me")
