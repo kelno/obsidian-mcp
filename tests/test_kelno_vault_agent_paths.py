@@ -998,6 +998,8 @@ def test_the_reach_map_is_what_the_overview_counts_as_reached(drawing):
 
 def test_a_write_is_answered_from_the_map_without_drawing(drawing, monkeypatch):
     draw_now()
+    # A write to a note on a path asks for a redraw; far off, so that on a busy machine it can't start in between.
+    monkeypatch.setattr(apt, "REDRAW_AFTER_SECONDS", 3600.0)
     drawn = counting_draws(monkeypatch)
     assert reached("_/agent/Common-rules.md", ["note:_/agent/Common-rules.md"]) == {"note:_/agent/Common-rules.md"}
     # A place matched whatever its case; a new note no path looked for is not reached.
