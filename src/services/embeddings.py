@@ -1221,6 +1221,10 @@ MAX_PROVIDER_REASON_CHARS = 300
 #: retryable, and translating it into "your query was too long" would both lie
 #: to the caller and skip the backoff that makes it succeed.
 _INPUT_LIMIT_STATUSES = frozenset({400, 413, 422})
+#: For a preferred server (fork, D-129), 500 too: llama.cpp's server answers it
+#: to an input over its batch size. Not for `OPENAI_BASE_URL`, whose 500s are
+#: retried, while a preferred server gets a single attempt anyway.
+_PREFERRED_INPUT_LIMIT_STATUSES = _INPUT_LIMIT_STATUSES | {500}
 
 #: OpenAI `error.code` / `error.type` values that mean the input was too large.
 #: `context_length_exceeded` is the long-standing one; `max_tokens_per_request`
@@ -1335,7 +1339,10 @@ def _error_message_and_code(response: httpx.Response) -> tuple[str, str, str]:
 
 
 def _input_limit_reason(
-    response: httpx.Response, *, codes: frozenset[str]
+    response: httpx.Response,
+    *,
+    codes: frozenset[str],
+    statuses: frozenset[int] = _INPUT_LIMIT_STATUSES,
 ) -> str | None:
     """The provider's stated reason when this response is an input-limit
     rejection, else `None`.
@@ -1343,7 +1350,7 @@ def _input_limit_reason(
     `None` is the "nothing changed" answer: the caller must go on handling the
     response exactly as it did before this function existed, retries and all.
     """
-    if response.status_code not in _INPUT_LIMIT_STATUSES:
+    if response.status_code not in statuses:
         return None
     message, code, kind = _error_message_and_code(response)
     if code:
@@ -1951,7 +1958,9 @@ class OpenAIProvider:
 
         def input_limit(response: httpx.Response) -> Exception | None:
             reason = _input_limit_reason(
-                response, codes=_OPENAI_INPUT_LIMIT_CODES
+                response,
+                codes=_OPENAI_INPUT_LIMIT_CODES,
+                statuses=_PREFERRED_INPUT_LIMIT_STATUSES if preferred else _INPUT_LIMIT_STATUSES,
             )
             if reason is None:
                 return None

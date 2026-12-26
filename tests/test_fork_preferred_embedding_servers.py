@@ -182,16 +182,30 @@ async def test_it_is_used_again_after_a_later_check(servers):
     assert _sent(servers.fast) == [["one"], ["three"]]
 
 
-async def test_a_too_large_input_is_the_main_servers_call(servers, caplog):
+CODED_REFUSAL = Response(400, json={"error": {"message": "too long", "code": "context_length_exceeded"}})
+LLAMA_CPP_REFUSAL = Response(
+    500,
+    json={
+        "error": {
+            "code": 500,
+            "message": "input (5002 tokens) is too large to process. "
+            "increase the physical batch size (current batch size: 2048)",
+            "type": "server_error",
+        }
+    },
+)
+
+
+@pytest.mark.parametrize("refusal", [CODED_REFUSAL, LLAMA_CPP_REFUSAL], ids=["400", "llama.cpp's 500"])
+async def test_a_too_large_input_is_the_main_servers_call(servers, caplog, refusal):
     """Its refusal doesn't put the preferred server out of use, and is said
     once, since a smaller limit there leaves the main server all the work."""
     provider = OpenAIProvider()
     await _checked(provider)
-    refusal = Response(400, json={"error": {"message": "too long", "code": "context_length_exceeded"}})
     servers.fast.mock(return_value=refusal)
     assert await provider.embed_one("long", kind="query") == VECTOR
     assert provider._preferred[0].usable
-    servers.main.mock(return_value=refusal)
+    servers.main.mock(return_value=CODED_REFUSAL)
     with pytest.raises(refusals.ProviderInputTooLarge):
         await provider.embed_one("long", kind="query")
     assert caplog.text.count("calls an input too large") == 1
@@ -201,6 +215,14 @@ async def test_a_too_large_input_is_the_main_servers_call(servers, caplog):
     servers.main.mock(side_effect=_answer(VECTOR))
     await provider.embed_one("long", kind="query")
     assert caplog.text.count("calls an input too large") == 2
+
+
+async def test_the_main_servers_500_is_never_read_as_too_large(servers, monkeypatch):
+    monkeypatch.setattr(OpenAIProvider, "BASE_DELAY", 0.0)
+    provider = OpenAIProvider()
+    servers.main.mock(return_value=LLAMA_CPP_REFUSAL)
+    with pytest.raises(httpx.HTTPStatusError):
+        await provider._ask(embeddings.settings.openai_base_url, ["long"])
 
 
 async def test_a_server_that_stays_off_is_one_log_line(servers, caplog, monkeypatch):
